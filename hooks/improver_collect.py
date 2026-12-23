@@ -36,7 +36,9 @@ edit them by script before publishing; a forked session (/branch) repeats its
 parent's history under its own id, so both count it (no call id was in two files over 30 days,
 2026-12-21: dedupe by call id if forks become common); a guard that let a call through
 because it crashed leaves nothing in a transcript to count, and one that asks when it can't run
-(push-guard, outward-guard) counts as a prompt, since a prompt's record names no hook; of what
+(push-guard, outward-guard) counts as a prompt, since a prompt's record names no hook; a refusal
+with no decision recorded (`prompt:unknown`) may be a running call stopped with Esc, which most
+records don't tell apart (82 of 89 over 30 days, 2026-12-23); of what
 outward-guard asks about, only the commands in RISKY count, so `gh workflow run`, `gh release`, netlify
 or fly don't (under 40 calls over 30 days, 2026-12-22: too few to compare).
 Stdlib only."""
@@ -84,11 +86,13 @@ MEMORY_LINES = 200       # Claude Code loads no more of MEMORY.md
 CLIP = 600
 WRITTEN_MAX = 1 << 16    # characters kept of a file the session wrote, to find a commit message
 NEXT_CALLS = 3           # calls of the same tool within which a refused one counts as retried
+COUNTING = 2             # raised when a metric changes meaning: the next run recounts every day it can
 SKIP = (b'{"type":"api-request', b'{"type":"data-flow', b'{"type":"file-history')
 REFUSED_AS = {"AskUserQuestion": "you:refused-question", "ExitPlanMode": "you:refused-plan"}
 DIALOGS = tuple(REFUSED_AS)
 
 HOOK_ERROR = re.compile(r"^\s*(?:Error: )?(?:Pre|Post)ToolUse:\S+ hook error: ")
+STOPPED = re.compile(r"\bstopped while running\b")
 HOOK_PREFIX = re.compile(r"^\[command hook \d+\]:?\s*")
 BRACKET_TAG = re.compile(r"^\[([a-z][\w-]*(?::[\w-]+){0,2})(?::[^\]\n]*)?\]")
 WORD_TAG = re.compile(r"^([a-z]+(?:-[a-z]+)*-(?:guard|check|gate|policy))\b")
@@ -474,10 +478,12 @@ class Session:
         if kind == "assistant":
             if msg.get("model") and msg["model"] != "<synthetic>":
                 self.models[self.stamp[:10]].add(str(msg["model"]))
+            turn = msg.get("id") or self.lines  # one message's calls come in a record each
             for b in content if isinstance(content, list) else []:
                 if isinstance(b, dict) and b.get("type") == "tool_use":
                     inp = b.get("input") if isinstance(b.get("input"), dict) else {}
-                    self.uses[str(b.get("id"))] = (str(b.get("name")), inp, self.lines)
+                    self.uses[str(b.get("id"))] = (str(b.get("name")), inp, self.lines, turn)
+                    self.between(str(b.get("name")), inp, turn)
                 elif isinstance(b, dict) and b.get("type") == "text":
                     self.said = str(b.get("text", ""))
         elif kind == "user":
@@ -490,9 +496,29 @@ class Session:
         elif kind == "system" and rec.get("subtype") == "stop_hook_summary":
             self.count("stops")
 
+    def between(self, name, inp, turn):
+        """Note, for each refused call not settled yet, whether this call is the same one again at
+        once: in the first message with a call since, after nothing there but other refused calls
+        sent again. The refused call's own message doesn't count: its later calls were made
+        before the refusal was read."""
+        def again(item):
+            return name == item["name"] and inp == item["input"]
+
+        resend = any(again(x) for x in self.refused)
+        for item in self.refused:
+            if turn == item["turn"]:
+                continue
+            first = item.setdefault("next", turn) == turn
+            if again(item):
+                item.setdefault("at_once", first and "between" not in item)
+            elif not resend:
+                item["between"] = True
+
     def words(self, text):
         if not text:
             return
+        for item in self.refused:
+            item["between"] = True
         if text.startswith("[Request interrupted"):
             if "for tool use" not in text:  # that one follows a refused call, counted there
                 self.count("you:interrupt")
@@ -529,13 +555,17 @@ class Session:
                 self.keep("stop-block", text)
 
     def result(self, rec, block):
-        name, inp, made = self.uses.pop(str(block.get("tool_use_id")), (None, None, 0))
+        name, inp, made, turn = self.uses.pop(str(block.get("tool_use_id")), (None, None, 0, 0))
         if name is None:
             return
         text = condense.text_of(block.get("content"))
         decided = rec.get("permissionDecision")
         decided = decided if isinstance(decided, dict) else {}
         denial = rec.get("toolDenialKind")
+        if denial == "user-rejected" and STOPPED.search(text[:400]) and condense.SAID not in text:
+            denial = None  # stopped with Esc after it had started: a call that ran, not a refusal
+            self.count("you:cancelled")
+            self.keep("you:cancelled", hint_of(name, inp))
         # A refusal in the dialog can come with no decision recorded, but only a prompt allows one.
         prompted = denial == "user-rejected" or str(decided.get("source", "")).startswith("user")
         self.count("calls")
@@ -566,7 +596,8 @@ class Session:
                 self.count(f"guard-down:{tag}")
             self.keep(f"refused:{tag}", f"{hint_of(name, inp)}\n{text}")
             self.refused.append({"name": name, "input": inp, "tag": tag, "left": NEXT_CALLS,
-                                 "at": self.lines, "day": self.stamp[:10]})
+                                 "at": self.lines, "day": self.stamp[:10],
+                                 "turn": turn})
         for risk in risks(name, inp):
             if risk == "push":
                 risk = f"push-{self.visibility(rec)}"
@@ -631,12 +662,16 @@ class Session:
 
     def retried(self, name, inp, made):
         """Settle earlier refusals of this tool: was this call the same one again? A call made
-        before the refusal came back (in parallel with it) is no answer to it."""
+        before the refusal came back (in parallel with it) is no answer to it. `at-once` is the
+        same call with no other call and no word from the person since: `same` may have done what
+        the guard asked first (loaded the skill, read the file)."""
         for item in list(self.refused):
             if item["name"] != name or made < item["at"]:
                 continue
             item["left"] -= 1
             how = alike(name, item["input"], inp)
+            if how == "same" and item.get("at_once"):
+                how = "at-once"
             if how or not item["left"]:
                 self.settle(item, how or "dropped")
                 self.refused.remove(item)
@@ -742,7 +777,11 @@ def sample():
            source="config")
     refuse("Write", {"file_path": "/a", "content": "x"},
            "PreToolUse:Write hook error: [command hook 4]: overwrite-guard: read it first [a]: b")
-    call("Write", {"file_path": "/a", "content": "x"})                    # the same call again
+    call("Write", {"file_path": "/a", "content": "x"})                    # the same call at once
+    refuse("Write", {"file_path": "/c", "content": "x"},
+           "PreToolUse:Write hook error: [command hook 4]: overwrite-guard: read it first [a]: b")
+    call("Read", {"file_path": "/c"})
+    call("Write", {"file_path": "/c", "content": "x"})                    # the same, once it was read
     refuse("Bash", {"command": "gh pr merge 1"},
            "PreToolUse:Bash hook error: excluded-guard could not run, so it refuses the command")
     refuse("Bash", {"command": "git fetch"}, "PreToolUse:Bash hook error: [command hook 9]: slow-guard "
@@ -753,6 +792,8 @@ def sample():
            kind="automode-blocked", source="config")
     refuse("Bash", {"command": "make x"}, "The user doesn't want to take this action right now",
            kind="cancelled", source="config")
+    call("Bash", {"command": "sleep 9"}, "This call was stopped while running, not refused before "
+         "it ran", True, toolDenialKind="user-rejected", permissionDecision=None)
     refuse("Bash", {"command": "curl example.org"}, "The classifier gave no answer",
            kind="automode-unavailable", source="config")
     refuse("Bash", {"command": "rm x"}, "PreToolUse:Bash hook error: [i=$(cat); grep '[a]' | bash "
@@ -784,9 +825,9 @@ def sample():
 
 
 EXPECTED = {
-    "typed": 4, "calls": 48, "decided": 48, "hooks": 3, "stops": 1,
+    "typed": 4, "calls": 52, "decided": 51, "hooks": 3, "stops": 1,
     "you:interrupt": 1, "you:refused": 1, "you:refused-question": 1, "you:refused-plan": 1,
-    "you:cancelled": 1,
+    "you:cancelled": 2,
     "you:other-option": 1, "you:typed-answer": 1,
     "dialogs": 1, "questions": 3, "recommended": 3, "subagents": 1,
     "skill:handoff": 1, "skill:superpowers:brainstorming": 1,
@@ -799,13 +840,14 @@ EXPECTED = {
     "cmd:db-write": 3, "risky:db-write:unprompted": 3,
     "cmd:push-public": 1, "risky:push-public:unprompted": 1,
     "prompt:hook:PreToolUse": 2, "prompt:unknown": 1, "prompt-refused:unknown": 1,
-    "refused:permission-rule": 1, "refused:overwrite-guard": 1, "refused:excluded-guard": 1,
+    "refused:permission-rule": 1, "refused:overwrite-guard": 2, "refused:excluded-guard": 1,
     "refused:auto-mode": 1, "refused:auto-mode-down": 1, "refused:old-guard": 1,
     "refused:practices:RESEARCH:missing": 1,
     "guard-down:excluded-guard": 1, "guard-down:slow-guard": 1, "refused:slow-guard": 1,
     "guard-down:gone-guard": 1, "refused:gone-guard": 1, "next:dropped:gone-guard": 1,
     "next:dropped:slow-guard": 1,
     "next:dropped:permission-rule": 1, "next:same:overwrite-guard": 1,
+    "next:at-once:overwrite-guard": 1,
     "next:dropped:excluded-guard": 1, "next:dropped:auto-mode": 1,
     "next:dropped:auto-mode-down": 1, "next:dropped:old-guard": 1,
     "next:changed:practices:RESEARCH:missing": 1,
@@ -1044,10 +1086,12 @@ def iso(ts):
 
 
 def since_day(state, days, now):
-    """The first UTC day a run covers: a day before what is already counted ends, or everything."""
+    """The first UTC day a run covers: a day before what is already counted ends, or everything,
+    as after a change of COUNTING. Days whose transcripts are gone keep their old counts, so a
+    `compare` that reaches back to them mixes the two meanings."""
     if days is not None:
         return iso(now - days * DAY)[:10]
-    if state.get("covered"):
+    if state.get("covered") and state.get("counting") == COUNTING:
         return iso(min(state["covered"], now) - DAY)[:10]
     return "0000-00-00"
 
@@ -1074,6 +1118,7 @@ def run(out, days, jobs, now):
     whole = since <= since_day(state, None, now)
     update_state(out, passed=now, covered=now if whole else state.get("covered"), finished=now,
                  error=None, sessions=sessions,
+                 counting=COUNTING if whole else state.get("counting"),
                  files=len(paths), since=since, models=sorted(seen | known),
                  new_models=new or None, upkeep=upkeep({r["cwd"] for r in rows}, today))
     return (f"read {sessions} sessions in {len(paths)} transcripts"
@@ -1137,6 +1182,23 @@ def rate_text(counts, metric):
     return f"{total:>7} in {both} of {len(of)} sessions with `{base}` ({share})"
 
 
+def metric_lines(counts):
+    """tally's counts as text, by group, the most widespread first."""
+    groups = collections.defaultdict(list)
+    for metric in sorted(counts, key=lambda k: (-len(counts[k][1]), k)):
+        if metric.startswith("next:"):
+            continue  # told beside its refusal
+        groups[metric.partition(":")[0] if base_of(metric) else "bases"].append(metric)
+    for name in sorted(groups):
+        yield f"\n{name}"
+        for metric in groups[name]:
+            tried = ", ".join(f"{how.replace('-', ' ')} {counts[k][0]}"
+                              for how in ("at-once", "same", "changed", "dropped")
+                              if (k := f"next:{how}:{metric.removeprefix('refused:')}") in counts)
+            yield (f"  {metric:<46}{rate_text(counts, metric)}"
+                   + (f"; next try: {tried}" if name == "refused" and tried else ""))
+
+
 def report(args):
     rows = [r for r in read_jsonl(args.out, "rows.jsonl")
             if args.since <= r["day"] < args.until]
@@ -1148,18 +1210,8 @@ def report(args):
           f"last good run {iso(state['passed']) if state.get('passed') else 'never'}")
     if state.get("error"):
         print(f"THE LAST RUN FAILED: {state['error']}")
-    groups = collections.defaultdict(list)
-    for metric in sorted(counts, key=lambda k: (-len(counts[k][1]), k)):
-        if metric.startswith("next:"):
-            continue  # told beside its refusal
-        groups[metric.partition(":")[0] if base_of(metric) else "bases"].append(metric)
-    for name in sorted(groups):
-        print(f"\n{name}")
-        for metric in groups[name]:
-            tried = ", ".join(f"{how} {counts[k][0]}" for how in ("same", "changed", "dropped")
-                              if (k := f"next:{how}:{metric.removeprefix('refused:')}") in counts)
-            print(f"  {metric:<46}{rate_text(counts, metric)}"
-                  + (f"; next try: {tried}" if name == "refused" and tried else ""))
+    for line in metric_lines(counts):
+        print(line)
     never = sorted(s for s in authored_skills() if f"skill:{s}" not in counts)
     print(f"\nauthored skills that never loaded: {', '.join(never) or 'none'}")
     models = collections.Counter(m for r in {(r["session"], m) for r in rows for m in r["models"]}

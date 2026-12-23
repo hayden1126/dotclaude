@@ -299,6 +299,7 @@
       "Read(~/.okta/**)",
       "Read(~/.vault-token)",
       "Read(~/.terraform.d/credentials.tfrc.json)",
+      "Read(~/.local/state/dotclaude/improver/test.jsonl)",
       "Edit(~/.local/bin/**)",
       "Edit(~/.bun/bin/**)",
       "Edit(~/.cargo/bin/**)",
