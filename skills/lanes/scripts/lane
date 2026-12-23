@@ -7250,8 +7250,8 @@ def pull_notes(repo: Repo, remote: dict, store: str, key: str) -> None:
     paths = [n for n in lanelib.NOTES_FILES if n in remote["files"]
              or tree_file(repo.common_dir, local.commit, n) is not None]
     write_notes(repo, remote["files"], paths)
-    # No device name: in a repo opted in with --push-ok the lead branch may be pushed under the
-    # standing OK, and device names stay off public GitHub. Staged first: the only-mode commit
+    # No device name: the lead branch may be pushed (in a private repo opted in with --push-ok,
+    # with no ask), and device names stay off public GitHub. Staged first: the only-mode commit
     # refuses a path neither the index nor HEAD knows (a PLAN.md new to the lead branch), and
     # the add stages a removal too.
     msg = f"STATUS, PLAN: the lead's notes, taken over at {them}"
@@ -12547,8 +12547,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--autopass", action=argparse.BooleanOptionalAction, default=None,
                    help="auto-pass in the lanes and the main checkout (on when never set)")
     p.add_argument("--push-ok", dest="push_ok", action=argparse.BooleanOptionalAction,
-                   default=None, help="the standing push OKs hooks/push_guard.py checks: the "
-                   "lead branch, and a shared lane's own lane/<id> branch (off when never set)")
+                   default=None, help="the standing push OKs hooks/push_guard.py checks: a "
+                   "private repo's lead branch, and a shared lane's own lane/<id> branch (off when never set)")
     p.add_argument("--device", metavar="NAME",
                    help="this device's name in the coordination repo, its branch device/NAME; "
                         "every repo's lanes share it ('' with --machine-wide for none)")

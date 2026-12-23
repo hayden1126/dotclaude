@@ -54,7 +54,9 @@ run exempt. Re-probe after a Claude Code update. So (route):
               "fix the gh docs"`) is text.
   too long    Over CMD_MAX, such a command refuses unread.
 The refusal names the fix: spell values out (no $ or other expansion) and run gh as plain calls;
-with a brace outside quotes it adds: quote the word, as in 'repos/{owner}/{repo}/pulls'.
+with a brace outside quotes it adds: quote the word, as in 'repos/{owner}/{repo}/pulls'. A
+command that can't be read is often a wait loop, so that refusal ends with the two bare calls
+that wait (WAIT).
 
 Gated calls in a gh call, read with gh_publish_check.py's parse_flags (argv order kept, so
 pflag's last spelling wins). A flag that turns a call off (`--undo`, `--disable-auto`,
@@ -928,6 +930,9 @@ UNREAD = ("The gate can't read this command, and gh in it may run with your logi
           "values out (no $ or other expansion) and run gh as plain calls")
 BRACES = ("; a word with braces must be quoted, as in 'repos/{owner}/{repo}/pulls' (still "
           "refused unquoted, since zsh may expand it)")
+# Printed last, after BRACES, which continues UNREAD's sentence.
+WAIT = ("To wait, run one bare call with no loop or `echo $?`: `gh pr checks <n> --watch`, or "
+        "`gh run watch <id> --exit-status`.")
 
 
 def route(event, command):
@@ -946,7 +951,7 @@ def route(event, command):
     if calls is None:
         if not GH_WORD.search(flat(command)):
             return None, []
-        return f"{TAG} {UNREAD}{BRACES if unquoted_brace(command) else ''}.", []
+        return f"{TAG} {UNREAD}{BRACES if unquoted_brace(command) else ''}. {WAIT}", []
     return None, calls
 
 

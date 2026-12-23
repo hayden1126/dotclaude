@@ -254,9 +254,10 @@ class LanePushes(Base):
             self.assertIn("fixes a private finding", self.assertKind("ask", c, cwd=cwd), (cwd, c))
         # `lane done` removes the flag: the standing OKs and silence come back
         os.remove(P.private_fix_path(self.common, "fix"))
-        self.assertKind("pass", "git push origin chore/lead", cwd=self.main)
         self.assertKind("pass", "git push origin lane/feat", cwd=self.lanes["feat"])
         self.assertKind("none", "git push origin feat/x", cwd=self.lanes["feat-x"])
+        self.private = True
+        self.assertKind("pass", "git push origin chore/lead", cwd=self.main)
 
     def test_a_flagged_lanes_work_asks_after_a_rename_or_a_switch(self):
         # a renamed or switched flagged lane: every push still asks (no work lookups)
@@ -531,6 +532,19 @@ class OutOfScope(Base):
 
 
 class LeadPushes(Base):
+    """The lead branch's standing OK, which holds only in a private repo."""
+
+    def setUp(self):
+        super().setUp()
+        self.private = True
+
+    def test_a_repo_not_known_to_be_private_asks(self):
+        git("remote", "set-url", "origin", "https://github.com/o/r.git", cwd=self.main)
+        for self.private in (False, None):
+            reason = self.assertKind("ask", "git push origin chore/lead", cwd=self.main)
+            self.assertIn("only in a private repo", reason)
+            self.assertIn("1 commit of the lead branch chore/lead", reason)
+
     def test_the_lead_branch_with_status_and_plan_only_passes(self):
         self.assertKind("pass", "git push origin chore/lead", cwd=self.main)
         self.write("PLAN.md", "# Plan\n")
@@ -637,6 +651,213 @@ class LeadPushes(Base):
         self.write("STATUS.md", "# Status, no line\n")
         self.commit("STATUS")
         self.assertKind("ask", "git push origin chore/lead", cwd=self.main)
+
+
+class LeadHistory(Base):
+    """The lead branch's commits that origin/main lacks never reach a repo that isn't private by
+    another branch: a lane that merged the lead branch, where it should have carried STATUS.md."""
+
+    URL = "https://github.com/o/r.git"
+    HELD = "commits of the lead branch chore/lead"
+
+    def setUp(self):
+        super().setUp()
+        self.write("STATUS.md", "# Status\n\nLead branch: `chore/lead`\n\nmore\n")
+        self.lead = self.commit("STATUS: more")  # the lead branch is now 2 past origin/main
+        git("remote", "set-url", "origin", self.URL, cwd=self.main)
+        self.shared, self.plain = self.lanes["feat"], self.lanes["feat-x"]
+        for lane in (self.shared, self.plain):
+            self.write("work.py", "x = 1\n", cwd=lane)
+            self.commit("work", cwd=lane)
+
+    def merge_lead(self, *lanes):
+        for lane in lanes or (self.shared, self.plain):
+            git("merge", "-q", "--no-edit", "chore/lead", cwd=lane)
+
+    def off(self, command, cwd):
+        return P.classify({"tool_name": "Bash", "cwd": cwd, "tool_input": {
+            "command": command, "dangerouslyDisableSandbox": True}})
+
+    def assertAsksWhy(self, *whys):
+        """A lane's push asks, for each of whys; a private repo's is as before."""
+        reason = self.assertKind("ask", "git push origin lane/feat", cwd=self.shared)
+        for why in whys:
+            self.assertIn(why, reason)
+        self.private = True
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.shared)
+        self.private = False
+
+    def test_a_lane_that_merged_the_lead_branch_is_refused(self):
+        self.merge_lead()
+        for on in (True, False, None):  # opted in or not
+            self.opt_in(on)
+            for command, cwd in (("git push origin lane/feat", self.shared),
+                                 ("git push origin feat/x", self.plain),
+                                 ("git push -u origin feat/x", self.plain),
+                                 ("git push", self.plain),
+                                 ("git push origin feat/x:y", self.plain),
+                                 (f"git -C {self.plain} push origin feat/x", self.tmp),
+                                 ("git push origin feat/x", self.main)):
+                with self.subTest(command=command, on=on):
+                    reason = self.assertKind("deny", command, cwd=cwd)
+                    self.assertIn("2 " + self.HELD, reason)
+                    self.assertIn("cherry-pick", reason)
+                    self.assertIn("Lifecycle step 6", reason)
+
+    def test_the_refusal_says_whether_github_answered(self):
+        self.merge_lead(self.plain)
+        self.assertIn("o/r, which is public",
+                      self.assertKind("deny", "git push origin feat/x", cwd=self.plain))
+        self.private = None
+        self.assertIn("isn't known to be private",
+                      self.assertKind("deny", "git push origin feat/x", cwd=self.plain))
+
+    def test_one_lead_commit_is_enough(self):
+        git("merge", "-q", "--no-edit", "chore/lead~1", cwd=self.shared)
+        self.assertIn("1 commit of the lead branch",
+                      self.assertKind("deny", "git push origin lane/feat", cwd=self.shared))
+
+    def test_a_branch_record_on_origin_doesnt_excuse_them(self):
+        """What another branch on origin holds is only on record here, so it never counts."""
+        self.merge_lead(self.shared)
+        git("update-ref", "refs/remotes/origin/old", self.lead, cwd=self.main)
+        self.assertKind("deny", "git push origin lane/feat", cwd=self.shared)
+
+    def test_a_carry_passes(self):
+        text = git("show", "chore/lead:STATUS.md", cwd=self.main)
+        for lane in (self.shared, self.plain):
+            self.write("STATUS.md", text + "\n", cwd=lane)
+            self.commit("STATUS: the lead's notes", cwd=lane)
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.shared)
+        self.assertNotIn("lead branch",
+                         self.assertKind("ask", "git push origin feat/x", cwd=self.plain))
+
+    def test_lead_commits_origin_main_has_pass(self):
+        """Once the lead's commits are on origin/main, a lane that merges it may push them."""
+        git("update-ref", "refs/remotes/origin/main", self.lead, cwd=self.main)
+        git("merge", "-q", "--no-edit", "origin/main", cwd=self.shared)
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.shared)
+
+    def test_the_base_is_the_lanes_configs_when_it_names_one(self):
+        self.merge_lead(self.shared)
+        git("update-ref", "refs/remotes/origin/dev", self.lead, cwd=self.main)
+        with open(self.config_path(), "a", encoding="utf-8") as f:
+            f.write('base = "origin/dev"\n')
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.shared)
+
+    def test_the_lead_branch_under_another_name_or_among_others_is_refused(self):
+        for command in ("git push origin chore/lead:other", "git push origin HEAD:other",
+                        "git push origin chore/lead feat/x", "git push --all origin",
+                        "git push --mirror origin", "git push origin chore/lead~1:chore/lead"):
+            with self.subTest(command=command):
+                self.assertKind("deny", command, cwd=self.main)
+
+    def test_the_lead_branch_itself_asks_with_the_count(self):
+        for on in (True, None):
+            self.opt_in(on)
+            for command in ("git push origin chore/lead", "git push", "git push origin HEAD",
+                            "git push origin chore/lead:refs/heads/chore/lead"):
+                with self.subTest(command=command, on=on):
+                    self.assertIn("2 " + self.HELD,
+                                  self.assertKind("ask", command, cwd=self.main))
+
+    def test_a_private_repo_a_folder_here_and_a_delete_are_unchanged(self):
+        self.merge_lead()
+        self.private = True
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.shared)
+        self.assertKind("none", "git push origin feat/x", cwd=self.plain)
+        self.private = False
+        self.assertNotIn("lead branch",
+                         self.assertKind("ask", "git push origin :feat/x", cwd=self.plain))
+        git("remote", "set-url", "origin", os.path.join(self.tmp, "origin.git"), cwd=self.main)
+        self.assertKind("none", "git push origin feat/x", cwd=self.plain)
+
+    def test_one_public_push_url_among_several_is_enough(self):
+        self.merge_lead(self.plain)
+        git("remote", "set-url", "--push", "origin", os.path.join(self.tmp, "o.git"),
+            cwd=self.main)
+        self.assertKind("none", "git push origin feat/x", cwd=self.plain)
+        git("remote", "set-url", "--push", "--add", "origin", self.URL, cwd=self.main)
+        self.assertKind("deny", "git push origin feat/x", cwd=self.plain)
+
+    def test_a_repo_with_no_lead_branch_is_unchanged(self):
+        self.merge_lead(self.shared)
+        self.write("STATUS.md", "# Status\n\nThe Lead branch: is named elsewhere.\n")
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.shared)
+        os.remove(os.path.join(self.main, "STATUS.md"))
+        self.assertKind("pass", "git push origin lane/feat", cwd=self.shared)
+
+    def test_a_lead_branch_that_isnt_here_asks(self):
+        self.write("STATUS.md", "Lead branch: `chore/gone`\n")
+        self.assertAsksWhy("chore/gone", "no such branch")
+        self.assertNotIn("not checked",  # a delete sends no commit
+                         self.assertKind("ask", "git push origin :feat/x", cwd=self.plain))
+
+    def test_a_lead_line_that_cant_be_read_asks(self):
+        for line in ("Lead branch: chore/lead", "Lead branch: `a..b`", "Lead branch: `chore/lead~1`",
+                     "Lead branch:"):
+            with self.subTest(line=line):
+                self.write("STATUS.md", line + "\n")
+                self.assertAsksWhy("names no branch in backquotes")
+
+    def test_a_status_that_cant_be_read_asks(self):
+        path = os.path.join(self.main, "STATUS.md")
+        os.remove(path)
+        os.mkdir(path)
+        self.assertAsksWhy("STATUS.md can't be read")
+
+    def test_a_long_status_is_read(self):
+        self.merge_lead(self.shared)
+        self.write("STATUS.md", "Lead branch: `chore/lead`\n" + "x" * (110 << 10))
+        self.assertKind("deny", "git push origin lane/feat", cwd=self.shared)
+
+    def test_a_missing_base_or_a_git_failure_asks(self):
+        with open(self.config_path(), "a", encoding="utf-8") as f:
+            f.write('base = "origin/gone"\n')
+        self.assertAsksWhy("origin/gone")
+
+    def test_a_hung_github_never_turns_the_refusal_into_a_prompt(self):
+        """One call may use up BUDGET: what git had to say was read before it."""
+        self.merge_lead()
+        self.lists(WORD)
+        self.write("notes.md", f"the {WORD} client\n", cwd=self.plain)
+        self.commit("more", cwd=self.plain)
+
+        def hangs(url):
+            P._END[0] = 0
+        with mock.patch.object(P, "github_private", hangs):
+            for command, cwd in (("git push origin feat/x", self.plain),
+                                 ("git push origin lane/feat", self.shared)):  # rule asks first
+                with self.subTest(command=command):
+                    self.assertIn("isn't known to be private",
+                                  self.assertKind("deny", command, cwd=cwd))
+
+    def test_the_lead_branch_with_a_followed_tag_still_asks(self):
+        git("tag", "-a", "-m", "v1", "v1", "origin/main", cwd=self.main)
+        self.assertIn("2 " + self.HELD, self.assertKind(
+            "ask", "git push --follow-tags origin chore/lead", cwd=self.main))
+        self.assertKind("deny", "git push --follow-tags origin chore/lead:other", cwd=self.main)
+
+    def test_the_rebuild_steps_name_the_configs_base(self):
+        self.merge_lead(self.shared)
+        git("update-ref", "refs/remotes/origin/dev", "origin/main", cwd=self.main)
+        with open(self.config_path(), "a", encoding="utf-8") as f:
+            f.write('base = "origin/dev"\n')
+        reason = self.assertKind("deny", "git push origin lane/feat", cwd=self.shared)
+        self.assertIn("--not chore/lead origin/dev`", reason)
+        self.assertNotIn("origin/main", reason)
+
+    def test_an_unreadable_push_asks_only_where_it_can_reach_github(self):
+        self.merge_lead(self.plain)
+        chain = "git status && git push origin feat/x"
+        self.assertKind("none", chain, cwd=self.plain)
+        kind, reason = self.off(chain, self.plain)
+        self.assertEqual(kind, "ask")
+        self.assertIn("2 " + self.HELD, reason)
+        self.assertIn("2 " + self.HELD,
+                      self.assertKind("ask", "git push origin 'feat/x'", cwd=self.plain))
+        self.private = True
+        self.assertEqual(self.off(chain, self.plain)[0], "none")
 
 
 class Denylist(Base):
@@ -1428,6 +1649,7 @@ class StaleRecord(Base):
 
     def test_a_default_branch_the_remote_dropped_is_not_trusted(self):
         """A fetch leaves origin/HEAD on the old default: only what every main has counts."""
+        self.write("STATUS.md", "no lead branch: its check reads origin/main alone\n")
         sha = self.pushed(f"the {WORD} client\n", branch="master")
         git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master",
             cwd=self.main)
@@ -1609,6 +1831,7 @@ class StaleRecord(Base):
                 self.assertKind(kind, self.UNREAD, cwd=self.lane)
 
     def test_a_remote_with_no_main_record_is_scanned_whole(self):
+        self.write("STATUS.md", "no lead branch: its check reads origin/main alone\n")
         sha = self.pushed(f"the {WORD} client\n")
         git("remote", "set-head", "origin", "--delete", cwd=self.main)
         git("update-ref", "-d", "refs/remotes/origin/main", cwd=self.main)
@@ -1748,7 +1971,10 @@ class PublicPush(Base):
         git("remote", "set-url", "--push", "--add", "origin", self.URL, cwd=self.main)
         self.assertKind("ask", "git push origin feat/x", cwd=self.lane)
 
-    def test_the_standing_oks_are_unchanged(self):
+    def test_a_shared_lanes_standing_ok_holds_and_the_leads_needs_a_private_repo(self):
+        self.assertKind("pass", "git push origin lane/feat")
+        self.assertKind("ask", "git push origin chore/lead", cwd=self.main)
+        self.private = True
         self.assertKind("pass", "git push origin lane/feat")
         self.assertKind("pass", "git push origin chore/lead", cwd=self.main)
 

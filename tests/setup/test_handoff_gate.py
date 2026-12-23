@@ -409,6 +409,19 @@ class Spellings(Base):
         self.assertAllowed("gh api 'repos/{owner}/{repo}/pulls'")
         self.assertNotIn("brace", self.assertRefused("gh pr view $X", "can't read"))
 
+    def test_the_refusal_names_two_waits_the_gate_reads(self):
+        waits = [re.sub(r"<\w+>", "5", c) for c in re.findall(r"`(gh [^`]*)`", G.WAIT)]
+        self.assertEqual(waits, ["gh pr checks 5 --watch", "gh run watch 5 --exit-status"])
+        self.stale()
+        for wait in waits:
+            with self.subTest(wait=wait):
+                self.assertAllowed(wait)
+                self.assertAllowed(wait, off=True)
+                self.assertRefused(f"{wait}; echo $?", G.WAIT)
+                self.assertRefused(f"until {wait}; do sleep 30; done", G.WAIT, off=True)
+        reason = self.assertRefused("gh api repos/{owner}/{repo}/pulls", "can't read")
+        self.assertLess(reason.index(G.BRACES), reason.index(G.WAIT))
+
     def test_non_ascii_counts_only_outside_quotes(self):
         # A quoted title stays one word, as zsh reads it, so the --draft in it is no flag.
         self.stale()
