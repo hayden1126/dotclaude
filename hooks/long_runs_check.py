@@ -11,7 +11,8 @@ PR command (.lane/artifacts/replay.py in the guards lane). It fires only on:
     but install would have fired in 296 of 443 real sessions, and the lock name doesn't say
     whether the run is long;
   - a second DIFFERENT whole suite in a session, from the generic table below. A rerun never
-    counts, nor does a narrowed run (one test file, `::`, a name filter).
+    counts, nor does a narrowed run (one test file, `::`, a name filter). `run_suites.py`
+    counts as each suite it names, so several fire it at once, and `all` is a heavy gate.
 
 The repo's list is `[long_runs] gates = [...]` in .claude/practices/config.toml: each entry is an
 argv prefix, never a pattern, since a repo writes it. It can only add gates.
@@ -66,6 +67,8 @@ FROM_PRACTICES = ("ADD_VERBS", "AT", "PIP_HEAD", "Budget", "CMD_MAX", "CONFIG_MA
 
 SKILL = "long-runs"
 LOCKS = ("suite", "gate")
+RUN_SUITES = "run_suites.py"  # dotclaude's tests/run_suites.py, which takes suite names
+RUN_SUITES_VALUES = ("--jobs", "--logs", "--root")
 RULE_ID = "LONG-RUNS"
 GATES_MAX = 50
 GATE_LEN_MAX = 200
@@ -73,6 +76,8 @@ SOURCE_FILE = re.compile(r"\.(py|ts|tsx|js|jsx|mjs|cjs|rb|rs|go|java|kt)(:\d+)?$
 VALUE_FLAGS = {"-n", "--numprocesses", "--tb", "--maxfail", "-p", "--pattern", "--color", "--reporter",
                "--durations", "--workers", "-j", "--jobs", "-count", "-parallel", "-timeout",
                "--timeout", "--cov", "--cov-report", "--log-level", "-w"}
+UNITTEST_VALUES = {"-t", "--top-level-directory"}  # -t is something else to gradle and nox
+RUN_WRAPPERS = ("uv", "poetry", "hatch", "pdm")
 NOT_A_RUN = {"--version", "--help", "-h", "--collect-only", "--co", "--lf", "--last-failed",
              "--list", "--listTests", "--list-tests", "--no-run"}
 NOT_A_RUN_FOR = {"make": {"-n", "--dry-run", "--just-print"}, "tox": {"-l", "-a", "--listenvs"},
@@ -100,7 +105,7 @@ def narrowed(args, flags=()):
 
 def unwrap(name, args):
     """(the runner, its arguments), through python -m, npx and exec; None when it isn't one."""
-    if name in ("uv", "poetry", "hatch", "pdm") and args[:1] == ["run"]:
+    if name in RUN_WRAPPERS and args[:1] == ["run"]:
         rest = [a for a in args[1:] if not a.startswith("-")]
         if not rest:
             return None
@@ -113,6 +118,33 @@ def unwrap(name, args):
     if name in ("pnpm", "yarn", "bundle") and args[:1] == ["exec"] and len(args) > 1:
         return args[1], args[2:]
     return name, args
+
+
+def suites_named(name, args):
+    """The suites a run_suites.py command names; None for any other command, or a look at it."""
+    if name in RUN_WRAPPERS and args[:1] == ["run"]:
+        i = next((i for i, a in enumerate(args) if i and not a.startswith("-")), len(args))
+        name, args = os.path.basename(args[i]) if i < len(args) else "", args[i + 1:]
+    if re.fullmatch(r"python[\d.]*", name):
+        i = 0
+        while i < len(args) and args[i].startswith("-") and args[i] not in ("-m", "-c", "-"):
+            i += 2 if args[i] in ("-X", "-W") else 1
+        name, args = os.path.basename(args[i]) if i < len(args) else "", args[i + 1:]
+    if name != RUN_SUITES or NOT_A_RUN & set(args):
+        return None
+    return [a for i, a in enumerate(args) if not a.startswith("-")
+            and (i == 0 or args[i - 1] not in RUN_SUITES_VALUES)]
+
+
+def one_suite_each(name, args):
+    """The command, or for run_suites.py the plain unittest run of each suite it names, so that
+    either way of running a suite gives it one key. `all` gives none: it is a heavy gate, and a
+    suite run after it isn't a second one."""
+    named = suites_named(name, args)
+    if named is None:
+        return [(name, args)]
+    return [("unittest", ["discover", "-s", f"tests/{n}", "-t", f"tests/{n}"])
+            for n in named if named != ["all"]]
 
 
 def suite_args(name, args):
@@ -162,6 +194,8 @@ def suite_key(name, args, rest):
     verbosity, fail-fast or parallel flags stays the same suite. Known limit: the same words in
     two dirs read as one suite, so that second suite gets no deny. A wrong deny on a rerun costs
     more than a miss here, and neither a session's cwd nor a cd tells the two apart reliably."""
+    runner = unwrap(name, args)[0]
+    values = VALUE_FLAGS | UNITTEST_VALUES if runner == "unittest" else VALUE_FLAGS
     kept, skip = [], False
     for a in rest:
         if skip:
@@ -169,10 +203,10 @@ def suite_key(name, args, rest):
         elif a.split("=", 1)[0] in SUITE_FLAGS:
             kept.append(a)
         elif a.startswith("-"):
-            skip = a in VALUE_FLAGS
+            skip = a in values
         else:
             kept.append(a.rstrip("/") or a)
-    return hashlib.sha256(json.dumps([unwrap(name, args)[0], kept]).encode()).hexdigest()[:32]
+    return hashlib.sha256(json.dumps([runner, kept]).encode()).hexdigest()[:32]
 
 
 def is_heavy(name, args, gates):
@@ -192,6 +226,8 @@ def is_heavy(name, args, gates):
                 i += 1
             if lock in LOCKS:
                 return True
+    if suites_named(name, args) == ["all"]:
+        return True
     return any(name == os.path.basename(g[0]) and args[:len(g) - 1] == g[1:] for g in gates)
 
 
@@ -309,8 +345,9 @@ def check(event):
         return None
     project = PC.bash_project(event)
     gates = repo_gates(project)
-    suites = {suite_key(n, a, rest) for n, a in commands if n
-              and (rest := suite_args(n, a)) is not None}
+    suites = {suite_key(n, a, rest) for name, args in commands if name
+              for n, a in one_suite_each(name, args)
+              if (rest := suite_args(n, a)) is not None}
     heavy = any(n and is_heavy(n, a, gates) for n, a in commands)
     if not (heavy or suites):
         return None

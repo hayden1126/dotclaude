@@ -316,6 +316,39 @@ class GenericSuites(Base):
         self.assertIsNone(self.pre("python3 -m unittest discover -s tests/setup"))
         self.assertIn("long-runs", self.pre("python3 -m unittest discover -s tests/lanes"))
 
+    def test_run_suites_counts_each_suite_it_names(self):
+        run = "python3 tests/run_suites.py"
+        for n, command in enumerate((f"{run} setup lanes", f"{run} all", f"{run} --jobs 2 all", "python3 -u -X dev tests/run_suites.py all",
+                                     "uv run python3 tests/run_suites.py all",
+                                     "tests/run_suites.py --plain setup lanes")):
+            with self.subTest(command=command):
+                self.assertIn("long-runs", self.pre(command, session=f"many{n}"))
+        for command in (f"{run} all --help", f"{run} setup", f"{run} --jobs 2 setup", f"{run} --plain --logs /tmp/x setup",
+                        "./tests/run_suites.py --jobs=2 --root /tmp/y setup",
+                        "cat tests/run_suites.py", "python3 tests/other.py setup lanes"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.pre(command))
+        self.assertIn("long-runs", self.pre(f"{run} lanes"))
+
+    def test_run_suites_and_unittest_name_the_same_suites(self):
+        both = "python3 tests/run_suites.py setup lanes && git commit -m y"
+        self.assertIsNone(self.pre(both))  # left to the practices hook, but counted
+        for command in ("python3 tests/run_suites.py setup",
+                        "python3 -m unittest discover -s tests/lanes -t tests/lanes",
+                        "python3 -m unittest discover -s tests/lanes"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.pre(command))
+
+    def test_dash_t_takes_a_value_only_for_unittest(self):
+        self.assertIsNone(self.pre("gradle test"))
+        self.assertIsNone(self.pre("gradle -t test"))  # --continuous
+        self.assertIsNone(self.pre("nox -t unit", session="n"))
+        self.assertIn("long-runs", self.pre("nox -t e2e", session="n"))  # another tag's sessions
+
+    def test_one_suite_after_all_is_no_second_suite(self):
+        self.assertIsNone(self.pre("python3 tests/run_suites.py all && git commit -m y"))
+        self.assertIsNone(self.pre("python3 tests/run_suites.py setup"))
+
     def test_narrowed_runs_never_count(self):
         for command in ("pytest tests/test_x.py", "pytest tests/test_x.py::test_a",
                         "pytest -k fast", "pytest -kfast", "python3 -m unittest tests.foo.Bar",
@@ -352,6 +385,10 @@ class RepoList(Base):
         self.assertIn("long-runs", self.pre("./gate.sh --all", session="a"))
         self.assertIn("long-runs", self.pre("uv run nightly", session="b"))
         self.assertIsNone(self.pre("uv run other", session="c"))
+
+    def test_a_repo_can_list_run_suites(self):
+        self.config_toml('[long_runs]\ngates = ["python3 tests/run_suites.py"]\n')
+        self.assertIn("long-runs", self.pre("python3 tests/run_suites.py setup"))
 
     def test_a_repo_can_list_one_of_its_locks(self):
         self.config_toml('[long_runs]\ngates = ["lane lock quiet"]\n')
@@ -457,7 +494,8 @@ class Wiring(unittest.TestCase):
     def test_the_filter_passes_gates_and_skips_the_rest(self):
         for command in ("lane trial --run x", "lane lock suite -- y", "pytest", "npm test",
                         "python3 -m unittest discover", "npx vitest run", "cargo test",
-                        "go test ./...", "make check", "tox"):
+                        "go test ./...", "make check", "tox",
+                        "python3 tests/run_suites.py setup"):
             with self.subTest(command=command):
                 self.assertTrue(self.run_entry(command))
         for command in ("ls -la", "git status", "cat README.md"):

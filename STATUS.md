@@ -12,9 +12,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next: the lanes.** Merged: #249, #251, #252 (superpowers off, a trial until 2027-01-25), #253. Order: improver
-  (#250, moved ahead: it was finished), gate-runner (building: the suite script, then a Haiku trial), exam-prep-retro-5
-  when ready. tray-spike (no PR) plans from `~/scratch/session-panel/SPIKE-NOTES-2026-12-22.md`. The
+- **Next: the lanes.** Merged: #249 to #253 (#252: superpowers off, a trial until 2027-01-25; #250: the weekly
+  collector). Order: gate-runner (building: the suite script, then a Haiku trial), exam-prep-retro-5 when ready. tray-spike (no PR) plans from `~/scratch/session-panel/SPIKE-NOTES-2026-12-22.md`. The
   lead's own: 76 old agent worktrees. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
   Both devices are opted in to `lane init --status-limit 120`: STATUS may not grow past main's.
@@ -63,7 +62,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Backlog (one line each; full text at 580e5e8)
 **Hayden's ideas and features**
-- The setup improver, then the repo improver: design approved, nothing built (PLAN.md).
+- The setup improver: step 1, the weekly collector, is in (#250). Next: step 2, with `lane ls` naming a stale
+  collector; then the repo improver (PLAN.md).
 - Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
 - Lane plans that start without Hayden's accept: his yes to the idea; first a prompt on every
   direct deploy and database write, then the ExitPlanMode hook test.
