@@ -5,16 +5,18 @@
 > in its record (`lane ls`). Full text of every backlog line below, as of the trim:
 > `git show 580e5e8:STATUS.md` (search the item's title). Soft ceiling: about 120 lines.
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 Base: `main`. Branch and PR state: `gh pr list`, `git log main..HEAD`.
 Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merge order carries
 them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next: the lanes.** Merged: #249 to #254 (#252: superpowers off, a trial until 2027-01-25; #250: the weekly
-  collector; #254: `tests/run_suites.py`, Haiku agent dropped). Order: exam-prep-retro-5 when ready. tray-spike (no PR) plans from `~/scratch/session-panel/SPIKE-NOTES-2026-12-22.md`. The
-  lead's own: 76 old agent worktrees. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
+- **Next (lead): run the three lanes Hayden picked on 2026-12-23.** Expected merge order: policy-cwd, stop-timeout,
+  improver-read; one that is ready early may go first. Give each its suite slot and install go in turn.
+- **Now:** #249 to #255 merged (`git log --first-parent origin/main`), their lanes closed. #252 turned superpowers
+  off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
+  `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
   Both devices are opted in to `lane init --status-limit 120`: STATUS may not grow past main's.
 - The Mac's install is at 9652d90; its lead is a `Chat on <the Mac's host>` row.
@@ -39,9 +41,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   problems in real sessions (PLAN.md "Next: the setup improver and the repo improver").
 
 ## Asks (open with Hayden, none urgent)
-- The stale-install-hold fix; a compaction with `sudo fstrim -v /` first and the OneDrive archive
-  (`~/scratch/research/wsl-onedrive-archive-2026-12-13.md`); the laptop GPU (11 Brave crashes);
-  two named limits of the push guard (private FINDINGS HN1).
+- The stale-install-hold fix; the laptop GPU (11 Brave crashes); two push guard limits (private FINDINGS HN1).
 - Rescan the sandboxed `rm` gap (`python3 -I ~/scratch/sandbox-audit/rm_scan.py`, due since
   2026-11-04); sending the drafted `$CLAUDE_JOB_DIR/tmp` report and two Write-tool bug drafts
   in `/feedback`.
@@ -63,13 +63,12 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Backlog (one line each; full text at 580e5e8)
 **Hayden's ideas and features**
-- The setup improver: step 1 is in (#250); step 2 next (`lane ls` names a stale collector), then the repo improver (PLAN.md).
+- The setup improver: step 1 is in (#250); step 2 is lane improver-read (with `lane ls` naming a stale collector), then the repo improver (PLAN.md).
 - Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
-- Lane plans that start without Hayden's accept: his yes to the idea; first a prompt on every
-  direct deploy and database write, then the ExitPlanMode hook test.
+- Lane plans that start without Hayden's accept: his yes to the idea; the deploy and database prompt is in (#253).
+  Next: check the limits `hooks/outward_guard.py` names, then the ExitPlanMode hook test. Not picked 2026-12-23.
 - The Tray (the shared board; away work folded in): `~/scratch/session-panel/BOARD-2026-12-22.md`, private.
-- Reposition the project: no spec.
-- Click a file path in a tmux pane to show it in Explorer or Finder: not researched.
+- Reposition the project: no spec. Click a file path in a tmux pane to show it in Explorer or Finder: not researched.
 - exam-prep hubs on Hayden's own domain: future; subdomain, access and migration are his calls.
 - Several Claude accounts on one machine: his fork; first fix the custom `CLAUDE_CONFIG_DIR`
   breaking the hook layer.
@@ -102,7 +101,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - `hooks/session-title.sh` overwrites a `/rename` (sent to two-machine; not picked).
 - Timed runs sent to the idle machine (two-machine item 5, design only).
 - 76 agent worktrees left (122 removed 2026-12-21): 67 with commits not matched to main, 8 dirty, 1 with notes.
-- Stop hook 7 (lane-identity.sh, by position) timed out at 5 s about 1,200 times in 30 days (improver): find why.
+- Stop hook 7 (lane-identity.sh, by position) timed out at 5 s about 1,200 times in 30 days (improver): lane stop-timeout.
 - Stale worktree admin dirs come back: leave them. Cosmetic: `lane ls` PR column past 200 PRs.
 
 **Guards and security** (detail private: sandbox-audit FINDINGS)
@@ -121,6 +120,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   forge a line its judge reads (chrome-timing's review, 2026-12-19); fix: split on \n only.
 
 **Tests and flakes**
+- subagent-policy:1020 `_worktree()` raises when the hook's cwd is exactly `.claude/worktrees`, so its subagents are refused every call. Lane policy-cwd. Fix: test `self.cwd` without the added "/"; splitting `cwd + "/"` would unconfine an agent in a nested one (rfsentry, session 1a8f0d1f, 2026-12-23).
 - test_practices_check.GitHelper's safe-directory test fails under umask 002: chmod its .gitconfig (instr-fixes, 2026-12-22).
 - tests/deck_production fails 26 tests in the sandbox, on main too: full Chrome can't open its socket; set DECKKIT_ENV_CHROME to chrome-headless-shell.
 - tests/mocks storage flake under load; `test_chrome_bg` record race; `tests/pass` timing under load.
