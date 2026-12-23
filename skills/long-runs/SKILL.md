@@ -47,7 +47,7 @@ Run them with `python3 tests/run_suites.py <suite> ...` from the repo root, unde
 
 - The last line is `SUITES exit N`. Without it, the run didn't finish, whatever else it printed.
 - `INCOMPLETE` means a test never ran or a process ended wrongly, so don't compare that run with another.
-- Files run apart, so a failure that one file causes in another stays hidden. `--plain` shows it, so the trial before ready uses it: `lane trial --run "python3 tests/run_suites.py --plain <suite>"`, one `--run` per suite, with no `lane lock suite` around or inside it (the trial holds that lock).
+- Files run apart, so a failure that one file causes in another stays hidden. `--plain` shows it, so the trial before ready uses it: `lane trial --run "python3 tests/run_suites.py --plain <suite> ..."`, with no `lane lock suite` around or inside it (the trial holds that lock). Suites in one `--run` go at once, and separate `--run`s go in turn. A failure reruns its whole `--run` on main, so give a suite you expect to fail its own.
 
 ## Quoting a time
 
