@@ -266,9 +266,8 @@ class Walk(unittest.TestCase):
         self.assertEqual(lanelib.newest_mtime(rec), before)  # a target's change is not ours
 
 
-class ByFd(unittest.TestCase):
-    """open_dir and copy_record: sandbox-off walks through dirs a lane's sandbox can write, so a
-    name may be a link by the time it is used."""
+class FdCase(unittest.TestCase):
+    """A scratch root, files written under it and dirs opened by fd."""
 
     def setUp(self):
         self.root = os.path.realpath(tempfile.mkdtemp())
@@ -283,6 +282,11 @@ class ByFd(unittest.TestCase):
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, fd)
         return fd
+
+
+class ByFd(FdCase):
+    """open_dir and copy_record: sandbox-off walks through dirs a lane's sandbox can write, so a
+    name may be a link by the time it is used."""
 
     def test_open_dir_refuses_a_link_anywhere_below_root(self):
         os.makedirs(os.path.join(self.root, "a", "real"))
@@ -399,6 +403,184 @@ class ByFd(unittest.TestCase):
             lanelib.copy_record(self.opened(src), self.opened(dest))
         with open(target) as f:
             self.assertEqual(f.read(), "keep")
+
+
+class SyncRecord(FdCase):
+    """sync_record: the Stop hook's mirror, updated in place. The copies are counted, not timed: a
+    whole copy on every change is what ran big records into the hook's 5 s limit."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = os.path.join(self.root, "rec")
+        self.dest = os.path.join(self.root, "dest")
+        os.mkdir(self.dest)
+        self.write(os.path.join(self.src, "STATUS.md"), "# LANE\n")
+
+    def sync(self, deadline=float("inf")):
+        """(finished, skipped, files copied)"""
+        with mock.patch.object(lanelib, "copy_fd", side_effect=lanelib.copy_fd) as copies:
+            finished, skipped = lanelib.sync_record(self.opened(self.src), self.opened(self.dest),
+                                                    deadline)
+        return finished, skipped, copies.call_count
+
+    def tree(self, root):
+        """{relative path: 'dir', a link's target, or (bytes, mode, mtime)}"""
+        out = {}
+        for path, rel, kind in lanelib.walk_record(root):
+            if kind == "file":
+                st = os.stat(path)
+                with open(path, "rb") as f:
+                    out[rel] = f.read(), st.st_mode, st.st_mtime_ns
+            else:
+                out[rel] = os.readlink(path) if kind == "link" else "dir"
+        return out
+
+    def artifacts(self, n):
+        for i in range(n):
+            self.write(os.path.join(self.src, "artifacts", f"d{i % 7}", f"f{i}"), f"artifact {i}")
+
+    def test_one_changed_file_is_one_copy(self):
+        self.artifacts(200)
+        self.assertEqual(self.sync(), (True, [], 201))
+        self.assertEqual(self.sync(), (True, [], 0))
+        self.write(os.path.join(self.src, "STATUS.md"), "# LANE\n- more\n")
+        self.assertEqual(self.sync(), (True, [], 1))
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def test_size_mtime_and_mode_each_tell_a_change(self):
+        path = os.path.join(self.src, "a")
+        self.write(path, "one")
+        self.sync()
+        st = os.stat(path)
+        self.write(path, "longer")
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.assertEqual(self.sync()[2], 1)
+        self.write(path, "LONGER")
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns - 1))  # older counts too: a cp -p
+        self.assertEqual(self.sync()[2], 1)
+        os.chmod(path, 0o600)
+        self.assertEqual(self.sync()[2], 1)
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def test_a_sync_past_its_deadline_copies_one_entry_and_the_next_goes_on(self):
+        self.artifacts(5)
+        self.write(os.path.join(self.src, "AAA"), "sorts before STATUS.md")
+        self.assertEqual(self.sync(0), (False, [], 1))
+        self.assertEqual(list(self.tree(self.dest)), ["STATUS.md"])  # the record comes first
+        runs = 1
+        while not self.sync(0)[0]:
+            runs += 1
+            self.assertLess(runs, 50, "no progress")
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def test_the_record_is_current_even_when_the_artifacts_never_fit(self):
+        self.artifacts(5)
+        self.sync(0)
+        self.write(os.path.join(self.src, "STATUS.md"), "# LANE\n- newer\n")
+        self.assertFalse(self.sync(0)[0])
+        with open(os.path.join(self.dest, "STATUS.md")) as f:
+            self.assertIn("newer", f.read())
+
+    def test_deletions_and_changed_types_carry_over(self):
+        for name in ("gone", "file-dir", "file-link", "dir-file/x", "dir-link/x", "gone-dir/x"):
+            self.write(os.path.join(self.src, name), name)
+        for name in ("link-file", "link-dir", "link-link"):
+            os.symlink("STATUS.md", os.path.join(self.src, name))
+        self.sync()
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+        for name in ("gone", "file-dir", "file-link", "link-file", "link-dir", "link-link"):
+            os.unlink(os.path.join(self.src, name))
+        for name in ("dir-file", "dir-link", "gone-dir"):
+            shutil.rmtree(os.path.join(self.src, name))
+        for name in ("file-dir/y", "link-dir/y", "dir-file", "link-file"):
+            self.write(os.path.join(self.src, name), "new")
+        for name in ("file-link", "dir-link", "link-link"):
+            os.symlink("elsewhere", os.path.join(self.src, name))
+        self.write(os.path.join(self.dest, ".tmp-1-2"), "half a copy a killed run left")
+        self.assertEqual(self.sync()[:2], (True, []))
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def test_a_failed_copy_leaves_the_last_one_and_no_temp(self):
+        self.sync()
+        self.write(os.path.join(self.src, "STATUS.md"), "# LANE\n- more\n")
+        with mock.patch.object(lanelib, "copy_fd", side_effect=OSError(28, "No space left")):
+            finished, skipped = lanelib.sync_record(self.opened(self.src), self.opened(self.dest),
+                                                    float("inf"))
+        self.assertTrue(finished)
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("STATUS.md", skipped[0])
+        self.assertEqual({k: v[0] for k, v in self.tree(self.dest).items()},
+                         {"STATUS.md": b"# LANE\n"})
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a chmod 0 file")
+    def test_an_unreadable_entry_is_skipped_and_named(self):
+        self.write(os.path.join(self.src, "a", "locked"), "x")
+        self.write(os.path.join(self.src, "b", "x"), "x")
+        self.write(os.path.join(self.src, "z", "after"), "x")
+        for name in ("a/locked", "b"):
+            path = os.path.join(self.src, name)
+            os.chmod(path, 0)
+            self.addCleanup(os.chmod, path, 0o755)
+        finished, skipped, _ = self.sync()
+        self.assertTrue(finished)
+        self.assertEqual([s.partition(":")[0] for s in skipped], ["a/locked", "b"])
+        self.assertTrue(os.path.isfile(os.path.join(self.dest, "z", "after")))
+
+    def test_a_dir_that_cant_be_listed_loses_nothing(self):
+        self.write(os.path.join(self.src, "a", "kept"), "x")
+        self.sync()
+        real = os.scandir
+        blocked = os.stat(os.path.join(self.src, "a")).st_ino
+
+        def scandir(d):
+            if isinstance(d, int) and os.fstat(d).st_ino == blocked:
+                raise OSError(5, "Input/output error")
+            return real(d)
+        with mock.patch.object(lanelib.os, "scandir", side_effect=scandir):
+            finished, skipped, _ = self.sync()
+        self.assertEqual(len(skipped), 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.dest, "a", "kept")))
+
+    def test_links_planted_in_the_mirror_are_replaced_never_followed(self):
+        victim = os.path.join(self.root, "victim")
+        self.write(os.path.join(victim, "STATUS.md"), "keep")
+        self.write(os.path.join(victim, "x"), "keep")
+        self.write(os.path.join(self.src, "artifacts", "x"), "ours")
+        os.symlink(os.path.join(victim, "STATUS.md"), os.path.join(self.dest, "STATUS.md"))
+        os.symlink(victim, os.path.join(self.dest, "artifacts"))
+        os.symlink(victim, os.path.join(self.dest, "extra"))
+        before = self.tree(victim)
+        self.assertEqual(self.sync()[:2], (True, []))
+        self.assertEqual(self.tree(victim), before)
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def test_a_dir_swapped_for_a_link_after_the_listing_is_never_entered(self):
+        # Either side: the source's link would be read through, the mirror's written through.
+        victim = os.path.join(self.root, "victim")
+        self.write(os.path.join(victim, "key"), "secret")
+        self.write(os.path.join(self.src, "artifacts", "x"), "ours")
+        for side in ("src", "dest"):
+            with self.subTest(side=side):
+                shutil.rmtree(self.dest)
+                os.mkdir(self.dest)
+                self.sync()
+                self.write(os.path.join(self.src, "STATUS.md"), f"changed for {side}")
+                sub = os.path.join(getattr(self, side), "artifacts")
+                real = lanelib.copy_fd
+
+                def swap(*args):  # STATUS.md's copy: both roots are listed, no subdir opened yet
+                    real(*args)
+                    os.rename(sub, sub + ".aside")
+                    os.symlink(victim, sub)
+                before = self.tree(victim)
+                with mock.patch.object(lanelib, "copy_fd", side_effect=swap):
+                    finished, skipped = lanelib.sync_record(
+                        self.opened(self.src), self.opened(self.dest), float("inf"))
+                self.assertEqual([s.partition(":")[0] for s in skipped], ["artifacts"])
+                self.assertEqual(self.tree(victim), before)
+                self.assertNotIn(b"secret", [v[0] for v in self.tree(self.dest).values()])
+                os.unlink(sub)
+                os.rename(sub + ".aside", sub)
 
 
 class LeadRelink(_fixture.LiveSessions):

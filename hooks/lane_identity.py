@@ -14,7 +14,7 @@ SessionStart (every source: startup, resume, clear, compact, fork):
                 then the lead heal (below), which prints nothing.
   otherwise     silent: a repo with no lanes is unchanged.
 Stop, SessionEnd (in a lane):
-  copies <lane>/.lane/ to <common-dir>/lanes/<id>/mirror/, so a raw `git worktree remove` (which
+  brings <common-dir>/lanes/<id>/mirror/ up to date with <lane>/.lane/, so a raw `git worktree remove` (which
   deletes ignored files) loses nothing. SessionEnd also stamps endedAt and the reason on the
   session's entry, which `lane ls` uses for its handoff? flag.
 SessionStart and Stop (in main): the lead heal. When lanelib.lead_relink proves this session
@@ -77,6 +77,11 @@ MAX_SESSIONS = 50
 # The `lane lead` a proven relink runs: it gives up a second ahead of the hook's 5 s, leaving
 # room for resolve() and the proof.
 RELINK_WAIT = 3.0
+# The mirror's copying, all under the lanes lock: less than LOCK_WAIT, so another lane's hook
+# waiting for the lock gets it, and never past MIRROR_BY seconds from this process's start (T0),
+# ahead of the 5 s kill. The comparison itself isn't cut off.
+MIRROR_BUDGET = 1.5
+MIRROR_BY = 4.0
 
 
 def log(line):
@@ -197,17 +202,22 @@ def start(repo: lanelib.Repo, lane: dict, event: dict) -> None:
         lanelib.update_lane(repo, lane["id"], append)
 
 
-def mirror(repo: lanelib.Repo, lane: dict) -> None:
-    """Copy <lane>/.lane/ to lanes/<id>/mirror/, crash-safe: build mirror.new, move mirror aside
-    to mirror.old, move mirror.new in, then drop mirror.old. A run killed between the moves
-    leaves mirror.old as the only copy; lanelib.mirror_dir restores it before anything else.
-    The caller holds the lanes lock. Nothing changed since the last copy (the stamp) means no
-    copy, so a Stop on every turn stays cheap.
+def mirror(repo: lanelib.Repo, lane: dict, deadline: float | None = None) -> None:
+    """Bring lanes/<id>/mirror/ up to date with <lane>/.lane/, copying only what changed
+    (lanelib.sync_record), until deadline (time.monotonic; MIRROR_BUDGET from now when None). The
+    caller holds the lanes lock. mirror.stamp, the newest mtime of the last finished run, lets a
+    turn that changed nothing skip the comparison; a run cut off or missing an entry writes none,
+    so the next Stop goes on.
+
+    Copying the whole record on every change took over 5 s once it held some 20,000 files or 2 GB:
+    the hook was killed, left nothing to go on from, and never finished again.
 
     This runs unsandboxed after every turn, and the lane's sandbox can write both sides (its
     record, and the common dir): every removal, rename and write goes by name under lanes/<id>,
-    opened from the main checkout with O_NOFOLLOW (lanelib.common_fd), and lanelib.copy_record
-    opens each name by fd, so a link swapped in anywhere is never followed."""
+    opened from the main checkout with O_NOFOLLOW (lanelib.common_fd), and sync_record opens each
+    name by fd, so a link swapped in anywhere is never followed."""
+    if deadline is None:
+        deadline = time.monotonic() + MIRROR_BUDGET
     lanelib.mirror_dir(repo, lane["id"], restore=True)
     src = lanelib.record_dir(lane)
     if lanelib.record_is_link(lane):
@@ -215,7 +225,7 @@ def mirror(repo: lanelib.Repo, lane: dict) -> None:
         return
     if not os.path.isdir(src):
         return
-    changed = lanelib.newest_mtime(src)
+    changed = lanelib.newest_mtime(src)  # before the copy: a write during it is newer
     fd = lanelib.common_fd(repo, f"{lanelib.LANES}/{lane['id']}")
     try:
         try:
@@ -228,32 +238,30 @@ def mirror(repo: lanelib.Repo, lane: dict) -> None:
                 os.close(stamp)
         except (OSError, ValueError):
             pass
-        shutil.rmtree("mirror.new", dir_fd=fd, ignore_errors=True)
+        # Walked from / at the lane's real path: lane.json's is the lane's to write.
+        rec = lanelib.open_dir("/", f"{os.path.realpath(lane['path'])}/{lanelib.RECORD_DIR}")
         try:
-            os.mkdir("mirror.new", dir_fd=fd)
-            new = os.open("mirror.new", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            try:
-                # Walked from / at the lane's real path: lane.json's is the lane's to write.
-                real = os.path.realpath(lane["path"])
-                rec = lanelib.open_dir("/", f"{real}/{lanelib.RECORD_DIR}")
+            if not lanelib.real_dir_at(fd, "mirror"):
                 try:
-                    lanelib.copy_record(rec, new)
-                finally:
-                    os.close(rec)
+                    os.unlink("mirror", dir_fd=fd)  # a link planted there
+                except FileNotFoundError:
+                    pass
+                os.mkdir("mirror", dir_fd=fd)
+            dest = os.open("mirror", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                finished, skipped = lanelib.sync_record(rec, dest, deadline)
             finally:
-                os.close(new)
-        except BaseException:
-            shutil.rmtree("mirror.new", dir_fd=fd, ignore_errors=True)
-            raise
-        shutil.rmtree("mirror.old", dir_fd=fd, ignore_errors=True)
-        try:
-            if lanelib.real_dir_at(fd, "mirror"):
-                os.rename("mirror", "mirror.old", src_dir_fd=fd, dst_dir_fd=fd)
-            os.rename("mirror.new", "mirror", src_dir_fd=fd, dst_dir_fd=fd)
-        except BaseException:  # a mirror planted as a link, say: mirror.old stays to restore
-            shutil.rmtree("mirror.new", dir_fd=fd, ignore_errors=True)
-            raise
-        shutil.rmtree("mirror.old", dir_fd=fd, ignore_errors=True)
+                os.close(dest)
+        finally:
+            os.close(rec)
+        if skipped:
+            log(f"mirror lane={lane['id']} skipped {len(skipped)}, first {skipped[0][:300]}")
+        if not finished:
+            log(f"mirror lane={lane['id']} unfinished: the next Stop goes on")
+        if skipped or not finished:
+            return
+        for left in ("mirror.new", "mirror.old"):  # an older hook's, killed mid-copy
+            shutil.rmtree(left, dir_fd=fd, ignore_errors=True)
         lanelib.write_at(fd, "mirror.stamp", repr(changed))
     finally:
         os.close(fd)
@@ -274,8 +282,8 @@ def end(repo: lanelib.Repo, lane: dict, event: dict) -> None:
         if event.get("hook_event_name") == "SessionEnd":
             lanelib.update_lane(repo, lane["id"], stamp)
         try:
-            mirror(repo, lane)
-        except OSError as e:  # mirror removed its own mirror.new
+            mirror(repo, lane, min(time.monotonic() + MIRROR_BUDGET, T0 + MIRROR_BY))
+        except OSError as e:
             log(f"mirror skipped lane={lane['id']} {type(e).__name__}: {e}")
 
 

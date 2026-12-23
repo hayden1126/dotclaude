@@ -445,14 +445,14 @@ class IdentityHook(LanesRepo):
         self.write(os.path.join(data, "mirror", "STATUS.md"), "the last mirror\n")
         for name in ("mirror", "mirror.old"):
             self.write(os.path.join(victim, name, "keep.txt"), "not the lane's\n")
-        real = mod.lanelib.copy_record
+        real = mod.lanelib.sync_record
 
-        def copy(*args):
+        def sync(*args):
             os.rename(data, moved)
             os.symlink(victim, data)
-            real(*args)
+            return real(*args)
 
-        with mock.patch.object(mod.lanelib, "copy_record", side_effect=copy):
+        with mock.patch.object(mod.lanelib, "sync_record", side_effect=sync):
             mod.mirror(repo, lane)
         for name in ("mirror", "mirror.old"):
             with self.subTest(name=name):
@@ -543,6 +543,52 @@ class IdentityHook(LanesRepo):
         os.remove(self.record("chart-fix"))  # a deletion counts as a change too
         self.stop()
         self.assertFalse(os.path.exists(self.mirror("STATUS.md")))
+
+    def test_a_changed_record_leaves_the_artifacts_mirror_alone(self):
+        art = os.path.join(self.lane_dir, ".lane", "artifacts", "big.png")
+        self.write(art, "png")
+        self.stop()
+        inode = os.stat(self.mirror("artifacts", "big.png")).st_ino
+        self.write(self.record("chart-fix"), "# LANE: chart-fix\n## Next\n- ship\n")
+        self.stop()
+        self.assertIn("- ship", self.read(self.mirror("STATUS.md")))
+        self.assertEqual(os.stat(self.mirror("artifacts", "big.png")).st_ino, inode)
+
+    def test_a_cut_off_mirror_is_logged_and_finished_by_later_stops(self):
+        # No stamp until a run finishes: a stamp on part of a copy would stop the rest for good.
+        mod = self.identity_module()
+        repo = mod.lanelib.resolve(self.lane_dir)
+        lane = repo.lane_at(self.lane_dir)
+        for i in range(3):
+            self.write(os.path.join(self.lane_dir, ".lane", "artifacts", f"{i}.png"), "png")
+        with mock.patch.object(mod, "log") as log:
+            mod.mirror(repo, lane, deadline=0)
+        self.assertIn("unfinished", log.call_args.args[0])
+        self.assertTrue(os.path.isfile(self.mirror("STATUS.md")))
+        self.assertEqual(os.listdir(self.mirror("artifacts")), [])
+        self.assertFalse(os.path.exists(self.mirror() + ".stamp"))
+        self.stop()
+        self.assertEqual(len(os.listdir(self.mirror("artifacts"))), 3)
+        self.assertTrue(os.path.isfile(self.mirror() + ".stamp"))
+
+    def test_what_an_older_hook_left_of_a_killed_copy_is_removed(self):
+        self.stop()
+        for name in (".new", ".old"):
+            self.write(os.path.join(self.mirror() + name, "STATUS.md"), "stale\n")
+        self.write(self.record("chart-fix"), "# LANE: chart-fix\n## Next\n- ship\n")
+        self.stop()
+        self.assertIn("- ship", self.read(self.mirror("STATUS.md")))
+        for name in (".new", ".old"):
+            self.assertFalse(os.path.exists(self.mirror() + name), name)
+
+    def test_the_mirror_s_budget_fits_the_lock_wait_and_the_hook_s_timeout(self):
+        mod = self.identity_module()
+        with open(os.path.join(os.path.dirname(HOOKS), "settings.json")) as f:
+            settings = json.load(f)
+        (limit,) = [h["timeout"] for group in settings["hooks"]["Stop"] for h in group["hooks"]
+                    if "lane-identity.sh" in h["command"]]
+        self.assertLess(mod.MIRROR_BUDGET, mod.LOCK_WAIT)  # a waiting lane still gets the lock
+        self.assertLessEqual(mod.MIRROR_BY, limit - 1)
 
     def test_stop_mirrors_the_record_and_session_end_stamps_it(self):
         self.start(self.lane_dir)
