@@ -1342,8 +1342,8 @@ def sync_record(src: int, dest: int, temps: int, deadline: float) -> tuple[bool,
     next call goes on from there; skipped names each entry that failed, and why.
 
     In each dir, what the source no longer has goes first: where names ignore case, a file's old
-    name is the new copy's entry too. Then STATUS.md, which a reader needs most, the other files, and the
-    subdirs. A cut-off call still gets one entry done besides STATUS.md, which changes most turns,
+    name is the new copy's entry too. Then STATUS.md, which a reader needs most, the other files,
+    and the subdirs. A cut-off call still gets one entry done besides STATUS.md, which changes most turns,
     so repeated calls finish. A file is copied into the dir open at fd temps (empty, on dest's
     filesystem) and renamed into place: dest holds the old copy or the new one, never half of one.
     A killed call leaves its half in temps, for the caller to clear.
@@ -1352,9 +1352,10 @@ def sync_record(src: int, dest: int, temps: int, deadline: float) -> tuple[bool,
     parent's fd with O_NOFOLLOW, and a link planted in dest is replaced, never followed.
 
     limit: one entry is never cut off, so a single file too big for the caller's time still
-    overruns it. An edit that keeps a file's size, mtime and mode is missed. Entries that change
-    before every call can hold up later ones when comparing alone outlasts deadline. A source
-    being deleted during the call reads as deletions."""
+    overruns it. An edit that keeps a file's size, mtime and mode is missed. Repeated
+    calls finish only if the source lets them: entries that change before every call and take
+    until deadline to compare and copy hold up the ones sorted after them. A source being deleted
+    during the call reads as deletions."""
     skipped: list[str] = []
     acted = False
     full = math.inf  # the smallest file the disk had no room for
@@ -1519,7 +1520,8 @@ def mirror_dir(repo: "Repo",
 ) -> str | None:
     """lanes/<id>/mirror, the copy of a lane's .lane/ that outlives its worktree, or None. Hooks
     before 2026-12-23 swapped a whole new copy in, and one killed between its two renames left only
-    mirror.old, the only copy, so no reader may miss it. restore=True puts it back as mirror, and only a caller holding the lanes lock (the hook,
+    mirror.old, the only copy, so no reader may miss it. restore=True puts it back as mirror,
+    and only a caller holding the lanes lock (the hook,
     `done`) may ask, or it races another's rename; lock-free readers get mirror.old in place."""
     dest = os.path.join(repo.lane_dir(lane_id), "mirror")
     old = dest + ".old"
@@ -1538,6 +1540,7 @@ def mirror_dir(repo: "Repo",
             return dest
         if not real_dir_at(fd, "mirror.old"):
             return None
+        remove_at(fd, "mirror")  # a link or a file planted there would fail the rename
         os.rename("mirror.old", "mirror", src_dir_fd=fd, dst_dir_fd=fd)
         return dest
     finally:

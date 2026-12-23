@@ -566,10 +566,19 @@ class RoundTrip(LanesRepo):
 
     def test_done_archives_a_mirror_left_mid_swap(self):
         self.leave_only_mirror_old()
-        self.lane("done", "chart-fix", "--abandon")
+        p = self.run_lane("done", "chart-fix", "--abandon")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("never finished", p.stderr)
         (archive,) = os.listdir(os.path.join(self.common, "lanes", "_closed"))
         self.assertIn("pick the chip row", self.read(os.path.join(
             self.common, "lanes", "_closed", archive, ".lane", "STATUS.md")))
+
+    def test_done_says_when_the_mirror_it_archives_was_never_finished(self):
+        # STATUS.md is mirrored first, so it can look current beside artifacts that never came.
+        data = self.leave_only_mirror_old()
+        os.unlink(os.path.join(data, "mirror.stamp"))
+        self.assertIn("mirror was never finished", self.run_lane("done", "chart-fix",
+                                                                 "--abandon").stderr)
 
     def test_done_abandon_keeps_an_unmerged_branch(self):
         self.lane("new", "spike")

@@ -14,9 +14,9 @@ SessionStart (every source: startup, resume, clear, compact, fork):
                 then the lead heal (below), which prints nothing.
   otherwise     silent: a repo with no lanes is unchanged.
 Stop, SessionEnd (in a lane):
-  brings <common-dir>/lanes/<id>/mirror/ up to date with <lane>/.lane/, so a raw `git worktree remove` (which
-  deletes ignored files) loses nothing. SessionEnd also stamps endedAt and the reason on the
-  session's entry, which `lane ls` uses for its handoff? flag.
+  brings <common-dir>/lanes/<id>/mirror/ up to date with <lane>/.lane/, which a raw `git worktree
+  remove` deletes (it is ignored); a big change takes several Stops. SessionEnd also stamps
+  endedAt and the reason on the session's entry, which `lane ls` uses for its handoff? flag.
 SessionStart and Stop (in main): the lead heal. When lanelib.lead_relink proves this session
   continues the recorded lead (a resume, a /clear or a /pass successor), it runs the sibling
   `lane lead --expect-sid <id>`, which applies every lead check to that very session and
@@ -253,7 +253,7 @@ def mirror(repo: lanelib.Repo, lane: dict, deadline: float | None = None) -> Non
         if skipped:
             log(f"mirror lane={lane['id']} skipped {len(skipped)}, first {skipped[0][:300]}")
         if not finished:
-            log(f"mirror lane={lane['id']} unfinished: the next Stop goes on")
+            log(f"mirror lane={lane['id']} unfinished: a later Stop goes on")
         if skipped or not finished:
             return
         lanelib.remove_at(fd, "mirror.old")  # an older hook's, killed after its swap

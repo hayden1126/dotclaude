@@ -7504,6 +7504,9 @@ def archive_record(repo: Repo, loaded: dict, path: str, lanes_fd: int, dest_fd: 
     if src is None:
         if lanelib.mirror_dir(repo, lane_id, restore=True) is None:  # under the lock
             return
+        if not os.path.lexists(os.path.join(repo.lane_dir(lane_id), "mirror.stamp")):
+            warn(f"lane {lane_id}'s mirror was never finished after its last change: the archive "
+                 "may lack artifacts, or hold older ones, even where its STATUS.md is current")
         src = lanelib.open_dir(lanes_fd, f"{lane_id}/mirror")
     try:
         os.mkdir(lanelib.RECORD_DIR, dir_fd=dest_fd)

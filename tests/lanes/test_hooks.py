@@ -592,6 +592,36 @@ class IdentityHook(LanesRepo):
         self.stop()
         self.assertTrue(os.path.isfile(self.mirror("artifacts", "a.png")))
 
+    def test_a_link_planted_at_the_mirror_is_replaced_never_followed(self):
+        victim = os.path.join(self.tmp, "victim")
+        self.write(os.path.join(victim, "keep"), "x")
+        for old in (False, True):
+            with self.subTest(old=old):
+                if old:
+                    shutil.rmtree(self.mirror())
+                    os.unlink(self.mirror() + ".stamp")
+                    self.write(os.path.join(self.mirror() + ".old", "STATUS.md"), "old\n")
+                os.symlink(victim, self.mirror())
+                self.stop()
+                self.assertFalse(os.path.islink(self.mirror()))
+                self.assertEqual(self.read(self.mirror("STATUS.md")),
+                                 self.read(self.record("chart-fix")))
+                self.assertEqual(os.listdir(victim), ["keep"])
+
+    def test_a_late_start_shortens_the_mirror_s_time(self):
+        # Seconds spent before the copy (git, the lock) come out of it, not out of the margin
+        # ahead of the kill.
+        mod = self.identity_module()
+        repo = mod.lanelib.resolve(self.lane_dir)
+        lane = repo.lane_at(self.lane_dir)
+        event = {"session_id": "sess-0001", "hook_event_name": "Stop"}
+        for spent, left in ((0, mod.MIRROR_BUDGET), (3.5, mod.MIRROR_BY - 3.5)):
+            with self.subTest(spent=spent), mock.patch.object(mod, "mirror") as mirror, \
+                    mock.patch.object(mod, "T0", time.monotonic() - spent):
+                before = time.monotonic()
+                mod.end(repo, lane, event)
+                self.assertAlmostEqual(mirror.call_args.args[2] - before, left, delta=0.4)
+
     def test_a_planted_temp_dir_never_blocks_the_mirror(self):
         victim = os.path.join(self.tmp, "victim")
         self.write(os.path.join(victim, "keep"), "x")

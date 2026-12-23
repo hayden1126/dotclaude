@@ -465,7 +465,8 @@ inherits the lead from it.
      and never writes the record itself.
    - **The worktree is gone:** `handoff-check` can never pass, and `lane open` refuses. The ask
      names the age of the mirror's record (`<common-dir>/lanes/<id>/mirror/STATUS.md`), which is
-     all `lane done` can archive. The lead then runs a plain `lane done`.
+     all `lane done` can archive (it warns when that mirror was never finished). The lead then
+     runs a plain `lane done`.
 6. **Watch and order.** Watch `lane ls`. Keep the merge order in the project STATUS. Tell a lane
    when its turn comes (step 7.6 has the message), also when the order changes or a lane ahead
    of it drops out with no merge: a lane that hears nothing sits idle. A lane

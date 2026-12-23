@@ -2361,8 +2361,8 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.served/<id>/<port>.json
                                 an `h-<token>` per shared holder, each flocked by its owner
   <id>/lane.json                id, branch, path, base_sha, port, block, claims[], state, sessions[], created/updated, opened
   <id>/spent/<ticket id>        a ticket's spent mark, made by the `lane lock` that spent it
-  <id>/mirror/                  copy of <lane>/.lane/, refreshed by a Stop and SessionEnd hook, so a raw
-                                `git worktree remove` (which deletes ignored files) loses nothing
+  <id>/mirror/                  copy of <lane>/.lane/, refreshed by a Stop and SessionEnd hook: what is
+                                left after a raw `git worktree remove`, which deletes ignored files
   _closed/<id>-<date>/          lane.json + .lane/ archived on `lane done` (state merged or
                                 abandoned) or `lane handover` (state handed-over)
 ```
@@ -2428,7 +2428,8 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   - `new` and `adopt` copy `.worktreeinclude` matches by directory fd with `O_NOFOLLOW` on both
     sides. A symlink is copied as a link (a relative one made absolute), never read through, so
     the sandbox's read deny still holds at its target; anything not a regular file is skipped.
-  - A symlinked `lanes/`, `lanes/<id>`, mirror or `info/exclude` is refused.
+  - A symlinked `lanes/`, `lanes/<id>` or `info/exclude` is refused; a symlink at `mirror` is
+    never read, and the hook replaces it.
   - Sandbox-off, whatever `done` and the mirror hook remove, rename or write in the lane's
     worktree, `<common-dir>/worktrees/` or `<common-dir>/lanes/`, and every write of
     `lane.json` or open of the lock file by any `lane` command, goes by name under a directory
@@ -2681,21 +2682,23 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   CLI), and only a valid branch name or a commit reaches the context: the admin dir is
   sandbox-writable. Anything else names `lane.json`'s branch and says HEAD couldn't be read. A
   compact keeps its session's entry, so the session's start (which `handoff-check` uses) doesn't
-  move. The mirror is updated in place, and only what changed is copied (a file
-  whose size, mtime or mode differs, a link whose target does), STATUS.md before the rest. Copying stops
-  after 1.5 s, so the hook stays inside its 5 s limit and lets go of the lanes lock; the next
-  Stop goes on from there, and until one finishes the mirror can hold new files beside old ones,
-  each whole (a copy is made in
-  `mirror.new` and renamed in). `mirror.stamp` holds a digest of the record's names, sizes, mtimes and modes at the
-  last finished run. A record too big to copy whole in 5 s once never got a mirror at all. A cut-off
-  run, and an entry that can't be copied, each leave a line in `lane-identity.log`. A
+  move. The mirror is updated in place, and only what changed is copied (a file whose size, mtime
+  or mode differs, a link whose target does), STATUS.md before the rest. Each copy is made in
+  `mirror.new` and renamed in. No copy starts after 1.5 s, which keeps the hook inside its 5 s
+  limit and lets go of the lanes lock; a later Stop goes on from there, and until one finishes the
+  mirror can hold new files beside old ones, each whole. The exception is a single file too big to
+  copy in the time left: the hook is killed on it at every Stop, with no log line, and what sorts
+  after it is never copied. `mirror.stamp` holds a digest of the record's names, sizes, mtimes and
+  modes at the last finished run, and is gone while the mirror is unfinished; `done` warns when it
+  archives such a mirror. A record too big to copy whole in 5 s once never got a mirror at all. A
+  cut-off run, and an entry that can't be copied, each leave a line in `lane-identity.log`. A
   `mirror.old` left by an older hook killed mid-swap is restored under the lock by the hook or
   `done`, and read in place by lock-free readers such as `lane asks`. Every step goes by name
   under `lanes/<id>/` opened by fd, so a link swapped in for it mid-run leads nowhere. It copies
-  every symlink as a link and never follows one, opening each name by fd with `O_NOFOLLOW` (a
-  file swapped for a link mid-copy is copied as the link), and skips the comparison when nothing
-  in `.lane/` changed. Following links once copied whatever they reached
-  (`../..`, a home dir) into every archive, so evidence must be real files. A `.lane` that is itself
+  every symlink as a link and never follows one, opening each name by fd with `O_NOFOLLOW` (a file
+  swapped for a link mid-copy is copied as the link), and skips the comparison when nothing in
+  `.lane/` changed. Following links once copied whatever they reached (`../..`, a home dir) into
+  every archive, so evidence must be real files. A `.lane` that is itself
   a symlink (a repo can commit `.lane -> ..`) is never mirrored or archived, and `lane new` and
   `adopt` refuse it. SessionEnd stamps `endedAt` before it mirrors, so a slow or failed mirror never
   costs the stamp.
