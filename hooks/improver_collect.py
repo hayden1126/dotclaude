@@ -486,6 +486,8 @@ class Session:
                     for item in self.refused:
                         if turn != item["turn"]:  # not the refused call's own message
                             item.setdefault("next", turn)
+                        if b.get("name") != item["name"]:  # an edit sent along with the plan again
+                            item["next"] = None
                 elif isinstance(b, dict) and b.get("type") == "text":
                     self.said = str(b.get("text", ""))
         elif kind == "user":

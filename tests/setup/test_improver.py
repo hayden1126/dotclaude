@@ -222,8 +222,10 @@ class Commands(unittest.TestCase):
                 ("a read between", [*turn(1, a, **no), *turn(2, ("Read", "/a")), *turn(3, a)],
                  {"same": 1}),
                 ("his word between", [*turn(1, a, **no), said, *turn(2, a)], {"same": 1}),
-                ("its own message's later call", [*turn(1, a, **no), *turn(1, ("Read", "/z")),
+                ("its own message's later call", [*turn(1, a, **no), *turn(1, ("Write", "/z")),
                                                   *turn(2, a)], {"at-once": 1}),
+                ("another tool in the resend's message", [*turn(1, a, **no), *turn(2, ("Edit", "/a"), a)],
+                 {"same": 1}),
                 ("another write between", [*turn(1, a, **no), *turn(2, b), *turn(3, a)],
                  {"same": 1})):
             with self.subTest(case):
