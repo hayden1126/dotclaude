@@ -129,6 +129,7 @@ class SkillFile(unittest.TestCase):
         section = skill_text().split("## dotclaude's own suites", 1)[1].split("\n## ", 1)[0]
         for words in ("python3 tests/run_suites.py", "run_in_background", "`SUITES exit N`",
                       "didn't finish", "`INCOMPLETE`", "with no `lane lock suite` around or inside",
+                      "Only a green group counts", "the baseline is your branch plus main",
                       '`lane trial --run "python3 tests/run_suites.py --plain <suite> ..."`'):
             self.assertIn(words, section)
 
