@@ -980,6 +980,34 @@ class Writer(Base):
                                           atype="writer", cwd=inner, aid="nometa"),
                               "worktree-root", msg=target)
 
+    def test_a_cwd_at_the_worktrees_folder_is_in_no_worktree(self):
+        folder = os.path.dirname(self.wt)
+        for tool, ti in (("Read", {"file_path": f"{self.proj}/src/a.py"}),
+                         ("Bash", {"command": "ls"})):
+            self.assertIsNone(self.decide(tool, ti, atype="researcher", cwd=folder,
+                                          aid="nometa"), tool)
+        self.assertDenied(self.decide("Bash", {"command": "ls"}, atype="writer", cwd=folder,
+                                      aid="nometa"), "worktree-root", "stop_and_explain")
+        # A writer whose meta names its worktree keeps that root, wherever its cwd is.
+        for path, denied in ((f"{self.wt}/src/a.py", False), (f"{self.proj}/src/a.py", True)):
+            d = self.decide("Write", {"file_path": path}, atype="writer", cwd=folder, aid="w1")
+            if denied:
+                self.assertDenied(d, "worktree-root", "scope_down", msg=path)
+            else:
+                self.assertIsNone(d, path)
+
+    def test_a_cwd_at_a_nested_worktrees_folder_keeps_the_outer_worktree(self):
+        outer = os.path.join(self.proj, ".claude", "worktrees", "outer")
+        folder = os.path.join(outer, ".claude", "worktrees")
+        os.makedirs(folder)
+        a = sp.Analyzer(self.ev("Bash", {"command": "ls"}, cwd=folder, aid="nometa"), POLICY,
+                        home=self.home)
+        self.assertEqual((a.worktree, a.main_root), (outer, self.proj))
+        # Not a writer: one with no worktree is refused outright, which would hide a lost root.
+        self.assertIsNone(self.bash(f"echo x > {outer}/x", cwd=folder, aid="nometa"))
+        self.assertDenied(self.bash(f"echo x > {self.proj}/src/x", cwd=folder, aid="nometa"),
+                          "worktree-root", "scope_down")
+
 
 class WriterInLane(Writer):
     """A session rooted in a lane (a sibling worktree of the main checkout): its writer's
