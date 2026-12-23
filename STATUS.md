@@ -12,10 +12,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): improver-read's trial report** (setup, delegation, lanes, ask-wording's commits merged in; started 2026-12-23 10:04 UTC). Read the
-  log, check its range and PR text, then clear the push ask and give the install go. After its merge: the chain, then `lane open ask-wording` (draft #257), then push-lead (last).
+- **Next (lead): ask-wording's turn** (draft #257, opened again 2026-12-23): it merges main, carries, then asks for the slot for its plain trial (setup, lanes,
+  delegation). Read the log, range and PR text, clear its push ask, give the install go. After its merge: the chain, then `lane open push-lead` (draft #260, parked, last).
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #258 merged (#256 policy-cwd, #258 stop-timeout; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+- **Now:** #249 to #256, #258 and #259 merged (#258 stop-timeout, #259 improver-read; `git log --first-parent origin/main`), their lanes closed but improver-read, which stays open for its PR 2. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -42,7 +42,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   problems in real sessions (PLAN.md "Next: the setup improver and the repo improver").
 
 ## Asks (open with Hayden, none urgent)
-- The stale-install-hold fix; the laptop GPU (11 Brave crashes); two push guard limits (private FINDINGS HN1).
+- The stale-install-hold fix; the laptop GPU (11 Brave crashes); push guard limits (private FINDINGS HN1, PG1).
 - Rescan the sandboxed `rm` gap (`python3 -I ~/scratch/sandbox-audit/rm_scan.py`, due since
   2026-11-04); sending the drafted `$CLAUDE_JOB_DIR/tmp` report and two Write-tool bug drafts
   in `/feedback`.
@@ -64,7 +64,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Backlog (one line each; full text at 580e5e8)
 **Hayden's ideas and features**
-- The setup improver: step 1 is in (#250); step 2 is lane improver-read (with `lane ls` naming a stale collector), then the repo improver (PLAN.md).
+- The setup improver: steps 1 and 2 are in (#250, #259; round 1 done). Lane improver-read's PR 2: `lane ls` names a stale collector. Then the repo improver (PLAN.md).
 - Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
 - Lane plans that start without Hayden's accept: his yes to the idea; the deploy and database prompt is in (#253).
   Next: check the limits `hooks/outward_guard.py` names, then the ExitPlanMode hook test. Not picked 2026-12-23.
@@ -85,7 +85,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - A hung lock holder keeps the machine locks: no stall detection.
 - `lane done` loops on a quick lane (workaround `sleep 6; lane note ...`); refuses on macOS's
   transient `sleep`s; another close-path gap needs Hayden's design call (private rows).
-- Nothing stops a lane merging the lead branch: lane push-lead (Hayden, 2026-12-23: refuse such a push, and end the lead branch's no-ask push).
+- Nothing stops a lane merging the lead branch: lane push-lead, draft #260 (Hayden, 2026-12-23: refuse such a push, and end the lead branch's no-ask push).
 - `lane trial`: can't tell a lane's own new failure from main's; can't name a node 26 failure;
   turns baselines red without `--trial-link node_modules`.
 - A lane can install out of merge order (a machine-readable merge order).
