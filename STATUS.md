@@ -12,10 +12,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): run the open lanes,** slot and install go one at a time: improver-read (its trial of setup, delegation and
-  lanes covers ask-wording too), ask-wording (draft #257, parked: `lane open` at its turn), push-lead (last to merge).
-  A carry is STATUS.md in one commit, never a merge of this branch: check `git log origin/main..<branch>` before each push.
-- **Now:** #249 to #258 merged (#256 policy-cwd, #258 stop-timeout; `git log --first-parent origin/main`), their lanes closed. `fix/stop-timeout` (43a965b) is a local leftover of #258: never push it, delete on Hayden's yes. #252 turned superpowers
+- **Next (lead): improver-read's trial report** (setup, delegation, lanes, ask-wording's commits merged in; started 2026-12-23 10:04 UTC). Read the
+  log, check its range and PR text, then clear the push ask and give the install go. After its merge: the chain, then `lane open ask-wording` (draft #257), then push-lead (last).
+  A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
+- **Now:** #249 to #258 merged (#256 policy-cwd, #258 stop-timeout; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
