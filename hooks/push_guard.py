@@ -1475,12 +1475,12 @@ def lead_lines(found):
     if not refused:
         return [what]
     raise Deny(f"the push would send {what}. It goes to {where[0]}, which {where[1]}. A lane "
-               "copies the lead's STATUS.md in one commit and never merges the lead branch. Rebuild the "
-               "branch without them: start a new one from origin/main, cherry-pick your own "
-               "commits (`git rev-list --reverse --no-merges <branch> --not <lead branch> "
-               "origin/main` lists them), and carry STATUS.md in one commit (the lanes skill, "
-               "Lifecycle step 6). `git diff <old head> <new head>` should then be empty, or show "
-               f"only {' and '.join(LEAD_DOCS)} if the lead has moved on.")
+               "copies the lead's STATUS.md in one commit and never merges the lead branch. "
+               "Rebuild the branch without them: start a new one from origin/main, cherry-pick "
+               "your own commits (`git rev-list --reverse --no-merges <branch> --not <lead "
+               "branch> origin/main` lists them), and carry STATUS.md in one commit (the lanes "
+               "skill, Lifecycle step 6). `git diff <old head> <new head>` should then be empty, "
+               f"or show only {' and '.join(LEAD_DOCS)} if the lead has moved on.")
 
 
 def has_lists():
