@@ -261,14 +261,15 @@ class Walk(unittest.TestCase):
         walked = {rel: kind for _, rel, kind in lanelib.walk_record(rec)}
         self.assertEqual(walked, {"artifacts": "dir", "artifacts/out": "link",
                                   "artifacts/src": "link", "key": "link"})
-        before = lanelib.newest_mtime(rec)
-        os.utime(os.path.join(outside, "key"), (before + 100, before + 100))
-        self.assertEqual(lanelib.newest_mtime(rec), before)  # a target's change is not ours
+        fd = os.open(rec, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        before = lanelib.record_digest(fd)
+        os.utime(os.path.join(outside, "key"), (1, 1))
+        self.assertEqual(lanelib.record_digest(fd), before)  # a target's change is not ours
 
 
-class ByFd(unittest.TestCase):
-    """open_dir and copy_record: sandbox-off walks through dirs a lane's sandbox can write, so a
-    name may be a link by the time it is used."""
+class FdCase(unittest.TestCase):
+    """A scratch root, files written under it and dirs opened by fd."""
 
     def setUp(self):
         self.root = os.path.realpath(tempfile.mkdtemp())
@@ -283,6 +284,11 @@ class ByFd(unittest.TestCase):
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, fd)
         return fd
+
+
+class ByFd(FdCase):
+    """open_dir and copy_record: sandbox-off walks through dirs a lane's sandbox can write, so a
+    name may be a link by the time it is used."""
 
     def test_open_dir_refuses_a_link_anywhere_below_root(self):
         os.makedirs(os.path.join(self.root, "a", "real"))
@@ -399,6 +405,306 @@ class ByFd(unittest.TestCase):
             lanelib.copy_record(self.opened(src), self.opened(dest))
         with open(target) as f:
             self.assertEqual(f.read(), "keep")
+
+
+class SyncRecord(FdCase):
+    """sync_record: the Stop hook's mirror, updated in place. The copies are counted, not timed: a
+    whole copy on every change is what ran big records into the hook's 5 s limit."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = os.path.join(self.root, "rec")
+        self.dest = os.path.join(self.root, "dest")
+        self.temps = os.path.join(self.root, "temps")
+        os.mkdir(self.dest)
+        os.mkdir(self.temps)
+        self.write(os.path.join(self.src, "STATUS.md"), "# LANE\n")
+
+    def sync(self, deadline=float("inf")):
+        """(finished, skipped, files copied)"""
+        with mock.patch.object(lanelib, "copy_fd", side_effect=lanelib.copy_fd) as copies:
+            finished, skipped = self.sync_fds(deadline)
+        self.assertEqual(os.listdir(self.temps), [])
+        return finished, skipped, copies.call_count
+
+    def tree(self, root):
+        """{relative path: 'dir', a link's target, or (bytes, mode, mtime)}"""
+        out = {}
+        for path, rel, kind in lanelib.walk_record(root):
+            if kind == "file":
+                st = os.stat(path)
+                with open(path, "rb") as f:
+                    out[rel] = f.read(), st.st_mode, st.st_mtime_ns
+            else:
+                out[rel] = os.readlink(path) if kind == "link" else "dir"
+        return out
+
+    def artifacts(self, n):
+        for i in range(n):
+            self.write(os.path.join(self.src, "artifacts", f"d{i % 7}", f"f{i}"), f"artifact {i}")
+
+    def test_one_changed_file_is_one_copy(self):
+        self.artifacts(200)
+        self.assertEqual(self.sync(), (True, [], 201))
+        self.assertEqual(self.sync(), (True, [], 0))
+        self.write(os.path.join(self.src, "STATUS.md"), "# LANE\n- more\n")
+        self.assertEqual(self.sync(), (True, [], 1))
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def test_size_mtime_and_mode_each_tell_a_change(self):
+        path = os.path.join(self.src, "a")
+        self.write(path, "one")
+        self.sync()
+        st = os.stat(path)
+        self.write(path, "longer")
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        self.assertEqual(self.sync()[2], 1)
+        self.write(path, "LONGER")
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns - 1))  # older counts too: a cp -p
+        self.assertEqual(self.sync()[2], 1)
+        os.chmod(path, 0o600)
+        self.assertEqual(self.sync()[2], 1)
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def finish(self, each=lambda: None):
+        """Syncs past their deadline until one finishes; each runs before every one."""
+        for _ in range(50):
+            each()
+            finished, skipped, _ = self.sync(0)
+            if finished:
+                return skipped
+        self.fail("no progress")
+
+    def test_a_sync_past_its_deadline_copies_the_record_and_one_entry(self):
+        self.artifacts(5)
+        self.assertEqual(self.sync(0), (False, [], 2))
+        self.assertIn("STATUS.md", self.tree(self.dest))
+        self.finish()
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def test_a_record_that_changes_every_turn_never_starves_the_artifacts(self):
+        self.artifacts(5)
+        turns = iter(range(99))
+        self.finish(lambda: self.write(os.path.join(self.src, "STATUS.md"),
+                                       "# LANE\n" + "x" * next(turns)))
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a chmod 0 file")
+    def test_an_entry_that_always_fails_never_starves_the_rest(self):
+        self.artifacts(5)
+        locked = os.path.join(self.src, "AAA")
+        self.write(locked, "x")
+        os.chmod(locked, 0)
+        self.assertEqual(len(self.finish()), 1)
+        self.assertEqual(len(os.listdir(os.path.join(self.dest, "artifacts"))), 5)
+
+    def test_a_file_that_does_not_fit_on_the_disk_never_blocks_a_smaller_one(self):
+        self.artifacts(5)
+        for name in ("big", "bigger", "z/big"):
+            self.write(os.path.join(self.src, name), "x" * (100 + len(name)))
+        real, tried = lanelib.copy_fd, []
+
+        def copy(src, out):
+            size = os.fstat(src).st_size
+            if size >= 100:
+                tried.append(size)
+                raise OSError(28, "No space left on device")
+            real(src, out)
+        with mock.patch.object(lanelib, "copy_fd", side_effect=copy):
+            finished, skipped = self.sync_fds()
+        self.assertTrue(finished)
+        self.assertEqual([s.partition(":")[0] for s in skipped], ["big", "bigger", "z/big"])
+        self.assertEqual(tried, [103])  # each try fills the disk: none as big is tried again
+        self.assertEqual(len(os.listdir(os.path.join(self.dest, "artifacts"))), 5)
+
+    def test_a_killed_copy_leaves_nothing_in_the_mirror(self):
+        # `lane done` archives the mirror once the worktree is gone: half a file is no record.
+        self.write(os.path.join(self.src, "big"), "x" * 100)
+        os.unlink(os.path.join(self.src, "STATUS.md"))
+
+        def killed(src, out):
+            os.write(out, b"part")
+            os._exit(9)
+        pid = os.fork()
+        if not pid:
+            try:
+                lanelib.copy_fd = killed
+                self.sync_fds()
+            finally:
+                os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 9)
+        self.assertEqual(os.listdir(self.dest), [])
+        self.assertEqual(len(os.listdir(self.temps)), 1)
+
+    def test_the_record_goes_ahead_of_other_files_and_of_a_spent_deadline(self):
+        self.write(os.path.join(self.dest, "AAA-gone"), "x")
+        for name in ("AAB", "AAC"):
+            self.write(os.path.join(self.src, name), "x")
+        self.assertFalse(self.sync(0)[0])
+        self.assertEqual(list(self.tree(self.dest)), ["STATUS.md"])
+
+    def sync_fds(self, deadline=float("inf")):
+        return lanelib.sync_record(self.opened(self.src), self.opened(self.dest),
+                                   self.opened(self.temps), deadline)
+
+    def test_the_digest_never_enters_a_dir_swapped_for_a_link(self):
+        victim = os.path.join(self.root, "victim")
+        os.mkdir(victim)
+        sub = os.path.join(self.src, "sub")
+        real = os.scandir
+
+        def digest():
+            os.mkdir(sub)
+
+            def scandir(d):  # the first listing is the record's own; sub is a dir in it
+                entries = real(d)
+                if os.path.isdir(sub) and not os.path.islink(sub):
+                    found = list(entries)
+                    [e.stat(follow_symlinks=False) for e in found]
+                    os.rmdir(sub)
+                    os.symlink(victim, sub)
+                    return contextlib.nullcontext(found)
+                return entries
+            with mock.patch.object(lanelib.os, "scandir", side_effect=scandir):
+                out = lanelib.record_digest(self.opened(self.src))
+            os.unlink(sub)
+            return out
+        before = digest()
+        self.write(os.path.join(victim, "key"), "secret")
+        self.assertEqual(digest(), before)
+
+    def test_removals_come_before_copies(self):
+        # Where names ignore case (macOS), a.md renamed A.md is one entry in the mirror: removing
+        # a.md after A.md was copied over it would leave neither.
+        self.write(os.path.join(self.src, "a.md"), "x")
+        self.sync()
+        os.rename(os.path.join(self.src, "a.md"), os.path.join(self.src, "A.md"))
+        order = []
+        with mock.patch.object(lanelib, "remove_at", side_effect=lambda d, n: order.append(n)), \
+                mock.patch.object(lanelib, "_replace", side_effect=lambda s, d, t, n: order.append(n)):
+            self.sync()
+        self.assertEqual(order, ["a.md", "A.md"])
+
+    def test_a_dir_nested_too_deep_costs_only_itself(self):
+        fd = os.open(self.src, os.O_RDONLY)
+        for _ in range(sys.getrecursionlimit() // 2):
+            os.mkdir("a", dir_fd=fd)
+            nxt = os.open("a", os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        os.close(fd)
+        self.write(os.path.join(self.src, "z", "x"), "x")
+        finished, skipped = self.sync_fds()
+        self.assertEqual((finished, len(skipped)), (True, 1))
+        self.assertTrue(os.path.isfile(os.path.join(self.dest, "z", "x")))
+        lanelib.record_digest(self.opened(self.src))
+
+    def test_the_record_is_current_even_when_the_artifacts_never_fit(self):
+        self.artifacts(5)
+        self.sync(0)
+        self.write(os.path.join(self.src, "STATUS.md"), "# LANE\n- newer\n")
+        self.assertFalse(self.sync(0)[0])
+        with open(os.path.join(self.dest, "STATUS.md")) as f:
+            self.assertIn("newer", f.read())
+
+    def test_deletions_and_changed_types_carry_over(self):
+        for name in ("gone", "file-dir", "file-link", "dir-file/x", "dir-link/x", "gone-dir/x"):
+            self.write(os.path.join(self.src, name), name)
+        for name in ("link-file", "link-dir", "link-link"):
+            os.symlink("STATUS.md", os.path.join(self.src, name))
+        self.sync()
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+        for name in ("gone", "file-dir", "file-link", "link-file", "link-dir", "link-link"):
+            os.unlink(os.path.join(self.src, name))
+        for name in ("dir-file", "dir-link", "gone-dir"):
+            shutil.rmtree(os.path.join(self.src, name))
+        for name in ("file-dir/y", "link-dir/y", "dir-file", "link-file"):
+            self.write(os.path.join(self.src, name), "new")
+        for name in ("file-link", "dir-link", "link-link"):
+            os.symlink("elsewhere", os.path.join(self.src, name))
+        self.write(os.path.join(self.dest, ".tmp-1-2"), "not the source's")
+        self.assertEqual(self.sync()[:2], (True, []))
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def test_a_failed_copy_leaves_the_last_one_and_no_temp(self):
+        self.sync()
+        self.write(os.path.join(self.src, "STATUS.md"), "# LANE\n- more\n")
+        with mock.patch.object(lanelib, "copy_fd", side_effect=OSError(5, "Input/output error")):
+            finished, skipped = self.sync_fds()
+        self.assertTrue(finished)
+        self.assertEqual(len(skipped), 1)
+        self.assertIn("STATUS.md", skipped[0])
+        self.assertEqual({k: v[0] for k, v in self.tree(self.dest).items()},
+                         {"STATUS.md": b"# LANE\n"})
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a chmod 0 file")
+    def test_an_unreadable_entry_is_skipped_and_named(self):
+        self.write(os.path.join(self.src, "a", "locked"), "x")
+        self.write(os.path.join(self.src, "b", "x"), "x")
+        self.write(os.path.join(self.src, "z", "after"), "x")
+        for name in ("a/locked", "b"):
+            path = os.path.join(self.src, name)
+            os.chmod(path, 0)
+            self.addCleanup(os.chmod, path, 0o755)
+        finished, skipped, _ = self.sync()
+        self.assertTrue(finished)
+        self.assertEqual([s.partition(":")[0] for s in skipped], ["a/locked", "b"])
+        self.assertTrue(os.path.isfile(os.path.join(self.dest, "z", "after")))
+
+    def test_a_dir_that_cant_be_listed_loses_nothing(self):
+        self.write(os.path.join(self.src, "a", "kept"), "x")
+        self.sync()
+        real = os.scandir
+        blocked = os.stat(os.path.join(self.src, "a")).st_ino
+
+        def scandir(d):
+            if isinstance(d, int) and os.fstat(d).st_ino == blocked:
+                raise OSError(5, "Input/output error")
+            return real(d)
+        with mock.patch.object(lanelib.os, "scandir", side_effect=scandir):
+            finished, skipped, _ = self.sync()
+        self.assertEqual(len(skipped), 1)
+        self.assertTrue(os.path.isfile(os.path.join(self.dest, "a", "kept")))
+
+    def test_links_planted_in_the_mirror_are_replaced_never_followed(self):
+        victim = os.path.join(self.root, "victim")
+        self.write(os.path.join(victim, "STATUS.md"), "keep")
+        self.write(os.path.join(victim, "x"), "keep")
+        self.write(os.path.join(self.src, "artifacts", "x"), "ours")
+        os.symlink(os.path.join(victim, "STATUS.md"), os.path.join(self.dest, "STATUS.md"))
+        os.symlink(victim, os.path.join(self.dest, "artifacts"))
+        os.symlink(victim, os.path.join(self.dest, "extra"))
+        before = self.tree(victim)
+        self.assertEqual(self.sync()[:2], (True, []))
+        self.assertEqual(self.tree(victim), before)
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def test_a_dir_swapped_for_a_link_after_the_listing_is_never_entered(self):
+        # Either side: the source's link would be read through, the mirror's written through.
+        victim = os.path.join(self.root, "victim")
+        self.write(os.path.join(victim, "key"), "secret")
+        self.write(os.path.join(self.src, "artifacts", "x"), "ours")
+        for side in ("src", "dest"):
+            with self.subTest(side=side):
+                shutil.rmtree(self.dest)
+                os.mkdir(self.dest)
+                self.sync()
+                self.write(os.path.join(self.src, "STATUS.md"), f"changed for {side}")
+                sub = os.path.join(getattr(self, side), "artifacts")
+                real = lanelib.copy_fd
+
+                def swap(*args):  # STATUS.md's copy: both roots are listed, no subdir opened yet
+                    real(*args)
+                    os.rename(sub, sub + ".aside")
+                    os.symlink(victim, sub)
+                before = self.tree(victim)
+                with mock.patch.object(lanelib, "copy_fd", side_effect=swap):
+                    finished, skipped = self.sync_fds()
+                self.assertEqual([s.partition(":")[0] for s in skipped], ["artifacts"])
+                self.assertEqual(self.tree(victim), before)
+                self.assertNotIn(b"secret", [v[0] for v in self.tree(self.dest).values()])
+                os.unlink(sub)
+                os.rename(sub + ".aside", sub)
 
 
 class LeadRelink(_fixture.LiveSessions):
