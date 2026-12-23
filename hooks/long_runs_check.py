@@ -143,7 +143,7 @@ def one_suite_each(name, args):
     named = suites_named(name, args)
     if named is None:
         return [(name, args)]
-    return [("python3", ["-m", "unittest", "discover", "-s", f"tests/{n}", "-t", f"tests/{n}"])
+    return [("unittest", ["discover", "-s", f"tests/{n}", "-t", f"tests/{n}"])
             for n in named if named != ["all"]]
 
 
