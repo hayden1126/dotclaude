@@ -12,9 +12,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): run the three lanes Hayden picked on 2026-12-23.** Expected merge order: policy-cwd, stop-timeout,
-  improver-read; one that is ready early may go first. Give each its suite slot and install go in turn.
-- **Now:** #249 to #255 merged (`git log --first-parent origin/main`), their lanes closed. #252 turned superpowers
+- **Next (lead): improver-read's trial report** (setup, delegation, lanes, ask-wording's commits merged in; started 2026-12-23 10:04 UTC). Read the
+  log, check its range and PR text, then clear the push ask and give the install go. After its merge: the chain, then `lane open ask-wording` (draft #257), then push-lead (last).
+  A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
+- **Now:** #249 to #258 merged (#256 policy-cwd, #258 stop-timeout; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -84,7 +85,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - A hung lock holder keeps the machine locks: no stall detection.
 - `lane done` loops on a quick lane (workaround `sleep 6; lane note ...`); refuses on macOS's
   transient `sleep`s; another close-path gap needs Hayden's design call (private rows).
-- Nothing stops a lane merging the lead branch (push-guard refusal idea).
+- Nothing stops a lane merging the lead branch: lane push-lead (Hayden, 2026-12-23: refuse such a push, and end the lead branch's no-ask push).
 - `lane trial`: can't tell a lane's own new failure from main's; can't name a node 26 failure;
   turns baselines red without `--trial-link node_modules`.
 - A lane can install out of merge order (a machine-readable merge order).
@@ -100,9 +101,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   over-matched quoted head in an agent worktree; follow-ups GF1.
 - `hooks/session-title.sh` overwrites a `/rename` (sent to two-machine; not picked).
 - Timed runs sent to the idle machine (two-machine item 5, design only).
-- 76 agent worktrees left (122 removed 2026-12-21): 67 with commits not matched to main, 8 dirty, 1 with notes.
-- Stop hook 7 (lane-identity.sh, by position) timed out at 5 s about 1,200 times in 30 days (improver): lane stop-timeout.
-- Stale worktree admin dirs come back: leave them. Cosmetic: `lane ls` PR column past 200 PRs.
+- 76 agent worktrees left (122 removed 2026-12-21): 67 with commits not matched to main, 8 dirty, 1 with notes. Stale worktree admin dirs come back: leave them.
+- #258 (the record mirror copies only what changed): from 2026-12-31 run `improver_collect.py compare --at 2026-12-23`; its case-only rename is untested on a Mac.
 
 **Guards and security** (detail private: sandbox-audit FINDINGS)
 - Design-audit fixes still open: DA12 (rest), DA13, DA1, DA4, DA2, DA14, DA8, DA9, DA6, DA3, DA5.
@@ -120,7 +120,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   forge a line its judge reads (chrome-timing's review, 2026-12-19); fix: split on \n only.
 
 **Tests and flakes**
-- subagent-policy:1020 `_worktree()` raises when the hook's cwd is exactly `.claude/worktrees`, so its subagents are refused every call. Lane policy-cwd. Fix: test `self.cwd` without the added "/"; splitting `cwd + "/"` would unconfine an agent in a nested one (rfsentry, session 1a8f0d1f, 2026-12-23).
 - test_practices_check.GitHelper's safe-directory test fails under umask 002: chmod its .gitconfig (instr-fixes, 2026-12-22).
 - tests/deck_production fails 26 tests in the sandbox, on main too: full Chrome can't open its socket; set DECKKIT_ENV_CHROME to chrome-headless-shell.
 - tests/mocks storage flake under load; `test_chrome_bg` record race; `tests/pass` timing under load.

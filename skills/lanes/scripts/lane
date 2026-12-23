@@ -2732,8 +2732,8 @@ def board(repo: Repo) -> list[dict]:
 
 def record_text(repo: Repo, lane: dict) -> tuple[str | None, float | None]:
     """The lane's STATUS.md text and mtime, from the worktree or, when it is gone, the mirror.
-    No lock is held, so the mirror is read in place, and a hook's swap can move it between
-    mirror_dir's answer and the open: one fresh answer and retry covers that. Read bounded and
+    No lock is held, so the mirror is read in place, and a hook or `done` restoring mirror.old can
+    move it between mirror_dir's answer and the open: one fresh answer and retry covers that. Read bounded and
     never waiting on a FIFO (lanelib.read_head): `ls` and `done` run sandbox-off, and any lane
     can write its own record."""
     def read(path):
@@ -7504,6 +7504,9 @@ def archive_record(repo: Repo, loaded: dict, path: str, lanes_fd: int, dest_fd: 
     if src is None:
         if lanelib.mirror_dir(repo, lane_id, restore=True) is None:  # under the lock
             return
+        if not os.path.lexists(os.path.join(repo.lane_dir(lane_id), "mirror.stamp")):
+            warn(f"lane {lane_id}'s mirror was never finished after its last change: the archive "
+                 "may lack artifacts, or hold older ones, even where its STATUS.md is current")
         src = lanelib.open_dir(lanes_fd, f"{lane_id}/mirror")
     try:
         os.mkdir(lanelib.RECORD_DIR, dir_fd=dest_fd)

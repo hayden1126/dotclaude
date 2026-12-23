@@ -1284,7 +1284,9 @@ def copy_record(src: int, dest: int) -> None:
         _copy_entry(src, dest, name)
 
 
-def _copy_entry(src: int, dest: int, name: str) -> None:
+def _copy_entry(src: int, dest: int, name: str, to: str | None = None) -> None:
+    """copy_record's one entry, src's name into dest as to (name when None)."""
+    to = to or name
     try:
         mode = os.stat(name, dir_fd=src, follow_symlinks=False).st_mode
     except FileNotFoundError:  # gone since the listing: nothing to copy
@@ -1302,14 +1304,14 @@ def _copy_entry(src: int, dest: int, name: str) -> None:
             try:
                 st = os.fstat(fd)
                 if stat.S_ISDIR(st.st_mode):
-                    os.mkdir(name, dir_fd=dest)
-                    sub = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dest)
+                    os.mkdir(to, dir_fd=dest)
+                    sub = os.open(to, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dest)
                     try:
                         copy_record(fd, sub)
                     finally:
                         os.close(sub)
                 elif stat.S_ISREG(st.st_mode):
-                    out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    out = os.open(to, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                                   0o600, dir_fd=dest)
                     try:
                         copy_fd(fd, out)
@@ -1326,7 +1328,141 @@ def _copy_entry(src: int, dest: int, name: str) -> None:
         if e.errno in (errno.EINVAL, errno.ENOENT):  # not a link (a FIFO, a socket), or gone
             return
         raise
-    os.symlink(target, name, dir_fd=dest)
+    os.symlink(target, to, dir_fd=dest)
+
+
+class _CutOff(Exception):
+    """sync_record's deadline passed."""
+
+
+def sync_record(src: int, dest: int, temps: int, deadline: float) -> tuple[bool, list[str]]:
+    """Make the dir open at fd dest (a lane's mirror) match the record dir open at fd src, copying
+    only what differs: a file whose size, mtime or mode does, a link whose target does. Returns
+    (finished, skipped): finished is False when deadline (time.monotonic) cut it off, and the
+    next call goes on from there; skipped names each entry that failed, and why.
+
+    In each dir, what the source no longer has goes first: where names ignore case, a file's old
+    name is the new copy's entry too. Then STATUS.md, which a reader needs most, the other files,
+    and the subdirs. A cut-off call still gets one entry done besides STATUS.md, which changes most turns,
+    so repeated calls finish. A file is copied into the dir open at fd temps (empty, on dest's
+    filesystem) and renamed into place: dest holds the old copy or the new one, never half of one.
+    A killed call leaves its half in temps, for the caller to clear.
+
+    As in copy_record, a lane's sandbox can write both sides: names are opened under their
+    parent's fd with O_NOFOLLOW, and a link planted in dest is replaced, never followed.
+
+    limit: one entry is never cut off, so a single file too big for the caller's time still
+    overruns it. An edit that keeps a file's size, mtime and mode is missed. Repeated
+    calls finish only if the source lets them: entries that change before every call and take
+    until deadline to compare and copy hold up the ones sorted after them. A source being deleted
+    during the call reads as deletions."""
+    skipped: list[str] = []
+    acted = False
+    full = math.inf  # the smallest file the disk had no room for
+
+    def act(rel: str, name: str, do, size: int = 0) -> None:
+        """do(), unless the deadline passed and an entry is done. Only success counts: an entry
+        that fails every time must not use up the one each call is sure of. A file no smaller
+        than one that filled the disk isn't tried: each try would fill it again."""
+        nonlocal acted, full
+        first = rel + name == "STATUS.md"
+        if acted and not first and time.monotonic() >= deadline:
+            raise _CutOff
+        if size >= full:
+            skipped.append(f"{rel}{name}: no space for it")
+            return
+        try:
+            do()
+        except (OSError, RecursionError) as e:  # Recursion: a dir nested past Python's limit
+            skipped.append(f"{rel}{name}: {e}")
+            if getattr(e, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+                full = min(full, size or math.inf)
+        else:
+            acted = acted or not first
+
+    def walk(src: int, dest: int, rel: str) -> None:
+        want, have = _entries(src), _entries(dest)
+        kept = {n: st for n, st in want.items()
+                if stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)}
+        dirs = {n for n, st in want.items() if stat.S_ISDIR(st.st_mode)}
+        for name in sorted(have):
+            if name not in kept and not (name in dirs and stat.S_ISDIR(have[name].st_mode)):
+                act(rel, name, lambda: remove_at(dest, name))
+        for name in sorted(kept, key=lambda n: (n != "STATUS.md", n)):
+            if name not in have or not _same(src, dest, name, kept[name], have[name]):
+                act(rel, name, lambda: _replace(src, dest, temps, name), kept[name].st_size)
+        for name in sorted(dirs):
+            try:
+                _in_both(src, dest, name, lambda a, b: walk(a, b, f"{rel}{name}/"))
+            except (OSError, RecursionError) as e:
+                skipped.append(f"{rel}{name}: {e}")
+
+    try:
+        walk(src, dest, "")
+    except _CutOff:
+        return False, skipped
+    return True, skipped
+
+
+def _entries(fd: int) -> dict[str, os.stat_result]:
+    """name -> lstat of what is in the dir open at fd, less what went since the listing."""
+    out = {}
+    with os.scandir(fd) as entries:
+        for e in entries:
+            with contextlib.suppress(FileNotFoundError):
+                out[e.name] = e.stat(follow_symlinks=False)
+    return out
+
+
+def _same(src: int, dest: int, name: str, a: os.stat_result, b: os.stat_result) -> bool:
+    if stat.S_ISLNK(a.st_mode) and stat.S_ISLNK(b.st_mode):
+        try:
+            return os.readlink(name, dir_fd=src) == os.readlink(name, dir_fd=dest)
+        except OSError:  # no longer a link, or gone: the copy finds out which
+            return False
+    return (a.st_mode, a.st_size, a.st_mtime_ns) == (b.st_mode, b.st_size, b.st_mtime_ns)
+
+
+def remove_at(dir_fd: int, name: str) -> None:
+    """Remove name, a dir with all under it; a link goes itself, never its target."""
+    if real_dir_at(dir_fd, name):
+        shutil.rmtree(name, dir_fd=dir_fd)
+    else:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(name, dir_fd=dir_fd)
+
+
+def _replace(src: int, dest: int, temps: int, name: str) -> None:
+    """Copy src's file or link name into temps, then rename it into place in dest."""
+    try:
+        _copy_entry(src, temps, name, "entry")
+        if real_dir_at(dest, name):
+            shutil.rmtree(name, dir_fd=dest)
+        with contextlib.suppress(FileNotFoundError):  # nothing copied: gone from src by now
+            os.replace("entry", name, src_dir_fd=temps, dst_dir_fd=dest)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            remove_at(temps, "entry")
+        raise
+
+
+def _in_both(src: int, dest: int, name: str, then) -> None:
+    """then(fd, fd) for the dir name in src and in dest, made there when missing."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        a = os.open(name, flags, dir_fd=src)
+    except FileNotFoundError:  # gone since the listing
+        return
+    try:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(name, dir_fd=dest)
+        b = os.open(name, flags, dir_fd=dest)
+        try:
+            then(a, b)
+        finally:
+            os.close(b)
+    finally:
+        os.close(a)
 
 
 def write_at(dir_fd: int, name: str, text: str) -> None:
@@ -1348,13 +1484,33 @@ def write_at(dir_fd: int, name: str, text: str) -> None:
         raise
 
 
-def newest_mtime(src: str) -> float:
-    """The latest mtime under src, dirs included (a deletion touches its dir), by lstat: a link's
-    own change counts, never its target's."""
-    newest = os.lstat(src).st_mtime
-    for path, _, _ in walk_record(src):
-        newest = max(newest, os.lstat(path).st_mtime)
-    return newest
+def record_digest(src: int) -> str:
+    """A digest of every name under the record dir open at fd src with what sync_record compares
+    (type, size, mtime, mode), by lstat: a link's own change counts, never its target's. Two equal
+    digests mean nothing to copy. The newest mtime can't say that: one file dated ahead hides
+    every later change. What can't be read counts as that, so it never stops the walk. Each dir is
+    opened from src with O_NOFOLLOW (open_dir): one swapped for a link is never entered."""
+    digest = hashlib.sha256()
+    todo = [""]
+    while todo:
+        rel = todo.pop()
+        try:
+            fd = open_dir(src, rel)
+            try:
+                found = _entries(fd)
+            finally:
+                os.close(fd)
+        except OSError as e:
+            digest.update(f"{rel!r} {e.errno}\n".encode())
+            continue
+        for name, st in sorted(found.items()):
+            if stat.S_ISDIR(st.st_mode):
+                todo.append(f"{rel}{name}/")
+                digest.update(f"{rel + name!r}/\n".encode())
+            else:
+                digest.update(f"{rel + name!r} {st.st_mode} {st.st_size} {st.st_mtime_ns}\n"
+                              .encode())
+    return digest.hexdigest()
 
 
 def mirror_dir(repo: "Repo",
@@ -1362,10 +1518,11 @@ def mirror_dir(repo: "Repo",
     *,
     restore: bool,
 ) -> str | None:
-    """lanes/<id>/mirror, the copy of a lane's .lane/ that outlives its worktree, or None. A hook
-    killed between its two renames leaves only mirror.old, the only copy, so no reader may miss
-    it. restore=True puts it back as mirror, and only a caller holding the lanes lock (the hook,
-    `done`) may ask, or it races the hook's swap; lock-free readers get mirror.old in place."""
+    """lanes/<id>/mirror, the copy of a lane's .lane/ that outlives its worktree, or None. Hooks
+    before 2026-12-23 swapped a whole new copy in, and one killed between its two renames left only
+    mirror.old, the only copy, so no reader may miss it. restore=True puts it back as mirror,
+    and only a caller holding the lanes lock (the hook,
+    `done`) may ask, or it races another's rename; lock-free readers get mirror.old in place."""
     dest = os.path.join(repo.lane_dir(lane_id), "mirror")
     old = dest + ".old"
 
@@ -1383,6 +1540,7 @@ def mirror_dir(repo: "Repo",
             return dest
         if not real_dir_at(fd, "mirror.old"):
             return None
+        remove_at(fd, "mirror")  # a link or a file planted there would fail the rename
         os.rename("mirror.old", "mirror", src_dir_fd=fd, dst_dir_fd=fd)
         return dest
     finally:
