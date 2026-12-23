@@ -1436,14 +1436,14 @@ def lead_held(s, tip, base):
 
 def lead_found(sends):
     """What sends (Sents of one push, all with the same commits) would take of the lead branch's
-    unpushed commits: (words, whether that is refused, [(remote, its push URLs)]), or None. It
+    unpushed commits: (words, why it is refused or "", [(remote, its push URLs)]), or None. It
     asks GitHub nothing, so it runs before what may use up BUDGET waiting for it. Refused when the
     push was read for sure, unless it is the lead branch itself under its own name; one that can't
     be compared is a warning."""
     sends = [s for s in sends if s.revs]
     if not sends:
         return None
-    s, refused = sends[0], False
+    s, refused = sends[0], ""
     try:
         lead = lead_branch(s.top)
         if lead is None:
@@ -1452,10 +1452,20 @@ def lead_found(sends):
         n = lead_held(s, tip, base)
         if not n:
             return None
-        what = f"{n} commit{'' if n == 1 else 's'} of the lead branch {name} that " \
-            f"{base.removeprefix('refs/remotes/')} doesn't have"
-        itself = s.revs == [tip] and s.names in ([name], [f"refs/heads/{name}"])
-        refused = s.sure and not itself
+        base = base.removeprefix("refs/remotes/")
+        what = f"{n} commit{'' if n == 1 else 's'} of the lead branch {name} that {base} " \
+            "doesn't have"
+        # one commit sent is one ref named; the names after it are the tags it takes along
+        itself = s.revs == [tip] and s.names[:1] in ([name], [f"refs/heads/{name}"])
+        if s.sure and not itself:
+            refused = (
+                "A lane copies the lead's STATUS.md in one commit and never merges the lead "
+                f"branch. Rebuild the branch without them: start a new one from {base}, "
+                "cherry-pick your own commits (`git rev-list --reverse --no-merges <branch> "
+                f"--not {name} {base}` lists them), and carry STATUS.md in one commit (the lanes "
+                "skill, Lifecycle step 6). `git diff <old head> <new head>` should then show "
+                f"nothing but what {base} gained since your last merge of it and, if the lead has "
+                f"moved on, {' and '.join(LEAD_DOCS)}.")
     except Unsure as e:
         what = f"not checked for the lead branch's unpushed commits: {e}"
     except GitFail as e:
@@ -1474,13 +1484,7 @@ def lead_lines(found):
         return []
     if not refused:
         return [what]
-    raise Deny(f"the push would send {what}. It goes to {where[0]}, which {where[1]}. A lane "
-               "copies the lead's STATUS.md in one commit and never merges the lead branch. "
-               "Rebuild the branch without them: start a new one from origin/main, cherry-pick "
-               "your own commits (`git rev-list --reverse --no-merges <branch> --not <lead "
-               "branch> origin/main` lists them), and carry STATUS.md in one commit (the lanes "
-               "skill, Lifecycle step 6). `git diff <old head> <new head>` should then be empty, "
-               f"or show only {' and '.join(LEAD_DOCS)} if the lead has moved on.")
+    raise Deny(f"the push would send {what}. It goes to {where[0]}, which {where[1]}. {refused}")
 
 
 def has_lists():
@@ -1507,21 +1511,25 @@ def classify(event):
     _END[0] = time.monotonic() + BUDGET
     _SAID.clear()
     _READ.clear()
+    off, read = inp.get("dangerouslyDisableSandbox") is True, one_push(command, cwd)
+    s = lead = failed = None
+    # a push that can't be read reaches GitHub only from outside the sandbox (goes_public)
+    if os.path.isdir(read[0] if read else cwd) and (read or off or lone_push(command)):
+        try:  # before rule, which may use up BUDGET waiting for GitHub
+            s = sent(*read) if read else None
+            lead = lead_found([s] if s else guesses(cwd))
+        except GitFail as e:
+            failed = e
     kind, reason = rule(inp, command, cwd)
     if kind == "deny":
         return kind, reason
-    read = one_push(command, cwd)
-    if read is None and kind == "none" and inp.get("dangerouslyDisableSandbox") is not True \
-            and not holds_push(command):
+    if read is None and kind == "none" and not off and not holds_push(command):
         return kind, reason
     if not os.path.isdir(read[0] if read else cwd):
         return kind, reason  # git fails itself
-    off, lead = inp.get("dangerouslyDisableSandbox") is True, None
     try:
-        s = sent(*read) if read else None
-        # a push that can't be read reaches GitHub only from outside the sandbox (goes_public)
-        if s or off or lone_push(command):
-            lead = lead_found([s] if s else guesses(cwd))
+        if failed:
+            raise failed
         warnings = check_sent(s, kind == "pass") if s else check_guess(cwd)
     except Deny as e:
         return "deny", f"{TAG} {e}"

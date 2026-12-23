@@ -818,7 +818,7 @@ class LeadHistory(Base):
 
     def test_a_hung_github_never_turns_the_refusal_into_a_prompt(self):
         """One call may use up BUDGET: what git had to say was read before it."""
-        self.merge_lead(self.plain)
+        self.merge_lead()
         self.lists(WORD)
         self.write("notes.md", f"the {WORD} client\n", cwd=self.plain)
         self.commit("more", cwd=self.plain)
@@ -826,8 +826,26 @@ class LeadHistory(Base):
         def hangs(url):
             P._END[0] = 0
         with mock.patch.object(P, "github_private", hangs):
-            self.assertIn("isn't known to be private",
-                          self.assertKind("deny", "git push origin feat/x", cwd=self.plain))
+            for command, cwd in (("git push origin feat/x", self.plain),
+                                 ("git push origin lane/feat", self.shared)):  # rule asks first
+                with self.subTest(command=command):
+                    self.assertIn("isn't known to be private",
+                                  self.assertKind("deny", command, cwd=cwd))
+
+    def test_the_lead_branch_with_a_followed_tag_still_asks(self):
+        git("tag", "-a", "-m", "v1", "v1", "origin/main", cwd=self.main)
+        self.assertIn("2 " + self.HELD, self.assertKind(
+            "ask", "git push --follow-tags origin chore/lead", cwd=self.main))
+        self.assertKind("deny", "git push --follow-tags origin chore/lead:other", cwd=self.main)
+
+    def test_the_rebuild_steps_name_the_configs_base(self):
+        self.merge_lead(self.shared)
+        git("update-ref", "refs/remotes/origin/dev", "origin/main", cwd=self.main)
+        with open(self.config_path(), "a", encoding="utf-8") as f:
+            f.write('base = "origin/dev"\n')
+        reason = self.assertKind("deny", "git push origin lane/feat", cwd=self.shared)
+        self.assertIn("--not chore/lead origin/dev`", reason)
+        self.assertNotIn("origin/main", reason)
 
     def test_an_unreadable_push_asks_only_where_it_can_reach_github(self):
         self.merge_lead(self.plain)

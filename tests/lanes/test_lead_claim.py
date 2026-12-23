@@ -1478,7 +1478,7 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.assertEqual(self.git("branch", "--list", "lead"), "")
 
     def test_no_email_set_refuses_before_writing(self):
-        # git would guess <user>@<hostname>, and the lead branch's commits reach public PRs
+        # git would guess <user>@<hostname>, and the lead branch may be pushed
         # (seen on a device with no user.email, 2026-12-15). Where the hostname has no dot, git
         # refuses to guess, so there this passes without useConfigOnly too: test_sync_main's
         # test_only_identity_and_credentials_read_the_users_git_config pins the option.

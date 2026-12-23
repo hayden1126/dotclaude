@@ -2172,7 +2172,7 @@ left out there too. The fix is the skewed device's clock.
 
 **The lead's notes (PR 3c-2, 2026-12-13).** The lead's STATUS.md and PLAN.md, committed on the
 lead branch, move with the lead between devices through the coordination repo, never through a
-public ref (the lead branch is never pushed). Every sync that publishes first reads every
+public ref. Every sync that publishes first reads every
 device's ledger as just fetched: when this device's claim is the newest (the rule above), its
 ledger carries `projects/<key>.notes/` with STATUS.md and PLAN.md and a `meta.json` (branch,
 commit, claim, UTC time, each file's sha256). The notes are the main checkout's working-tree
@@ -2223,7 +2223,7 @@ no base tip to fall back on, and a refusal says so:
 Before writing anything, it also refuses when the main checkout isn't on the lead branch or
 either file has uncommitted changes (a lead branch moved under the checkout reads as those), or
 when git has no `user.name` or `user.email` set: git would guess an address from the hostname, and
-the lead branch's commits reach public PRs. `lane sync-main` refuses on that too, before its merge
+the lead branch may be pushed. `lane sync-main` refuses on that too, before its merge
 commit. A device with no local lead branch (its first take-over)
 is told the exact `git switch --no-track -c <lead> origin/main` to run (tracking origin/main would
 let a plain push aim at main under some `push.default` settings); `lane lead` never switches branches
