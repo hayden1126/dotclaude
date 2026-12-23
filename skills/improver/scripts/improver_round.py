@@ -42,7 +42,7 @@ READERS = {  # a kind goes to the first reader whose pattern matches it
 WHOLE = ("pushback",)
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PART = re.compile(r"[0-9a-f]{8}-[0-9a-f-]*|[0-9a-f-]*-[0-9a-f]{12}")  # one cut at either end
-SHAPED = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-")  # no date or sha
+SHAPED = re.compile(r"(?!\d{8}-\d{4}-)[0-9a-f]{8}-[0-9a-f]{4}-")  # no date, sha or 20261223-1405-x
 HEAD = re.compile(r"^[0-9a-f]{4,12}")
 TAIL = re.compile(r"[0-9a-f]{4,7}(?=$| \[\.\.\.\d+ more chars\])")
 
@@ -121,9 +121,12 @@ def reading_rows(state, since):
 
 
 def bundle(args):
-    excerpts = [x for x in ic.read_jsonl(args.state, "reading.jsonl") if x["at"][:10] >= args.since]
     covered = ic.read_state(args.state).get("covered") or 0
     until = ic.iso(covered) if covered else "an unknown time"
+    # A run also saves moments from while it scanned. They wait for the next round, since
+    # `mark-read` can't mark past `until`.
+    excerpts = [x for x in ic.read_jsonl(args.state, "reading.jsonl")
+                if x["at"][:10] >= args.since and (not covered or x["at"] <= until)]
     if not excerpts:
         raise ic.Failure(f"no excerpts since {args.since} in {args.state}, which ends at {until}: run "
                          "`improver_collect.py collect` if that is before now")

@@ -2909,6 +2909,25 @@ def cmd_ls(args) -> int | None:
         say(f"install: held by {who} (branch {h['branch']}, {n} link{'' if n == 1 else 's'}): "
             f"the lead's ./setup.sh in {h['main']} releases it{late}"
             f"{foreign if h['root'] not in ids else ''}")
+    if line := improver_line(repo):
+        say(line)
+
+
+def improver_line(repo: Repo) -> str | None:
+    """dotclaude's board line for the setup improver (hooks/improver_collect.board_line): its
+    collector failed, hung or went silent, or flagged moments wait for a reading round. None in
+    any other repo. A failure only warns, so the board still shows."""
+    try:
+        if not is_dotclaude(install_state(), repo):
+            return None
+        collector = hook_module("improver_collect")
+        if collector is None:
+            raise ImportError(f"no improver_collect in {HOOKS}")
+        line = collector.board_line(collector.default_dir(), time.time())
+    except Exception as e:
+        warn(shown(f"improver line unknown ({type(e).__name__}: {e})"))
+        return None
+    return shown(f"improver: {line}") if line else None
 
 
 def reinstall_overdue(hold: dict, merges: list[float | None] | None) -> bool:

@@ -666,6 +666,101 @@ class Reports(RunTest):
         self.assertEqual(self.cli("report", "--since", "2027-01-01")[0], 1)
 
 
+class Board(RunTest):
+    """The line `lane ls` prints (tests/lanes/test_improver_board.py), and mark-read."""
+    READ = ic.datetime.datetime.fromisoformat("2026-01-20T00:00:00+00:00").timestamp()
+    FINE = {"finished": NOW - DAY + 60, "started": NOW - DAY, "passed": NOW - DAY,
+            "covered": NOW - DAY, "first_seen": NOW - 90 * DAY}
+
+    def save(self, state, moments=()):
+        ic.private_dir(self.out)
+        ic.write_file(self.out, "state.json", state if isinstance(state, str) else json.dumps(state))
+        ic.write_file(self.out, "reading.jsonl", ic.dump(
+            {"at": at, "kind": "you:interrupt", "session": "s", "text": "private words"}
+            for at in moments))
+
+    def line(self):
+        return ic.board_line(self.out, NOW)
+
+    def test_what_it_says(self):
+        two = ("2026-01-10T10:00:00Z", "2026-01-25T10:00:00Z")
+        read = {**self.FINE, "read": self.READ}
+        for case, state, moments, want in (
+            ("fresh", read, two[:1], None),
+            ("unread", read, two, "1 moment unread since 2026-01-20"),
+            ("no round yet", self.FINE, two, "2 moments unread, no round recorded"),
+            ("a stamp from the future", {**self.FINE, "read": NOW + DAY}, two,
+             "2 moments unread, no round recorded"),
+            ("a stamp that is no number", {**self.FINE, "read": "x"}, two,
+             "2 moments unread, no round recorded"),
+            ("failed", {**read, "error": "boom"}, two[:1], "the last run failed: boom"),
+            ("both", {**read, "error": "boom"}, two,
+             "the last run failed: boom; 1 moment unread since 2026-01-20"),
+            ("never finished", {**read, "started": NOW - 7200, "finished": NOW - DAY}, (),
+             f"the run started {ic.iso(NOW - 7200)} never finished"),
+            ("silent", {**read, "passed": NOW - 15 * DAY}, (), "no run has passed for 14 days"),
+        ):
+            with self.subTest(case):
+                self.save(state, moments)
+                self.assertEqual(self.line(), want)
+
+    def test_no_state_yet_says_nothing(self):
+        self.assertIsNone(self.line())
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_an_unreadable_state_is_no_quiet_one(self):
+        for bad in ("{", "[]"):
+            with self.subTest(bad):
+                self.save(bad)
+                self.assertRaises(ic.Failure, self.line)
+
+    def test_it_never_opens_the_held_back_half(self):
+        self.save({**self.FINE, "read": self.READ})
+        with open(os.path.join(self.out, "test.jsonl"), "w") as f:
+            f.write("not json")
+        self.assertIsNone(self.line())
+
+    def mark(self, until):
+        return self.cli("mark-read", "--until", until)
+
+    def test_mark_read(self):
+        self.save(self.FINE, ("2026-01-10T10:00:00Z", "2026-01-25T10:00:00Z"))
+        rc, out, _ = self.mark("2026-01-20T00:00:00Z")
+        self.assertEqual((rc, self.state()["read"]), (0, self.READ))
+        self.assertIn("2026-01-20T00:00:00Z", out)
+        self.assertEqual(self.state()["passed"], self.FINE["passed"])  # the rest stays
+        self.assertEqual(self.line(), "1 moment unread since 2026-01-20")
+
+    def test_the_last_runs_own_end_can_be_marked(self):
+        # bundle prints whole seconds of a stamp that has a fraction.
+        self.save({**self.FINE, "covered": NOW - DAY + 0.9})
+        self.assertEqual(self.mark(ic.iso(NOW - DAY + 0.9))[0], 0)
+
+    def test_mark_read_refuses_what_no_round_can_have_read(self):
+        for state in (self.FINE, {k: v for k, v in self.FINE.items() if k != "covered"}):
+            with self.subTest(covered="covered" in state):
+                self.save(state)
+                rc, _, err = self.mark(ic.iso(NOW))
+                self.assertEqual(rc, 1)
+                self.assertIn("collector", err)
+                self.assertNotIn("read", self.state())
+        self.save("{")
+        self.assertEqual(self.mark("2026-01-20T00:00:00Z")[0], 1)
+        with open(os.path.join(self.out, "state.json")) as f:
+            self.assertEqual(f.read(), "{")  # never written over
+        for bad in ("2026-01-20", "soon", "2026-1-2T00:00:00Z"):
+            with self.subTest(bad), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit):
+                ic.main(["mark-read", "--until", bad, "--out", self.out])
+
+    def test_a_run_keeps_the_mark(self):
+        self.session("one")
+        self.cli("collect")
+        ic.update_state(self.out, read=self.READ)
+        self.cli("collect")
+        self.assertEqual(self.state()["read"], self.READ)
+
+
 class Due(RunTest):
     def test_when_it_starts_and_what_it_says(self):
         d, h = DAY, 3600

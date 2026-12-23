@@ -12,10 +12,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): push-lead's turn** (draft #260, opened again 2026-12-23): it merges main (README's push-guard and handoff-gate rows conflict: keep both edits), gets that
-  resolution reviewed, carries, runs its plain trial. Then its push ask, install go, merge and chain; then `lane open improver-read` (draft #261, parked, last), and close it after.
+- **Next (lead): improver-read's turn** (draft #261, opened again 2026-12-23, the last open PR): it merges main and carries. No new trial if `git diff` shows only STATUS.md
+  against tree 6b8dc7b (#260's trial tested it: 3bf358f plus 211eb9d, all green). Then its push ask, install go, merge, the chain and `lane done`. Then "After the current lanes".
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #259 merged (#257 ask-wording, #259 improver-read; `git log --first-parent origin/main`), their lanes closed but improver-read, whose PR 2 is #261. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+- **Now:** #249 to #260 merged (#257 ask-wording, #259 improver-read, #260 push-lead; `git log --first-parent origin/main`), their lanes closed but improver-read, whose PR 2 is #261. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -85,7 +85,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - A hung lock holder keeps the machine locks: no stall detection.
 - `lane done` loops on a quick lane (workaround `sleep 6; lane note ...`); refuses on macOS's
   transient `sleep`s; another close-path gap needs Hayden's design call (private rows).
-- Nothing stops a lane merging the lead branch: lane push-lead, draft #260 (Hayden, 2026-12-23: refuse such a push, and end the lead branch's no-ask push).
+- #260 (the push guard keeps the lead branch's unpushed commits out of public repos): the Mac's `--push-ok` is unchecked, and a `Lead branch:` line without backquotes (Sapphire's) can't be read by the guard or `lane`.
 - `lane trial`: can't tell a lane's own new failure from main's; can't name a node 26 failure;
   turns baselines red without `--trial-link node_modules`.
 - A lane can install out of merge order (a machine-readable merge order).

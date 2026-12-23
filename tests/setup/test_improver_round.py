@@ -16,7 +16,8 @@ sys.path.insert(0, SCRIPTS)
 import improver_round as ir  # noqa: E402
 
 SIDS = [f"{i}{i}abc{i}00-1111-4222-8333-44444444444{i}" for i in range(10)]
-KEPT = "41da7f5, shot-20261223-1405.png, backup-20261223140512, fix-89cebca12345 and 89cebca1-fix"
+KEPT = ("41da7f5, shot-20261223-1405.png, backup-20261223140512, fix-89cebca12345, 89cebca1-fix, "
+        "20261223-1405-full and 20261223-1405-89cebca")
 
 
 class RoundTest(base.RunTest):
@@ -86,6 +87,22 @@ class Bundle(RoundTest):
         self.assertIn("see /x/S001/y", text)
         self.assertIn("see /x/S001/y", self.read("pushback"))  # one label in both readers' files
         self.assertIn("### S001 2026-01-05T11", self.read("guards"))
+
+    def test_it_ends_where_mark_read_can_mark(self):
+        # A run saves moments from while it scanned, later than the end it records.
+        self.excerpts([("2026-01-05T10:00:00Z", "you:interrupt", SIDS[0], "before"),
+                       ("2026-01-05T12:00:00Z", "you:interrupt", SIDS[0], "at the end"),
+                       ("2026-01-05T12:00:01Z", "you:interrupt", SIDS[0], "too late")])
+        end = "2026-01-05T12:00:00Z"
+        ic.update_state(self.out, covered=ic.datetime.datetime.fromisoformat(end).timestamp() + 0.5)
+        self.assertEqual(self.make()[0], 0)
+        text = self.read("pushback")
+        self.assertIn("at the end", text)
+        self.assertNotIn("too late", text)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ic.main(["mark-read", "--until", end, "--out", self.out]), 0)
+        self.assertEqual(ic.board_line(self.out, ic.time.time()).split("; ")[-1],  # wall clock
+                         "1 moment unread since 2026-01-05")
 
     def test_a_kind_goes_to_one_reader(self):
         kinds = {"you:interrupt": "pushback", "maybe-correction": "pushback",

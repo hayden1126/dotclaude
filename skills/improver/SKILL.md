@@ -28,7 +28,7 @@ Run it in a session in a checkout of dotclaude. `<skill>` is that checkout's `sk
 
 ## Steps
 
-1. **Bundle.** Pick the window: since the last round, or 30 days. A guard that changed inside it makes
+1. **Bundle.** Pick the window: since the last round (the date on `lane ls`'s `improver:` line), or 30 days. A guard that changed inside it makes
    its older excerpts stale, so note the dates (`git log --since=<date> -- hooks/`). The excerpts end
    at the collector's last run: when that is over a day ago, run
    `python3 -I ~/.claude/hooks/improver_collect.py collect` first, outside the sandbox.
@@ -37,7 +37,8 @@ Run it in a session in a checkout of dotclaude. `<skill>` is that checkout's `sk
    dir=$(mktemp -d "$TMPDIR/improver-XXXXXX") && python3 -I <skill>/scripts/improver_round.py bundle --since <date> --out "$dir"
    ```
 
-   It writes `pushback/`, `guards/`, `rest/` and `counts.md`.
+   It writes `pushback/`, `guards/`, `rest/` and `counts.md`. Note the time each reader's first page says
+   its excerpts go to: step 7 needs it.
 2. **Estimate, then ask for the cap.** Give the cost of recent `reviewer` runs (`improver_round.py cost`
    on their output files) and say which numbers are projections.
 3. **Read.** Load the `delegation` skill. Spawn one `reviewer` on `pushback/` with the reader's brief
@@ -62,7 +63,9 @@ Run it in a session in a checkout of dotclaude. `<skill>` is that checkout's `sk
    `improver_collect.py compare --at` will judge it by. The user judges each one separately.
 7. **Record**, with the Write tool, in `~/scratch/improver/`: `rounds/<n>/proposals.md` (the window,
    the proposals, each verdict and its reason, the real cost) and each rejected one in `rejected.md`
-   (date, proposal, reason). Each approved one goes to the lead as a lane to open.
+   (date, proposal, reason). Each approved one goes to the lead as a lane to open. Then mark the
+   excerpts read, outside the sandbox, with the time from step 1, so `lane ls` counts only newer ones:
+   `python3 -I ~/.claude/hooks/improver_collect.py mark-read --until <time>`.
 
 ## The reader's brief
 
