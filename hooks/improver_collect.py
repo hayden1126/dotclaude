@@ -773,6 +773,8 @@ def sample():
            kind="automode-blocked", source="config")
     refuse("Bash", {"command": "make x"}, "The user doesn't want to take this action right now",
            kind="cancelled", source="config")
+    call("Bash", {"command": "sleep 9"}, "This call was stopped while running, not refused before "
+         "it ran", True, toolDenialKind="user-rejected", permissionDecision=None)
     refuse("Bash", {"command": "curl example.org"}, "The classifier gave no answer",
            kind="automode-unavailable", source="config")
     refuse("Bash", {"command": "rm x"}, "PreToolUse:Bash hook error: [i=$(cat); grep '[a]' | bash "
@@ -804,9 +806,9 @@ def sample():
 
 
 EXPECTED = {
-    "typed": 4, "calls": 51, "decided": 51, "hooks": 3, "stops": 1,
+    "typed": 4, "calls": 52, "decided": 51, "hooks": 3, "stops": 1,
     "you:interrupt": 1, "you:refused": 1, "you:refused-question": 1, "you:refused-plan": 1,
-    "you:cancelled": 1,
+    "you:cancelled": 2,
     "you:other-option": 1, "you:typed-answer": 1,
     "dialogs": 1, "questions": 3, "recommended": 3, "subagents": 1,
     "skill:handoff": 1, "skill:superpowers:brainstorming": 1,
