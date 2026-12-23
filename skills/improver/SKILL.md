@@ -42,7 +42,9 @@ Run it in a session in a checkout of dotclaude. `<skill>` is that checkout's `sk
    below, alone. When it is done, price its output file with `cost`. If that plus the projection for
    the rest passes the cap, stop and tell the user. Otherwise spawn the readers for `guards/` and
    `rest/` together.
-4. **Merge.** Take each finding against:
+4. **Merge.** A reader's sample shows a pattern, never its size: measure each candidate's reach by
+   script over the reading half's transcripts, and what its exact fix would change. In round 1 that
+   dropped half of the readers' ideas. Then take each against:
    - `counts.md`: how many sessions, out of how many that could have had it;
    - the code as it is now, since a finding may be fixed already;
    - `~/scratch/improver/rejected.md`: something turned down comes back only with new evidence.
@@ -50,7 +52,8 @@ Run it in a session in a checkout of dotclaude. `<skill>` is that checkout's `sk
    `next try` in `counts.md` reads: `at once`, the same call with no other call and no word from the
    user in between (the refusal changed nothing); `same`, the same call after others, which may have done what the guard asked;
    `changed`; `dropped`. A guard whose resends are mostly `same` may be working.
-5. **Disprove.** One fresh `reviewer` gets the candidates and the checker's brief below. Price it too.
+5. **Disprove.** One fresh `reviewer` gets the candidates and the checker's brief below. Run the tests it
+   names. A candidate that changes goes back to it (SendMessage) before the user sees it. Price it too.
 6. **Propose.** At most three, in chat, each with: the problem in one plain sentence; its count and
    base; the fix, its level and the files; what could get worse; and the metric and date that
    `improver_collect.py compare --at` will judge it by. The user judges each one separately.
