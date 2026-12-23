@@ -938,7 +938,8 @@ cat <<'EOF'
      GitHub whether the push's remote is private) and timeout (gtimeout on
      macOS), and FAILS CLOSED: without it, any command naming git and then
      push asks. It checks pushes from every repo, and one to a repo that
-     isn't private asks; its standing push OKs hold
+     isn't private asks, or is refused when it takes the lead branch's
+     unpushed commits along; its standing push OKs hold
      only in a repo opted in with lane init --push-ok.
      The git guard (hooks/git-protected-guard.sh) needs python3 >= 3.11
      (tomllib), git and timeout (gtimeout on macOS), and FAILS CLOSED for

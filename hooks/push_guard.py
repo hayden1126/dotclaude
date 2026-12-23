@@ -6,7 +6,8 @@ the state dir no sandboxed command can write), CLAUDE.md lets two pushes run wit
 ok in chat, and this guard checks each:
 
 1. The lead branch, from the main checkout: `git push origin <b>` where <b>'s own STATUS.md has
-   the line "Lead branch: `<b>`", and both `git diff --name-only <base>...<b>` (the lanes
+   the line "Lead branch: `<b>`", in a repo GitHub calls private (Hayden's pick, 2026-12-23: its
+   history stays unpushed elsewhere), and both `git diff --name-only <base>...<b>` (the lanes
    config's base, origin/main by default) and each commit in <base>..<b> (a merge by `--cc`)
    touch only STATUS.md and PLAN.md, the lead's docs (lane's SYNC_CARRY): a file committed and
    then deleted is still published. A stale base can only add paths, so it errs toward the ask.
@@ -52,6 +53,13 @@ scan for, and with none only once an address is found:
   push as well (HN1). The refusal names the commit and the field, never the address. A commit
   another remote holds already may be someone else's, so it asks instead. setup.sh's
   user.useConfigOnly stops git making one.
+- Refused: a push that reaches commits of the lead branch the lanes config's base (origin/main by
+  default) lacks (lead_found, Hayden's pick, 2026-12-23): a lane that merged the lead branch, where
+  a carry copies STATUS.md in one commit. Commits are compared, not words, and what another branch
+  on the remote holds excuses none. The lead branch is the one the main checkout's STATUS.md names;
+  pushed itself, under its own name, it asks and shows the count. A STATUS.md, `Lead branch:` line,
+  branch or base that can't be read or isn't here asks; a repo with no such line is unchanged. A
+  folder on this machine publishes nothing, so a push there passes.
 - The same denylist scan, with the name of each branch and tag it pushes, as a warning: a push that asks anyway gets the hits in its prompt, and
   one with no other rule asks on a hit and gets no output without one (Hayden's pick,
   2026-12-15). A scan that can't run warns too, saying why.
@@ -67,7 +75,8 @@ most a `-C <dir>`, can be read for sure. For any other command that runs a git p
 excluded_guard's lexer reads it (holds_push), and any sandbox-off text naming one, the cwd's HEAD
 is checked instead (check_guess): against each remote set here, and the one git picks by itself,
 that GitHub doesn't call private, less what a remote GitHub calls public holds already. What that
-finds shows in a prompt that says so. Text that only names a push (`git stash push`, a message, a
+finds shows in a prompt that says so (the lead branch's commits only where such a push can reach
+GitHub: with the sandbox off, or one push alone). Text that only names a push (`git stash push`, a message, a
 one-liner's quoted command) is left alone inside the sandbox: only the bare form runs outside it
 with the GitHub login.
 
@@ -121,6 +130,8 @@ sandbox-off rule assumes the sandbox is on (it is on both machines), since with 
 state dir is <passwd home>/.local/state/dotclaude, so a lane CLI run with $XDG_STATE_HOME set, or a
 $HOME other than the passwd home, writes a config and flags this guard never reads: opt-in reads as
 off and, worse, a private-fix flag is missed, in any repo;
+only the lead branch STATUS.md names now is known, not one it named before, and its commits are
+measured against origin/main even for a push to another remote;
 gh's host and token come from the hook's environment. tests/setup/test_push_guard.py holds
 the cases.
 """
@@ -145,6 +156,7 @@ SYSTEM_GHS = ("/usr/bin/gh", "/usr/local/bin/gh", "/opt/homebrew/bin/gh")
 REMOTE = "origin"
 LEAD_DOCS = ("STATUS.md", "PLAN.md")  # lane's SYNC_CARRY
 LEAD_LINE = re.compile(r"^Lead branch: `([^`\n]+)`", re.MULTILINE)  # lane's LEAD_LINE_RE
+LEAD_START = re.compile(r"^Lead branch:", re.MULTILINE)  # a line LEAD_LINE may fail to read
 LANE_BRANCH = "lane/"  # a shared lane's branch is lane/<its id>
 PUSH_OK = re.compile(r"^push-ok[ \t]*=[ \t]*true[ \t]*$", re.MULTILINE)
 BASE_LINE = re.compile(r'^base[ \t]*=[ \t]*"([^"\\\n]+)"[ \t]*$', re.MULTILINE)
@@ -163,12 +175,13 @@ GH_WAIT = 6
 BUDGET = 12
 CMD_MAX = 64 << 10
 FILE_MAX = 64 << 10
+STATUS_MAX = 1 << 20  # a STATUS.md can be longer than any config: lane's NOTES_MAX
 TEXT_MAX = 16 << 20
 LIVE_MAX = 100  # branches GitHub is asked about, the newest
 SHOWN = 6
 STANDING = ("The standing push OK covers only a lone `git push origin <branch>` of the lead "
-            "branch from the main checkout, or of a shared lane's own lane/<id> branch from that "
-            "lane (CLAUDE.md, push rule); this push needs Hayden's ok.")
+            "branch of a private repo from the main checkout, or of a shared lane's own lane/<id> "
+            "branch from that lane (CLAUDE.md, push rule); this push needs Hayden's ok.")
 
 # an address under one of these is a machine's, not a person's: what git makes up from a hostname
 # (`.(none)` where it finds no domain), mDNS and the private names of RFC 6762 (appendix G) and
@@ -254,8 +267,8 @@ def private_fix_path(common, lane_id):
     return path and os.path.join(path.removesuffix(".toml") + ".private-fix", lane_id + ".json")
 
 
-def read_small(path):
-    """A regular file's text, at most FILE_MAX bytes; None when missing. OSError otherwise."""
+def read_small(path, size=FILE_MAX):
+    """A regular file's text, at most size bytes; None when missing. OSError otherwise."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
     except (FileNotFoundError, NotADirectoryError):
@@ -263,10 +276,10 @@ def read_small(path):
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("not a regular file")
-        data = os.read(fd, FILE_MAX + 1)
+        data = os.read(fd, size + 1)
     finally:
         os.close(fd)
-    if len(data) > FILE_MAX:
+    if len(data) > size:
         raise OSError("too big")
     return data.decode("utf-8", "replace")
 
@@ -485,6 +498,13 @@ def check_branch(cwd, branch):
         raise Ask(f"{branch} is {REMOTE}'s default branch")
 
 
+def base_ref(config):
+    """The ref of the base a lanes config names (its text, or None): origin/main by default."""
+    base = BASE_LINE.search(config or "")
+    base = base.group(1) if base else "origin/main"
+    return base if base.startswith("refs/") else f"refs/remotes/{base}"
+
+
 def check_lead(pl, branch, tip):
     try:
         status = git(pl.top, "cat-file", "blob", f"{tip}:STATUS.md", ok=(0, 128))
@@ -494,9 +514,7 @@ def check_lead(pl, branch, tip):
     if not m or m.group(1) != branch:
         raise Ask(f"{branch}'s STATUS.md doesn't name it on a `Lead branch:` line, so it isn't "
                   "the lead branch")
-    base = BASE_LINE.search(pl.config)
-    base = base.group(1) if base else "origin/main"
-    base = base if base.startswith("refs/") else f"refs/remotes/{base}"
+    base = base_ref(pl.config)
     try:
         names = git(pl.top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
                     "--no-textconv", f"{base}...{tip}", "--")
@@ -881,21 +899,25 @@ def holds_push(command):
         return True
 
 
+def guesses(cwd):
+    """A guessed Sent of cwd's HEAD to each remote set there, and to the one git picks by itself;
+    [] before the first commit."""
+    remotes = git(cwd, "remote").decode("utf-8", "replace").split()
+    default = unnamed_remote(cwd)
+    if default not in remotes and re.search(r"[:/]", default):  # a URL or a path
+        remotes.append(default)
+    head = commit_at(cwd, "HEAD")
+    names = [b for b in [head_branch(cwd)] if b]
+    return [Sent(cwd, r, head, names, False) for r in remotes] if head else []
+
+
 def check_guess(cwd):
     """check_sent for a push that can't be read: warnings for cwd's HEAD, to each remote set there
     (and the one git picks by itself) that GitHub doesn't call private, less what the remote
     holds and what one GitHub calls public does. The command isn't searched for a remote's name:
     it may name one for another reason (`git fetch upstream && git push`), or hide it in a
     variable. GitHub is asked only once something is found."""
-    remotes = git(cwd, "remote").decode("utf-8", "replace").split()
-    default = unnamed_remote(cwd)
-    if default not in remotes and re.search(r"[:/]", default):  # a URL or a path
-        remotes.append(default)
-    head = commit_at(cwd, "HEAD")
-    if not head:
-        return []  # no commit yet
-    names = [b for b in [head_branch(cwd)] if b]
-    sends = [Sent(cwd, r, head, names, False) for r in remotes]
+    sends = guesses(cwd)
     try:
         first = next(filter(None, (device_lines(s) + word_lines(s) for s in sends)), []) \
             or next(filter(None, (doubted(s)[0] for s in sends)), [])
@@ -1312,6 +1334,15 @@ def places(top, words):
     return list(dict.fromkeys([*remotes, unnamed_remote(top), *urls_named]))
 
 
+def open_places(remote, push_urls):
+    """(what to call it, what GitHub says) for each of remote's push_urls that is neither private
+    on GitHub nor a folder here."""
+    for url in push_urls:
+        if not local_folder(url) and not repo_private(url):
+            yield ("/".join(github_repo(url) or ()) or f"the remote {remote}",
+                   "is public" if said(url) is False else "isn't known to be private")
+
+
 def goes_public(read, command, cwd, off):
     """What a push with no standing OK would publish, for its prompt, or "" when every place it
     goes to is private on GitHub or a folder here (Hayden's pick, 2026-12-20: an approval in chat
@@ -1343,11 +1374,7 @@ def goes_public(read, command, cwd, off):
     else:
         return ""
     for top, remote, s in pushes:
-        for url in urls(top, remote, "--push"):
-            if local_folder(url) or repo_private(url):
-                continue
-            place = "/".join(github_repo(url) or ()) or f"the remote {remote}"
-            state = "is public" if said(url) is False else "isn't known to be private"
+        for place, state in open_places(remote, urls(top, remote, "--push")):
             if s is None:
                 return f"the command can't be read, and {place} {state}"
             if not s.revs:
@@ -1360,6 +1387,100 @@ def goes_public(read, command, cwd, off):
             names = ", ".join(cut(list(dict.fromkeys(s.names)))) or "what it names"
             return f"{names}, {count}, to {place}, which {state}"
     return ""
+
+
+# --- the lead branch's own commits ------------------------------------------------------------
+
+def lead_branch(top):
+    """(name, tip, base) of the lead branch of the repo top is in: the branch the main checkout's
+    STATUS.md names (its working tree, as `lane sync` reads it), its commit, and the ref whose
+    commits are published already. None with no main checkout, STATUS.md or `Lead branch:` line;
+    Unsure when there is one that can't be followed to a commit."""
+    common = os.path.realpath(git(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                              .decode("utf-8", "surrogateescape").strip())
+    if os.path.basename(common) != ".git":
+        return None  # a bare repo, or a submodule
+    try:
+        status = read_small(os.path.join(os.path.dirname(common), "STATUS.md"), STATUS_MAX)
+    except OSError as e:
+        raise Unsure(f"the main checkout's STATUS.md can't be read ({e})") from None
+    if not LEAD_START.search(status or ""):
+        return None
+    line = "the main checkout's STATUS.md has a `Lead branch:` line"
+    m = LEAD_LINE.search(status)
+    name = m and m.group(1)
+    if not name or not excluded_guard().branch_name_ok(name):
+        raise Unsure(f"{line} that names no branch in backquotes")
+    try:
+        tip = git(top, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                  f"refs/heads/{name}^{{commit}}", ok=(0, 1)).decode().strip()
+    except GitFail as e:
+        raise Unsure(f"the lead branch {name} can't be read ({e})") from None
+    if not tip:
+        raise Unsure(f"{line} naming {name}, and there is no such branch here")
+    path = config_path(common)
+    try:
+        config = read_small(path) if path else None
+    except OSError as e:
+        raise Unsure(f"the lanes config can't be read ({e})") from None
+    return name, tip, base_ref(config)
+
+
+def lead_held(s, tip, base):
+    """How many of the lead branch's commits past base s's push reaches. What another branch on
+    the remote holds isn't left out: that is only on record here."""
+    own, sends = (set(git(s.top, "rev-list", *revs, "--not", base, "--").split())
+                  for revs in ([tip], s.revs))
+    return len(own & sends)
+
+
+def lead_found(sends):
+    """What sends (Sents of one push, all with the same commits) would take of the lead branch's
+    unpushed commits: (words, whether that is refused, [(remote, its push URLs)]), or None. It
+    asks GitHub nothing, so it runs before what may use up BUDGET waiting for it. Refused when the
+    push was read for sure, unless it is the lead branch itself under its own name; one that can't
+    be compared is a warning."""
+    sends = [s for s in sends if s.revs]
+    if not sends:
+        return None
+    s, refused = sends[0], False
+    try:
+        lead = lead_branch(s.top)
+        if lead is None:
+            return None
+        name, tip, base = lead
+        n = lead_held(s, tip, base)
+        if not n:
+            return None
+        what = f"{n} commit{'' if n == 1 else 's'} of the lead branch {name} that " \
+            f"{base.removeprefix('refs/remotes/')} doesn't have"
+        itself = s.revs == [tip] and s.names in ([name], [f"refs/heads/{name}"])
+        refused = s.sure and not itself
+    except Unsure as e:
+        what = f"not checked for the lead branch's unpushed commits: {e}"
+    except GitFail as e:
+        what = f"not checked for the lead branch's unpushed commits: git can't compare them ({e})"
+    return what, refused, [(x.remote, urls(x.top, x.remote, "--push")) for x in sends]
+
+
+def lead_lines(found):
+    """lead_found's answer as a warning line, [] when the push goes only to private repos and
+    folders here. Deny when it is refused."""
+    if not found:
+        return []
+    what, refused, remotes = found
+    where = next((p for r, us in remotes for p in open_places(r, us)), None)
+    if where is None:
+        return []
+    if not refused:
+        return [what]
+    raise Deny(f"the push would send {what}. It goes to {where[0]}, which {where[1]}. A lane "
+               "copies the lead's STATUS.md in one commit and never merges the lead branch. Rebuild the "
+               "branch without them: start a new one from origin/main, cherry-pick your own "
+               "commits (`git rev-list --reverse --no-merges <branch> --not <lead branch> "
+               "origin/main` lists them), and carry STATUS.md in one commit (the lanes skill, "
+               "Lifecycle step 6). `git diff <old head> <new head>` should then be empty, or show "
+               f"only {' and '.join(LEAD_DOCS)} if the lead has moved on.")
 
 
 def has_lists():
@@ -1395,18 +1516,26 @@ def classify(event):
         return kind, reason
     if not os.path.isdir(read[0] if read else cwd):
         return kind, reason  # git fails itself
+    off, lead = inp.get("dangerouslyDisableSandbox") is True, None
     try:
-        warnings = check_sent(sent(*read), kind == "pass") if read else check_guess(cwd)
+        s = sent(*read) if read else None
+        # a push that can't be read reaches GitHub only from outside the sandbox (goes_public)
+        if s or off or lone_push(command):
+            lead = lead_found([s] if s else guesses(cwd))
+        warnings = check_sent(s, kind == "pass") if s else check_guess(cwd)
     except Deny as e:
         return "deny", f"{TAG} {e}"
     except GitFail as e:
         if no_repo(e) and read:
             return kind, reason  # git fails itself
         warnings = [] if no_repo(e) else [f"not scanned: the pushed commits can't be read ({e})"]
+    try:
+        warnings = lead_lines(lead) + warnings
+    except Deny as e:
+        return "deny", f"{TAG} {e}"
     if kind == "none":  # after the scan, which needs the time more
         try:
-            public = goes_public(read, command, cwd,
-                                 inp.get("dangerouslyDisableSandbox") is True)
+            public = goes_public(read, command, cwd, off)
         except GitFail as e:
             public = f"where this push goes can't be read ({e})"
         if public:
@@ -1475,6 +1604,9 @@ def rule(inp, command, cwd):
         url = check_config(pl, branch)
         if not repo_private(url):
             scan(pl, branch, tip)
+            if pl.kind == "lead":
+                raise Ask("the lead branch's push runs with no ok only in a private repo, and "
+                          "GitHub doesn't call this one private")
     except Ask as e:
         return "ask", f"{TAG} {STANDING} Why: {e}."
     except Deny as e:

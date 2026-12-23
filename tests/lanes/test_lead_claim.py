@@ -901,8 +901,8 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
                          f"STATUS, PLAN: the lead's notes, taken over at {again[:12]}")
 
     def test_the_commit_names_no_device(self):
-        # Review round 1: in a repo opted in with --push-ok the lead branch may be pushed under
-        # the standing OK, and device names stay off public GitHub. The terminal may name it.
+        # Review round 1: the lead branch may be pushed (in a private repo opted in with --push-ok,
+        # with no ask), and device names stay off public GitHub. The terminal may name it.
         theirs = self.mac_notes(self.MAC_STATUS)
         _, res = self.act(["lead"])
         self.assertEqual(res["rc"], 0, res["err"])
