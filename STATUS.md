@@ -12,8 +12,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next: the lanes.** Merged: #249 to #253 (#252: superpowers off, a trial until 2027-01-25; #250: the weekly
-  collector). Order: gate-runner (building: the suite script, then a Haiku trial), exam-prep-retro-5 when ready. tray-spike (no PR) plans from `~/scratch/session-panel/SPIKE-NOTES-2026-12-22.md`. The
+- **Next: the lanes.** Merged: #249 to #254 (#252: superpowers off, a trial until 2027-01-25; #250: the weekly
+  collector; #254: `tests/run_suites.py`, Haiku agent dropped). Order: exam-prep-retro-5 when ready. tray-spike (no PR) plans from `~/scratch/session-panel/SPIKE-NOTES-2026-12-22.md`. The
   lead's own: 76 old agent worktrees. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
   Both devices are opted in to `lane init --status-limit 120`: STATUS may not grow past main's.
@@ -26,7 +26,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   lead step 7). `lane ls` shows window ids (`@10`): give Hayden tab number and name from `tmux
   list-windows`, rechecked before each mention. Send a lane a check's result at once. A push that
   prompts isn't denylist-scanned, so scan a lane's whole range first. Check RAM first.
-- **After the current lanes** (suggested): the plan-accept change; the tier trial's reviewer half; Tray v1; the
+- **After the current lanes** (suggested): the plan-accept change; the tier trial's reviewer half
+  (the parked Sonnet test: gate-runner's `_closed` PLAN.md, step 3; its cost needs Hayden's yes); Tray v1; the
   repo improver. "Ask less" needs a new idea first (the decide-by-priorities rule failed, 2026-12-19).
 - Verify: `tests/setup`, `tests/pass`, `tests/lanes`, `tests/delegation` (more: `git show 580e5e8:STATUS.md`).
 
@@ -62,8 +63,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Backlog (one line each; full text at 580e5e8)
 **Hayden's ideas and features**
-- The setup improver: step 1, the weekly collector, is in (#250). Next: step 2, with `lane ls` naming a stale
-  collector; then the repo improver (PLAN.md).
+- The setup improver: step 1 is in (#250); step 2 next (`lane ls` names a stale collector), then the repo improver (PLAN.md).
 - Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
 - Lane plans that start without Hayden's accept: his yes to the idea; first a prompt on every
   direct deploy and database write, then the ExitPlanMode hook test.
@@ -122,7 +122,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 **Tests and flakes**
 - test_practices_check.GitHelper's safe-directory test fails under umask 002: chmod its .gitconfig (instr-fixes, 2026-12-22).
-- tests/deck_production fails 26 tests in the sandbox, on main too: full Chrome can't open its socket; chrome-headless-shell can.
+- tests/deck_production fails 26 tests in the sandbox, on main too: full Chrome can't open its socket; set DECKKIT_ENV_CHROME to chrome-headless-shell.
 - tests/mocks storage flake under load; `test_chrome_bg` record race; `tests/pass` timing under load.
 - setup.sh prints `SessionEnd ... Hook cancelled` after each `claude plugin install` (harmless).
 - bwrap can't start in the Bash sandbox: about 6 tests/practices tests skip (known).
