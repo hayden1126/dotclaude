@@ -29,7 +29,9 @@ Run it in a session in a checkout of dotclaude. `<skill>` is that checkout's `sk
 ## Steps
 
 1. **Bundle.** Pick the window: since the last round, or 30 days. A guard that changed inside it makes
-   its older excerpts stale, so note the dates (`git log --since=<date> -- hooks/`).
+   its older excerpts stale, so note the dates (`git log --since=<date> -- hooks/`). The excerpts end
+   at the collector's last run: when that is over a day ago, run
+   `python3 -I ~/.claude/hooks/improver_collect.py collect` first, outside the sandbox.
 
    ```bash
    dir=$(mktemp -d "$TMPDIR/improver-XXXXXX") && python3 -I <skill>/scripts/improver_round.py bundle --since <date> --out "$dir"
@@ -50,8 +52,9 @@ Run it in a session in a checkout of dotclaude. `<skill>` is that checkout's `sk
    - `~/scratch/improver/rejected.md`: something turned down comes back only with new evidence.
 
    `next try` in `counts.md` reads: `at once`, the same call with no other call before it and no word
-   from the user in between (the refusal changed nothing); `same`, the same call after others, which may have done what the guard asked;
-   `changed`; `dropped`. A guard whose resends are mostly `same` may be working.
+   from the user in between (the refusal changed nothing); `same`, the same call after others, which
+   may have done what the guard asked; `changed`; `dropped`. A guard whose resends are
+   mostly `same` may be working.
 5. **Disprove.** One fresh `reviewer` gets the candidates and the checker's brief below. Run the tests it
    names. A candidate that changes goes back to it (SendMessage) before the user sees it. Price it too.
 6. **Propose.** At most three, in chat, each with: the problem in one plain sentence; its count and

@@ -388,6 +388,19 @@ class Commands(unittest.TestCase):
         n = counts(recs)
         self.assertEqual((n.get("you:cancelled"), n.get("you:refused"), n.get("prompt:unknown")),
                          (1, None, None))
+        # Approved in a dialog first, and a push: it was asked about, and it started.
+        recs = bash("git push origin x", toolDenialKind="user-rejected",
+                    permissionDecision={"decision": "accept", "source": "user_temporary"})
+        recs[1]["message"]["content"][0]["content"] = "This call was stopped while running."
+        n = counts(recs)
+        self.assertEqual((n.get("you:cancelled"), n.get("prompt:unknown"),
+                          n.get("risky:push-unknown:prompted")), (1, 1, 1))
+        # The same words from the person are a refusal.
+        recs = bash("make", toolDenialKind="user-rejected")
+        recs[1]["message"]["content"][0]["content"] = (
+            f"The tool use was rejected. {ic.condense.SAID}\nthe server stopped while running it")
+        n = counts(recs)
+        self.assertEqual((n.get("you:cancelled"), n.get("you:refused")), (None, 1))
 
     def test_a_call_with_no_recorded_decision_is_unknown(self):
         self.assertEqual(counts(bash("npm publish", permissionDecision=None))["risky:publish:unknown"], 1)

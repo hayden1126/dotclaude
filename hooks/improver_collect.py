@@ -562,8 +562,10 @@ class Session:
         decided = rec.get("permissionDecision")
         decided = decided if isinstance(decided, dict) else {}
         denial = rec.get("toolDenialKind")
-        if denial == "user-rejected" and STOPPED.search(text[:400]):
-            denial = "cancelled"  # stopped with Esc after it had started: nobody was asked
+        if denial == "user-rejected" and STOPPED.search(text[:400]) and condense.SAID not in text:
+            denial = None  # stopped with Esc after it had started: a call that ran, not a refusal
+            self.count("you:cancelled")
+            self.keep("you:cancelled", hint_of(name, inp))
         # A refusal in the dialog can come with no decision recorded, but only a prompt allows one.
         prompted = denial == "user-rejected" or str(decided.get("source", "")).startswith("user")
         self.count("calls")

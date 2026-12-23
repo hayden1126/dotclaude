@@ -1157,7 +1157,7 @@ Finding a problem is cheap and automatic. Changing anything is gated and needs H
    counts as one. Until a round is read, the lead's status line repeats the count and its age (a
    later PR, with `lane ls` naming a stale collector).
    - `improver_round.py bundle` gives the agents copies of the excerpts with the session ids
-     replaced, so they can't open a transcript, and `improver_round.py cost` prices each agent from
+     replaced, so nothing in them points to a transcript, and `improver_round.py cost` prices each agent from
      its real token counts. A deny rule in `settings.json` and `policy.toml` closes the test half.
 3. **Fix at the strongest level that works:** remove the cause, then a script or hook, then a test,
    and wording last.

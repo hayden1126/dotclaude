@@ -9,8 +9,9 @@ how often each thing happened. Everything in it comes from the reading half of t
 split (hooks/improver_collect.py); the held-back half's file is never opened, and the counts leave
 its sessions out. The person's own pushback goes in whole; of any other kind, the newest excerpt
 of each of PER_KIND sessions. Session ids become labels (S001), so a reader can tell sessions
-apart but can't open one. DIR is new or empty, and never in a git work tree: the excerpts are
-private.
+apart and nothing here points it to a transcript; only its brief keeps it from searching for one.
+The excerpts end at the collector's last run, which it names. DIR is new or empty, and never in a
+git work tree: the excerpts are private.
 
 `cost` prices agents at PRICES from the output file each spawn names. A model it has no price for
 is an error, never $0.
@@ -24,6 +25,7 @@ import json
 import os
 import re
 import sys
+import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "hooks"))
@@ -39,8 +41,9 @@ READERS = {  # a kind goes to the first reader whose pattern matches it
 }
 WHOLE = ("pushback",)
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-PART = re.compile(r"[0-9a-f]{8}-[0-9a-f-]*|[0-9a-f-]*-[0-9a-f]{12}")  # one cut at either end
-HEAD = re.compile(r"^[0-9a-f]{4,11}")
+# One cut at either end. Eight digits and a dash are a date.
+PART = re.compile(r"(?=[0-9]*[a-f])[0-9a-f]{8}-[0-9a-f-]*|[0-9a-f-]*-[0-9a-f]{12}")
+HEAD = re.compile(r"^[0-9a-f]{4,12}")
 TAIL = re.compile(r"[0-9a-f]{4,7}(?=$| \[\.\.\.\d+ more chars\])")
 
 # Dollars per million tokens: input, 5-minute cache write, 1-hour cache write, cache read, output.
@@ -121,12 +124,15 @@ def bundle(args):
     if os.path.isdir(args.out) and os.listdir(args.out):
         raise ic.Failure(f"{args.out} isn't empty")
     out = ic.private_dir(args.out)
+    covered = ic.read_state(args.state).get("covered") or 0
+    until = ic.iso(covered) if covered else "an unknown time"
     kinds, labels = collections.defaultdict(list), {}
     for x in excerpts:
         kinds[x["kind"]].append(x)
         labels.setdefault(x["session"], f"S{len(labels) + 1:03}")
     known = {r["session"] for name in ("rows.jsonl", "reading.jsonl")
              for r in ic.read_jsonl(args.state, name)}
+    known |= {os.path.basename(p).removesuffix(".jsonl") for p in ic.transcripts(0)}
     hide = hider(labels, known)
     for reader in READERS:
         head, entries = [], []
@@ -135,12 +141,15 @@ def bundle(args):
             head.append(f"- {kind}: {len(picked)} of {len(kinds[kind])}\n")
             entries += [entry(x, labels, hide) for x in picked]
         folder = ic.private_dir(os.path.join(out, reader))
-        texts = list(pages(["".join(["Excerpts here, of all since ", args.since, ":\n", *head, "\n"]),
+        texts = list(pages([f"Excerpts here, of all from {args.since} to {until}:\n{''.join(head)}\n",
                             *entries]))
         for i, text in enumerate(texts, 1):
             ic.write_file(folder, f"{i:02}.md", text)
         print(f"{reader}: {len(entries)} excerpts in {len(texts)} files, "
               f"{sum(len(t) for t in texts)} characters")
+    if time.time() - covered > ic.DAY:
+        print(f"the excerpts end at {until}, the collector's last run, and the counts don't: run "
+              "`improver_collect.py collect` first")
     rows = reading_rows(args.state, args.since)
     sessions = len({r["session"] for r in rows})
     days = sorted(r["day"] for r in rows)

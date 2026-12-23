@@ -35,7 +35,8 @@ class RoundTest(base.RunTest):
             rc = ir.main([*args])
         return rc, out.getvalue(), err.getvalue()
 
-    def make(self, since="2026-01-01"):
+    def make(self, since="2026-01-01", out="bundle"):
+        self.bundle = os.path.join(self.tmp, out)
         return self.cli("bundle", "--since", since, "--out", self.bundle, "--state", self.out)
 
     def read(self, reader="*"):
@@ -69,14 +70,17 @@ class Bundle(RoundTest):
                        *(("2026-01-05T13:00:00Z", "you:refused", SIDS[i], text) for i, text in (
                            (1, f"a slice ends {SIDS[4][:20]}"), (1, f"{SIDS[4][12:]} starts one"),
                            (4, f"or ends {SIDS[4][:6]}"), (4, f"{SIDS[4][-9:]} or starts"),
-                           (5, "a sha 41da7f5 stays")))])
+                           (4, f"{SIDS[3][-12:]} is a whole last group"),
+                           (5, "a sha 41da7f5 stays, and shot-20261223-1405.png")))])
+        self.session(SIDS[3], project="scripted", entrypoint="sdk-cli")  # known by its file alone
         self.assertEqual(self.make()[0], 0)
         text = self.read()
         for sid in SIDS:
             self.assertNotIn(sid, text)
-        for piece in (SIDS[7][:8], SIDS[6][:8], SIDS[5][:8], SIDS[4][:6], SIDS[4][-9:]):
+        for piece in (SIDS[7][:8], SIDS[6][:8], SIDS[5][:8], SIDS[4][:6], SIDS[4][-9:],
+                      SIDS[3][-12:]):
             self.assertNotIn(piece, text)
-        self.assertIn("a sha 41da7f5 stays", text)
+        self.assertIn("a sha 41da7f5 stays, and shot-20261223-1405.png", text)
         self.assertIn("see /x/S001/y", text)
         self.assertIn("see /x/S001/y", self.read("pushback"))  # one label in both readers' files
         self.assertIn("### S001 2026-01-05T11", self.read("guards"))
@@ -120,6 +124,12 @@ class Bundle(RoundTest):
         self.assertEqual(self.make()[0], 0)
         for line in self.read("pushback").splitlines():
             self.assertFalse(line.startswith(("### S999", "## Do")), line)
+
+    def test_excerpts_older_than_the_counts_are_named(self):
+        self.excerpts([("2026-01-05T10:00:00Z", "you:refused", "a", "x")])
+        self.assertIn("run `improver_collect.py collect` first", self.make()[1])
+        ic.update_state(self.out, covered=ic.time.time())  # wall clock
+        self.assertNotIn("collect` first", self.make(out="again")[1])
 
     def test_excerpts_the_counts_leave_out_are_named(self):
         self.excerpts([("2026-01-02T10:00:00Z", "you:refused", s, "x") for s in ("a", "b")])
