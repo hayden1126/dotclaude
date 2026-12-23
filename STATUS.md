@@ -12,9 +12,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): run the three lanes Hayden picked on 2026-12-23.** Expected merge order: policy-cwd, stop-timeout,
+- **Next (lead): run the lanes Hayden picked on 2026-12-23.** Expected merge order: stop-timeout,
   improver-read; one that is ready early may go first. Give each its suite slot and install go in turn.
-- **Now:** #249 to #255 merged (`git log --first-parent origin/main`), their lanes closed. #252 turned superpowers
+- **Now:** #249 to #256 merged (#256, lane policy-cwd: the subagent-policy cwd crash; `git log --first-parent origin/main`), their lanes closed. #252 turned superpowers
   off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -120,7 +120,6 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   forge a line its judge reads (chrome-timing's review, 2026-12-19); fix: split on \n only.
 
 **Tests and flakes**
-- subagent-policy:1020 `_worktree()` raises when the hook's cwd is exactly `.claude/worktrees`, so its subagents are refused every call. Lane policy-cwd. Fix: test `self.cwd` without the added "/"; splitting `cwd + "/"` would unconfine an agent in a nested one (rfsentry, session 1a8f0d1f, 2026-12-23).
 - test_practices_check.GitHelper's safe-directory test fails under umask 002: chmod its .gitconfig (instr-fixes, 2026-12-22).
 - tests/deck_production fails 26 tests in the sandbox, on main too: full Chrome can't open its socket; set DECKKIT_ENV_CHROME to chrome-headless-shell.
 - tests/mocks storage flake under load; `test_chrome_bg` record race; `tests/pass` timing under load.
