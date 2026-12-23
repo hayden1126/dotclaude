@@ -200,7 +200,44 @@ class Commands(unittest.TestCase):
         n = counts([*(use(i, f"make a{i}") for i in range(4)),
                     result(0, toolDenialKind="permission-rule"), *(result(i) for i in (1, 2, 3)),
                     use(4, "make a0"), result(4)])
-        self.assertEqual(n.get("next:same:permission-rule"), 1, n)
+        self.assertEqual(n.get("next:at-once:permission-rule"), 1, n)
+
+    def test_a_resend_after_another_call_is_no_resend_at_once(self):
+        def turn(i, *calls, **fields):
+            """One message making calls (name, target), then their results."""
+            at = {"timestamp": "2026-01-05T10:00:00Z", "entrypoint": "cli"}
+            return [*({"type": "assistant", **at, "message": {"id": f"m{i}", "content": [
+                        {"type": "tool_use", "id": f"t{i}.{k}", "name": name,
+                         "input": {"file_path": target}}]}} for k, (name, target) in enumerate(calls)),
+                    *({"type": "user", **at, **fields, "message": {"content": [
+                        {"type": "tool_result", "tool_use_id": f"t{i}.{k}", "content": "no"}]}}
+                      for k in range(len(calls)))]
+
+        said = {"type": "user", "timestamp": "2026-01-05T10:00:00Z", "origin": {"kind": "human"},
+                "message": {"content": "yes, go ahead"}}
+        a, b, e = ("Write", "/a"), ("Write", "/b"), ("Edit", "/e")
+        no = {"toolDenialKind": "permission-rule"}
+        for case, recs, want in (
+                ("nothing between", [*turn(1, a, **no), *turn(2, a)], {"at-once": 1}),
+                ("two at once", [*turn(1, a, b, **no), *turn(2, a, b)], {"at-once": 2}),
+                ("two tools at once", [*turn(1, a, e, **no), *turn(2, a, e)], {"at-once": 2}),
+                ("two, one by one", [*turn(1, a, b, **no), *turn(2, a), *turn(3, b)],
+                 {"at-once": 1, "same": 1}),
+                ("another write first", [*turn(1, a, **no), *turn(2, b, a)], {"same": 1}),
+                ("another write after", [*turn(1, a, **no), *turn(2, a, b)], {"at-once": 1}),
+                ("a read between", [*turn(1, a, **no), *turn(2, ("Read", "/a")), *turn(3, a)],
+                 {"same": 1}),
+                ("his word between", [*turn(1, a, **no), said, *turn(2, a)], {"same": 1}),
+                ("its own message's later call", [*turn(1, a, **no), *turn(1, ("Read", "/z")),
+                                                  *turn(2, a)], {"at-once": 1}),
+                ("another tool in the resend's message", [*turn(1, a, **no), *turn(2, ("Edit", "/a"), a)],
+                 {"same": 1}),
+                ("another write between", [*turn(1, a, **no), *turn(2, b), *turn(3, a)],
+                 {"same": 1})):
+            with self.subTest(case):
+                n = counts(recs)
+                self.assertEqual({k.split(":")[1]: v for k, v in n.items()
+                                  if k.startswith("next:")}, want)
 
     def test_a_file_rewritten_unseen_is_forgotten(self):
         first = bash("cat > /m <<'E'\na \u2014 b\nE")
@@ -342,6 +379,28 @@ class Commands(unittest.TestCase):
         n = counts(bash("npm publish", permissionDecision=None, toolDenialKind="user-rejected"))
         self.assertEqual([n.get(k) for k in ("prompt:unknown", "prompt-refused:unknown",
                                              "risky:publish:prompted", "you:refused")], [1] * 4)
+
+    def test_a_call_stopped_while_running_was_no_prompt(self):
+        recs = bash("sleep 9", toolDenialKind="user-rejected")
+        del recs[1]["permissionDecision"]
+        recs[1]["message"]["content"][0]["content"] = (
+            "This call was stopped while running, not refused before it ran.")
+        n = counts(recs)
+        self.assertEqual((n.get("you:cancelled"), n.get("you:refused"), n.get("prompt:unknown")),
+                         (1, None, None))
+        # Approved in a dialog first, and a push: it was asked about, and it started.
+        recs = bash("git push origin x", toolDenialKind="user-rejected",
+                    permissionDecision={"decision": "accept", "source": "user_temporary"})
+        recs[1]["message"]["content"][0]["content"] = "This call was stopped while running."
+        n = counts(recs)
+        self.assertEqual((n.get("you:cancelled"), n.get("prompt:unknown"),
+                          n.get("risky:push-unknown:prompted")), (1, 1, 1))
+        # The same words from the person are a refusal.
+        recs = bash("make", toolDenialKind="user-rejected")
+        recs[1]["message"]["content"][0]["content"] = (
+            f"The tool use was rejected. {ic.condense.SAID}\nthe server stopped while running it")
+        n = counts(recs)
+        self.assertEqual((n.get("you:cancelled"), n.get("you:refused")), (None, 1))
 
     def test_a_call_with_no_recorded_decision_is_unknown(self):
         self.assertEqual(counts(bash("npm publish", permissionDecision=None))["risky:publish:unknown"], 1)
@@ -514,6 +573,17 @@ class Collect(RunTest):
         self.assertEqual([r["day"] for r in ic.read_jsonl(self.out, "rows.jsonl")],
                          ["2026-01-05", today[:10]])
 
+    def test_a_change_of_meaning_recounts_every_day(self):
+        self.session("one")
+        self.cli("collect")
+        self.assertNotEqual(ic.since_day(self.state(), None, NOW), "0000-00-00")
+        ic.update_state(self.out, counting=ic.COUNTING - 1)
+        self.assertEqual(ic.since_day(self.state(), None, NOW), "0000-00-00")
+        self.cli("collect", "--days", "1")  # a short look back recounts too little to settle it
+        self.assertEqual(self.state()["counting"], ic.COUNTING - 1)
+        self.cli("collect")
+        self.assertEqual(self.state()["counting"], ic.COUNTING)
+
     def test_a_git_work_tree_is_refused(self):
         rc, _, err = self.cli("collect", "--out", os.path.join(REPO, "nope"))
         self.assertEqual(rc, 2)
@@ -591,7 +661,7 @@ class Reports(RunTest):
         rc, out, _ = self.cli("report")
         self.assertEqual(rc, 0)
         self.assertIn("refused:overwrite-guard", out)
-        self.assertIn("next try: same 1", out)
+        self.assertIn("next try: at once 1, same 1", out)
         self.assertNotIn("undo it", out)
         self.assertEqual(self.cli("report", "--since", "2027-01-01")[0], 1)
 

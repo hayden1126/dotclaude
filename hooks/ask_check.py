@@ -55,7 +55,9 @@ CHECKLIST = (
     "If the user skipped a question, say so before asking its parts again.",
     "Explain each code name in plain words, or drop it.",
     "If an option runs anything outside the sandbox or skips a prompt, name what runs there, "
-    "who can write it, and by which route.",
+    "who can write it, and by which route. A bare `git push`, `git fetch` or `gh` call is not "
+    "such an option: leave the sandbox out of that ask. One run with the sandbox off, from a "
+    "script, or that changes the route still is.",
 )
 CHECKS = {"Read", "Grep", "Glob", "Bash"}
 REPORTERS = {"Agent", "Task"}

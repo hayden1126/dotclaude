@@ -12,9 +12,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): run the lanes Hayden picked on 2026-12-23.** Expected merge order: stop-timeout,
-  improver-read; one that is ready early may go first. Give each its suite slot and install go in turn.
-- **Now:** #249 to #256 merged (#256, lane policy-cwd: the subagent-policy cwd crash; `git log --first-parent origin/main`), their lanes closed. #252 turned superpowers
+- **Next (lead): ask-wording's turn** (draft #257, opened again 2026-12-23): it merges main, carries, then asks for the slot for its plain trial (setup, lanes,
+  delegation). Read the log, range and PR text, clear its push ask, give the install go. After its merge: the chain, then `lane open push-lead` (draft #260, parked, last).
+  A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
+- **Now:** #249 to #256, #258 and #259 merged (#258 stop-timeout, #259 improver-read; `git log --first-parent origin/main`), their lanes closed but improver-read, which stays open for its PR 2. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -41,7 +42,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   problems in real sessions (PLAN.md "Next: the setup improver and the repo improver").
 
 ## Asks (open with Hayden, none urgent)
-- The stale-install-hold fix; the laptop GPU (11 Brave crashes); two push guard limits (private FINDINGS HN1).
+- The stale-install-hold fix; the laptop GPU (11 Brave crashes); push guard limits (private FINDINGS HN1, PG1).
 - Rescan the sandboxed `rm` gap (`python3 -I ~/scratch/sandbox-audit/rm_scan.py`, due since
   2026-11-04); sending the drafted `$CLAUDE_JOB_DIR/tmp` report and two Write-tool bug drafts
   in `/feedback`.
@@ -63,7 +64,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Backlog (one line each; full text at 580e5e8)
 **Hayden's ideas and features**
-- The setup improver: step 1 is in (#250); step 2 is lane improver-read (with `lane ls` naming a stale collector), then the repo improver (PLAN.md).
+- The setup improver: steps 1 and 2 are in (#250, #259; round 1 done). Lane improver-read's PR 2: `lane ls` names a stale collector. Then the repo improver (PLAN.md).
 - Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
 - Lane plans that start without Hayden's accept: his yes to the idea; the deploy and database prompt is in (#253).
   Next: check the limits `hooks/outward_guard.py` names, then the ExitPlanMode hook test. Not picked 2026-12-23.
@@ -84,7 +85,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - A hung lock holder keeps the machine locks: no stall detection.
 - `lane done` loops on a quick lane (workaround `sleep 6; lane note ...`); refuses on macOS's
   transient `sleep`s; another close-path gap needs Hayden's design call (private rows).
-- Nothing stops a lane merging the lead branch (push-guard refusal idea).
+- Nothing stops a lane merging the lead branch: lane push-lead, draft #260 (Hayden, 2026-12-23: refuse such a push, and end the lead branch's no-ask push).
 - `lane trial`: can't tell a lane's own new failure from main's; can't name a node 26 failure;
   turns baselines red without `--trial-link node_modules`.
 - A lane can install out of merge order (a machine-readable merge order).
@@ -100,9 +101,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   over-matched quoted head in an agent worktree; follow-ups GF1.
 - `hooks/session-title.sh` overwrites a `/rename` (sent to two-machine; not picked).
 - Timed runs sent to the idle machine (two-machine item 5, design only).
-- 76 agent worktrees left (122 removed 2026-12-21): 67 with commits not matched to main, 8 dirty, 1 with notes.
-- Stop hook 7 (lane-identity.sh, by position) timed out at 5 s about 1,200 times in 30 days (improver): lane stop-timeout.
-- Stale worktree admin dirs come back: leave them. Cosmetic: `lane ls` PR column past 200 PRs.
+- 76 agent worktrees left (122 removed 2026-12-21): 67 with commits not matched to main, 8 dirty, 1 with notes. Stale worktree admin dirs come back: leave them.
+- #258 (the record mirror copies only what changed): from 2026-12-31 run `improver_collect.py compare --at 2026-12-23`; its case-only rename is untested on a Mac.
 
 **Guards and security** (detail private: sandbox-audit FINDINGS)
 - Design-audit fixes still open: DA12 (rest), DA13, DA1, DA4, DA2, DA14, DA8, DA9, DA6, DA3, DA5.

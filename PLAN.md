@@ -1108,7 +1108,8 @@ practices expect to change.
 ## Next: the setup improver and the repo improver (2026-12-17)
 
 Status: Design 1's step 1 is built (`hooks/improver_collect.py`, `hooks/improver-due.sh`), with two
-changes Hayden approved on 2026-12-21, marked below. The rest is design only.
+changes Hayden approved on 2026-12-21, marked below. Step 2 is built as the typed skill `improver`
+(`skills/improver/`, 2026-12-23). The rest is design only.
 
 Hayden asked (2026-12-17) for a robust, cheap system that keeps looking for improvements in the
 skills (handoff and pass included) and the rest of the Claude setup, and a separate one for
@@ -1135,6 +1136,9 @@ Finding a problem is cheap and automatic. Changing anything is gated and needs H
    - **Changed:** his corrections are not counted. Read by hand, most hits of a word pattern were
      plain questions, so a hit is only kept as an excerpt for step 2. The counts use what is
      certain: calls he refused, answers that differ from the recommendation, and interrupts.
+   - A refused call sent again unchanged counts as `at-once` when no call and no word from him came between,
+     and as `same` otherwise (2026-12-23). Counted together they misled: most of the long-runs check's
+     unchanged resends came after the skill it asks for was loaded.
    - It skips scripted sessions (transcript `entrypoint` other than `cli`).
    - It takes Hayden's words the way `skills/exam-prep/scripts/condense.py` does, which drops peer
      messages, hook output and other text Claude Code puts in a user turn. Otherwise a peer's
@@ -1150,7 +1154,11 @@ Finding a problem is cheap and automatic. Changing anything is gated and needs H
 2. **Read:** when Hayden runs it, under a spend cap. Agents read only the flagged moments, with read
    tools only, as data. A problem counts once it has happened twice. One data loss, leaked secret or
    other serious failure counts at once. A round makes at most three proposals, and removing text
-   counts as one. Until a round is read, the lead's status line repeats the count and its age.
+   counts as one. Until a round is read, the lead's status line repeats the count and its age (a
+   later PR, with `lane ls` naming a stale collector).
+   - `improver_round.py bundle` gives the agents copies of the excerpts with the session ids
+     replaced, so nothing in them points to a transcript, and `improver_round.py cost` prices each agent from
+     its real token counts. A deny rule in `settings.json` and `policy.toml` closes the test half.
 3. **Fix at the strongest level that works:** remove the cause, then a script or hook, then a test,
    and wording last.
 4. **Prove it, by kind:**
