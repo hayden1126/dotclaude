@@ -452,6 +452,21 @@ class Check(Harness, unittest.TestCase):
         for i, item in enumerate(load_module().CHECKLIST, 1):
             self.assertIn(f"{i}. {item}", text)
 
+    def test_every_copy_says_a_bare_push_is_no_sandbox_option(self):
+        item = load_module().CHECKLIST[5]
+        at = item.index("A bare `git push`")
+        for name in ("CLAUDE.md", "README.md"):
+            with self.subTest(name=name), open(os.path.join(REPO, name)) as f:
+                self.assertIn("who can write it, and by which route. " + item[at:],
+                              " ".join(f.read().split()))
+
+    def test_a_push_ask_is_held_only_when_it_names_the_sandbox(self):
+        # The checklist's wording changed, not what sets the rule off.
+        self.entries([typed()])
+        self.assertIsNone(self.fire(question("Push feat/x and open its draft PR?")))
+        out = self.fire(question("Push feat/x? git push runs outside the sandbox."))
+        self.assertDenied(out, "threat")
+
 
 class CrossLane(Harness, LanesRepo):
     """A real lanes repo (tests/lanes/_fixture.py): lanes alpha and beta, beta changing files."""

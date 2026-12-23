@@ -843,7 +843,9 @@ need nothing extra.
   unmeasured; 2. name every other live lane whose file the ask mentions; 3. restate the scope
   against the brief; 4. say so when the user skipped a question; 5. explain each code name in
   plain words; 6. when an option runs anything outside the sandbox or skips a prompt, name what
-  runs there, who can write it, and by which route. An ask is risky when:
+  runs there, who can write it, and by which route. A bare `git push`, `git fetch` or `gh` call
+  is not such an option: leave the sandbox out of that ask. One run with the sandbox off, from a
+  script, or that changes the route still is. An ask is risky when:
   - a subagent report came in since the user's last answer (a typed prompt, an answered ask or
     an approved plan) and at most one Read, Grep, Glob or Bash call followed it;
   - its questions hold 4 or more backticked names;
