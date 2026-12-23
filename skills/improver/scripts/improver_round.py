@@ -42,7 +42,7 @@ READERS = {  # a kind goes to the first reader whose pattern matches it
 WHOLE = ("pushback",)
 UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PART = re.compile(r"[0-9a-f]{8}-[0-9a-f-]*|[0-9a-f-]*-[0-9a-f]{12}")  # one cut at either end
-SHAPED = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-")  # no date or sha
+SHAPED = re.compile(r"(?!\d{8}-\d{4}-)[0-9a-f]{8}-[0-9a-f]{4}-")  # no date, sha or 20261223-1405-x
 HEAD = re.compile(r"^[0-9a-f]{4,12}")
 TAIL = re.compile(r"[0-9a-f]{4,7}(?=$| \[\.\.\.\d+ more chars\])")
 

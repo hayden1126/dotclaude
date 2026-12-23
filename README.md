@@ -1185,8 +1185,9 @@ need nothing extra.
   reads no session, or finds a record kind gone saves nothing and is named at each session start
   until a run passes. Outside a session: `python3 -I ~/.claude/hooks/improver_collect.py report`
   shows the counts, and `compare --at 2026-01-31` the rates before and after a change made that
-  day, or "can't tell yet". The `improver` skill runs a round that reads the excerpts; the half held
-  back from it, `test.jsonl`, is closed to the Read tool and to sandboxed commands by a deny rule.
+  day, or "can't tell yet". `lane ls` in dotclaude repeats the failure line and counts the moments no
+  round has read, and `mark-read --until TIME` ends a round. The `improver` skill runs a round that
+  reads the excerpts; the half held back from it, `test.jsonl`, is closed to the Read tool and to sandboxed commands by a deny rule.
   The script's header lists the files and the known limits; the design is in `PLAN.md`, "Next: the setup improver and the repo improver".
 - **SessionStart (startup, resume, fork): `disk-free.sh`** (in this repo). On WSL, while C: has
   less free space than the warning line (50 GB, or the number in

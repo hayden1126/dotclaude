@@ -4,11 +4,14 @@ problems in past Claude Code sessions, by script, with no model call.
   improver_collect.py collect [--days N] [--jobs N] [--out DIR]
   improver_collect.py report [--since DATE] [--until DATE] [--out DIR]
   improver_collect.py compare --at DATE [--metric NAME ...] [--out DIR]
+  improver_collect.py mark-read --until TIME [--out DIR]
   improver_collect.py due --hook
 
 `due --hook` is the SessionStart body (hooks/improver-due.sh). Once a week it starts `collect` in
 the background, and it prints one line for the person when a run failed, never finished, or none
-has passed for two weeks.
+has passed for two weeks. `lane ls` in dotclaude prints the same line, and how many moments wait
+for a reader (board_line). `mark-read` ends a reading round: it saves the time the round's excerpts
+went up to, which `improver_round.py bundle` prints.
 
 `collect` reads the main-thread transcripts under ~/.claude/projects and keeps one row of counts
 per session per UTC day. A rerun replaces the days it covers. Each metric has a base, the thing
@@ -27,7 +30,8 @@ Files, in $XDG_STATE_HOME/dotclaude/improver (0700, each file 0600), never in a 
   reading.jsonl   flagged excerpts a reader may see
   test.jsonl      flagged excerpts of the held-back half: nobody who proposes a change reads it
   salt            the random key that splits the pieces of work into those halves
-  state.json      when it last ran, how it ended, the models seen, files past their size limit
+  state.json      when it last ran, how it ended, the models seen, files past their size limit, and
+                  how far the last round read
 
 Known limits: main sessions only, never a subagent's own transcript; this device's sessions only;
 command patterns read the text of a command, so `sh -c '...'` and `git checkout FILE` pass unseen,
@@ -904,13 +908,27 @@ def write_file(out, name, text):
         raise
 
 
-def read_state(out):
+def load_state(out):
+    """The saved state, or None before the first run. Raises Failure on one it can't read."""
+    path = os.path.join(out, "state.json")
     try:
-        with open(os.path.join(out, "state.json"), encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             state = json.load(f)
-    except (OSError, ValueError, RecursionError):
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError) as e:
+        raise Failure(f"can't read {path} ({type(e).__name__}: {e})") from e
+    if not isinstance(state, dict):
+        raise Failure(f"{path} holds no JSON object")
+    return state
+
+
+def read_state(out):
+    """The saved state, or {}: a run starts over from a broken one."""
+    try:
+        return load_state(out) or {}
+    except Failure:
         return {}
-    return state if isinstance(state, dict) else {}
 
 
 def update_state(out, **fields):
@@ -1126,11 +1144,18 @@ def run(out, days, jobs, now):
             + (f"; new model: {', '.join(new)}, so rerun prompt-audit" if new else ""))
 
 
-def collect(args):
-    if os.path.realpath(args.out) == os.path.realpath(default_dir()) and os.environ.get(
+def sandboxed(args):
+    """Whether args.out is the real state dir, seen from the sandbox: says so."""
+    if os.path.realpath(args.out) != os.path.realpath(default_dir()) or not os.environ.get(
             "SANDBOX_RUNTIME"):
-        print("collect: the state dir is read-only in the sandbox: run it outside, or give --out",
-              file=sys.stderr)
+        return False
+    print(f"{args.verb}: the state dir is read-only in the sandbox: run it outside, or give --out",
+          file=sys.stderr)
+    return True
+
+
+def collect(args):
+    if sandboxed(args):
         return 2
     try:
         out = private_dir(args.out)
@@ -1308,14 +1333,52 @@ def due(args):
     return 0
 
 
+def board_line(out, now):
+    """The line `lane ls` prints, or None: what is wrong with the collector, and the moments no
+    round has read. Reads only, and never the held-back half. Raises Failure on a broken file."""
+    state = load_state(out)
+    if state is None:
+        return None
+    parts = [evaluate(state, now)[0]]
+    read = state.get("read")
+    marked = isinstance(read, (int, float)) and read <= now
+    after = iso(read) if marked else ""
+    if n := sum(x["at"] > after for x in read_jsonl(out, "reading.jsonl")):
+        parts.append(f"{n} moment{'' if n == 1 else 's'} unread"
+                     + (f" since {after[:10]}" if marked else ", no round recorded"))
+    return "; ".join(filter(None, parts)) or None
+
+
+def mark_read(args):
+    """End a round: the moments up to --until are read. No later than the last run's end, since a
+    round can't have read what wasn't collected."""
+    if sandboxed(args):
+        return 2
+    covered = (load_state(args.out) or {}).get("covered")
+    if not isinstance(covered, (int, float)):
+        raise Failure(f"the collector has no finished run in {args.out}")
+    if args.until > iso(covered):
+        raise Failure(f"the collector's last run ends at {iso(covered)}, before {args.until}")
+    update_state(args.out, read=datetime.datetime.fromisoformat(args.until).timestamp())
+    print(f"moments up to {args.until} are marked read")
+    return 0
+
+
 def day_arg(text):
     return datetime.date.fromisoformat(text).isoformat()
+
+
+def time_arg(text):
+    """A time as iso() writes it, which sorts as text."""
+    datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+    return text
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="improver_collect.py", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="verb", required=True)
-    verbs = {"collect": collect, "report": report, "compare": compare, "due": due}
+    verbs = {"collect": collect, "report": report, "compare": compare,
+             "mark-read": mark_read, "due": due}
     subs = {name: sub.add_parser(name) for name in verbs}
     for p in subs.values():
         p.add_argument("--out", default=default_dir(), help="the private directory")
@@ -1326,6 +1389,8 @@ def main(argv=None):
     subs["report"].add_argument("--until", type=day_arg, default="9999-12-31")
     subs["compare"].add_argument("--at", type=day_arg, required=True)
     subs["compare"].add_argument("--metric", action="append")
+    subs["mark-read"].add_argument("--until", type=time_arg, required=True, metavar="TIME",
+                                   help="where the round's excerpts end, as `bundle` prints it")
     subs["due"].add_argument("--hook", action="store_true", required=True)
     args = ap.parse_args(argv)
     try:

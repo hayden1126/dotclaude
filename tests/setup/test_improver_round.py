@@ -16,7 +16,8 @@ sys.path.insert(0, SCRIPTS)
 import improver_round as ir  # noqa: E402
 
 SIDS = [f"{i}{i}abc{i}00-1111-4222-8333-44444444444{i}" for i in range(10)]
-KEPT = "41da7f5, shot-20261223-1405.png, backup-20261223140512, fix-89cebca12345 and 89cebca1-fix"
+KEPT = ("41da7f5, shot-20261223-1405.png, backup-20261223140512, fix-89cebca12345, 89cebca1-fix, "
+        "20261223-1405-full and 20261223-1405-89cebca")
 
 
 class RoundTest(base.RunTest):

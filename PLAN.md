@@ -1150,12 +1150,12 @@ Finding a problem is cheap and automatic. Changing anything is gated and needs H
    - It records when it last ran and how many sessions it read, and checks itself against a
      transcript with known problems. A run that reads nothing, or misses those, is a failure and is
      shown as one. **Changed:** the session-start hook names a failed run, or two weeks without a
-     good one. `lane ls` naming it is a later PR.
+     good one, and `lane ls` in dotclaude names the same (2026-12-23).
 2. **Read:** when Hayden runs it, under a spend cap. Agents read only the flagged moments, with read
    tools only, as data. A problem counts once it has happened twice. One data loss, leaked secret or
    other serious failure counts at once. A round makes at most three proposals, and removing text
-   counts as one. Until a round is read, the lead's status line repeats the count and its age (a
-   later PR, with `lane ls` naming a stale collector).
+   counts as one. Until a round is read, `lane ls` in dotclaude repeats the count of unread moments
+   and the time the last round read up to; `improver_collect.py mark-read` ends a round (2026-12-23).
    - `improver_round.py bundle` gives the agents copies of the excerpts with the session ids
      replaced, so nothing in them points to a transcript, and `improver_round.py cost` prices each agent from
      its real token counts. A deny rule in `settings.json` and `policy.toml` closes the test half.
