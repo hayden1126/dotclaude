@@ -2682,10 +2682,11 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   sandbox-writable. Anything else names `lane.json`'s branch and says HEAD couldn't be read. A
   compact keeps its session's entry, so the session's start (which `handoff-check` uses) doesn't
   move. The mirror is updated in place, and only what changed is copied (a file
-  whose size, mtime or mode differs, a link whose target does), STATUS.md first. Copying stops
+  whose size, mtime or mode differs, a link whose target does), STATUS.md before the rest. Copying stops
   after 1.5 s, so the hook stays inside its 5 s limit and lets go of the lanes lock; the next
   Stop goes on from there, and until one finishes the mirror can hold new files beside old ones,
-  each whole. A record too big to copy whole in 5 s once never got a mirror at all. A cut-off
+  each whole. `mirror.stamp` holds a digest of the record's names, sizes, mtimes and modes at the
+  last finished run. A record too big to copy whole in 5 s once never got a mirror at all. A cut-off
   run, and an entry that can't be copied, each leave a line in `lane-identity.log`. A
   `mirror.old` left by an older hook killed mid-swap is restored under the lock by the hook or
   `done`, and read in place by lock-free readers such as `lane asks`. Every step goes by name

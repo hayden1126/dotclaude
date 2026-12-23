@@ -261,9 +261,9 @@ class Walk(unittest.TestCase):
         walked = {rel: kind for _, rel, kind in lanelib.walk_record(rec)}
         self.assertEqual(walked, {"artifacts": "dir", "artifacts/out": "link",
                                   "artifacts/src": "link", "key": "link"})
-        before = lanelib.newest_mtime(rec)
-        os.utime(os.path.join(outside, "key"), (before + 100, before + 100))
-        self.assertEqual(lanelib.newest_mtime(rec), before)  # a target's change is not ours
+        before = lanelib.record_digest(rec)
+        os.utime(os.path.join(outside, "key"), (1, 1))
+        self.assertEqual(lanelib.record_digest(rec), before)  # a target's change is not ours
 
 
 class FdCase(unittest.TestCase):
@@ -462,16 +462,96 @@ class SyncRecord(FdCase):
         self.assertEqual(self.sync()[2], 1)
         self.assertEqual(self.tree(self.dest), self.tree(self.src))
 
-    def test_a_sync_past_its_deadline_copies_one_entry_and_the_next_goes_on(self):
+    def finish(self, each=lambda: None):
+        """Syncs past their deadline until one finishes; each runs before every one."""
+        for _ in range(50):
+            each()
+            finished, skipped, _ = self.sync(0)
+            if finished:
+                return skipped
+        self.fail("no progress")
+
+    def test_a_sync_past_its_deadline_copies_the_record_and_one_entry(self):
         self.artifacts(5)
-        self.write(os.path.join(self.src, "AAA"), "sorts before STATUS.md")
-        self.assertEqual(self.sync(0), (False, [], 1))
-        self.assertEqual(list(self.tree(self.dest)), ["STATUS.md"])  # the record comes first
-        runs = 1
-        while not self.sync(0)[0]:
-            runs += 1
-            self.assertLess(runs, 50, "no progress")
+        self.assertEqual(self.sync(0), (False, [], 2))
+        self.assertIn("STATUS.md", self.tree(self.dest))
+        self.finish()
         self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def test_a_record_that_changes_every_turn_never_starves_the_artifacts(self):
+        self.artifacts(5)
+        turns = iter(range(99))
+        self.finish(lambda: self.write(os.path.join(self.src, "STATUS.md"),
+                                       "# LANE\n" + "x" * next(turns)))
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a chmod 0 file")
+    def test_an_entry_that_always_fails_never_starves_the_rest(self):
+        self.artifacts(5)
+        locked = os.path.join(self.src, "AAA")
+        self.write(locked, "x")
+        os.chmod(locked, 0)
+        self.assertEqual(len(self.finish()), 1)
+        self.assertEqual(len(os.listdir(os.path.join(self.dest, "artifacts"))), 5)
+
+    def test_a_full_disk_ends_the_sync(self):
+        # Each later entry would fail too, after writing what still fits.
+        self.artifacts(5)
+        with mock.patch.object(lanelib, "copy_fd", side_effect=OSError(28, "No space left")) as c:
+            finished, skipped = lanelib.sync_record(self.opened(self.src), self.opened(self.dest),
+                                                    float("inf"))
+        self.assertEqual((finished, len(skipped), c.call_count), (False, 1, 1))
+
+    def test_runs_killed_mid_copy_leave_one_temp_at_most(self):
+        # A file too big for the hook's 5 s: each killed run left another partial copy.
+        self.write(os.path.join(self.src, "big"), "x" * 100)
+
+        def killed(src, out):
+            os.write(out, b"part")
+            os._exit(9)
+        self.sync()
+        os.unlink(os.path.join(self.dest, "big"))
+        for _ in range(3):
+            pid = os.fork()
+            if not pid:
+                try:
+                    lanelib.copy_fd = killed
+                    self.sync_fds()
+                finally:
+                    os._exit(1)
+            self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 9)
+        self.assertEqual(len([n for n in os.listdir(self.dest) if n.startswith(".tmp-")]), 1)
+        self.sync()
+        self.assertEqual(self.tree(self.dest), self.tree(self.src))
+
+    def sync_fds(self):
+        return lanelib.sync_record(self.opened(self.src), self.opened(self.dest), float("inf"))
+
+    def test_removals_come_before_copies(self):
+        # Where names ignore case (macOS), a.md renamed A.md is one entry in the mirror: removing
+        # a.md after A.md was copied over it would leave neither.
+        self.write(os.path.join(self.src, "a.md"), "x")
+        self.sync()
+        os.rename(os.path.join(self.src, "a.md"), os.path.join(self.src, "A.md"))
+        order = []
+        with mock.patch.object(lanelib, "_remove", side_effect=lambda d, n: order.append(n)), \
+                mock.patch.object(lanelib, "_replace", side_effect=lambda s, d, n: order.append(n)):
+            self.sync()
+        self.assertEqual(order, ["a.md", "A.md"])
+
+    def test_a_dir_nested_too_deep_costs_only_itself(self):
+        fd = os.open(self.src, os.O_RDONLY)
+        for _ in range(sys.getrecursionlimit() // 2):
+            os.mkdir("a", dir_fd=fd)
+            nxt = os.open("a", os.O_RDONLY, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        os.close(fd)
+        self.write(os.path.join(self.src, "z", "x"), "x")
+        finished, skipped = self.sync_fds()
+        self.assertEqual((finished, len(skipped)), (True, 1))
+        self.assertTrue(os.path.isfile(os.path.join(self.dest, "z", "x")))
+        lanelib.record_digest(self.src)
 
     def test_the_record_is_current_even_when_the_artifacts_never_fit(self):
         self.artifacts(5)
@@ -503,7 +583,7 @@ class SyncRecord(FdCase):
     def test_a_failed_copy_leaves_the_last_one_and_no_temp(self):
         self.sync()
         self.write(os.path.join(self.src, "STATUS.md"), "# LANE\n- more\n")
-        with mock.patch.object(lanelib, "copy_fd", side_effect=OSError(28, "No space left")):
+        with mock.patch.object(lanelib, "copy_fd", side_effect=OSError(5, "Input/output error")):
             finished, skipped = lanelib.sync_record(self.opened(self.src), self.opened(self.dest),
                                                     float("inf"))
         self.assertTrue(finished)

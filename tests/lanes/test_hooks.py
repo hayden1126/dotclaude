@@ -565,10 +565,37 @@ class IdentityHook(LanesRepo):
             mod.mirror(repo, lane, deadline=0)
         self.assertIn("unfinished", log.call_args.args[0])
         self.assertTrue(os.path.isfile(self.mirror("STATUS.md")))
-        self.assertEqual(os.listdir(self.mirror("artifacts")), [])
+        self.assertEqual(len(os.listdir(self.mirror("artifacts"))), 1)
         self.assertFalse(os.path.exists(self.mirror() + ".stamp"))
         self.stop()
         self.assertEqual(len(os.listdir(self.mirror("artifacts"))), 3)
+        self.assertTrue(os.path.isfile(self.mirror() + ".stamp"))
+
+    def test_a_future_mtime_never_freezes_the_mirror(self):
+        # The stamp was the newest mtime: one file dated ahead hid every later change.
+        ahead = os.path.join(self.lane_dir, ".lane", "ahead")
+        self.write(ahead, "x")
+        os.utime(ahead, (4e9, 4e9))
+        self.stop()
+        self.write(self.record("chart-fix"), "# LANE: chart-fix\n## Next\n- ship\n")
+        self.stop()
+        self.assertIn("- ship", self.read(self.mirror("STATUS.md")))
+        os.chmod(ahead, 0o600)  # nor does a change that moves no mtime
+        self.stop()
+        self.assertEqual(os.stat(self.mirror("ahead")).st_mode & 0o777, 0o600)
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a chmod 0 dir")
+    def test_an_unlistable_dir_costs_only_itself_and_is_tried_again(self):
+        locked = os.path.join(self.lane_dir, ".lane", "locked")
+        self.write(os.path.join(locked, "x"), "x")
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o755)
+        self.stop()
+        self.assertTrue(os.path.isfile(self.mirror("STATUS.md")))
+        self.assertFalse(os.path.exists(self.mirror() + ".stamp"))  # or it would never be tried
+        os.chmod(locked, 0o755)
+        self.stop()
+        self.assertTrue(os.path.isfile(self.mirror("locked", "x")))
         self.assertTrue(os.path.isfile(self.mirror() + ".stamp"))
 
     def test_what_an_older_hook_left_of_a_killed_copy_is_removed(self):

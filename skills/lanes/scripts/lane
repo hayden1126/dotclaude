@@ -2732,8 +2732,8 @@ def board(repo: Repo) -> list[dict]:
 
 def record_text(repo: Repo, lane: dict) -> tuple[str | None, float | None]:
     """The lane's STATUS.md text and mtime, from the worktree or, when it is gone, the mirror.
-    No lock is held, so the mirror is read in place, and a hook's swap can move it between
-    mirror_dir's answer and the open: one fresh answer and retry covers that. Read bounded and
+    No lock is held, so the mirror is read in place, and a hook or `done` restoring mirror.old can
+    move it between mirror_dir's answer and the open: one fresh answer and retry covers that. Read bounded and
     never waiting on a FIFO (lanelib.read_head): `ls` and `done` run sandbox-off, and any lane
     can write its own record."""
     def read(path):

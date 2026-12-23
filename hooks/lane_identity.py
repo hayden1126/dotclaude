@@ -205,9 +205,9 @@ def start(repo: lanelib.Repo, lane: dict, event: dict) -> None:
 def mirror(repo: lanelib.Repo, lane: dict, deadline: float | None = None) -> None:
     """Bring lanes/<id>/mirror/ up to date with <lane>/.lane/, copying only what changed
     (lanelib.sync_record), until deadline (time.monotonic; MIRROR_BUDGET from now when None). The
-    caller holds the lanes lock. mirror.stamp, the newest mtime of the last finished run, lets a
-    turn that changed nothing skip the comparison; a run cut off or missing an entry writes none,
-    so the next Stop goes on.
+    caller holds the lanes lock. mirror.stamp, the record's digest at the last finished run
+    (lanelib.record_digest), lets a turn that changed nothing skip the comparison; a run cut off
+    or missing an entry writes none, so the next Stop goes on.
 
     Copying the whole record on every change took over 5 s once it held some 20,000 files or 2 GB:
     the hook was killed, left nothing to go on from, and never finished again.
@@ -225,18 +225,18 @@ def mirror(repo: lanelib.Repo, lane: dict, deadline: float | None = None) -> Non
         return
     if not os.path.isdir(src):
         return
-    changed = lanelib.newest_mtime(src)  # before the copy: a write during it is newer
+    digest = lanelib.record_digest(src)  # before the copy: a write during it changes the next
     fd = lanelib.common_fd(repo, f"{lanelib.LANES}/{lane['id']}")
     try:
         try:
             stamp = os.open("mirror.stamp", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
             try:
                 if (stat.S_ISREG(os.fstat(stamp).st_mode) and lanelib.real_dir_at(fd, "mirror")
-                        and changed <= float(os.read(stamp, 64))):
+                        and os.read(stamp, 65) == digest.encode()):
                     return
             finally:
                 os.close(stamp)
-        except (OSError, ValueError):
+        except OSError:
             pass
         # Walked from / at the lane's real path: lane.json's is the lane's to write.
         rec = lanelib.open_dir("/", f"{os.path.realpath(lane['path'])}/{lanelib.RECORD_DIR}")
@@ -262,7 +262,7 @@ def mirror(repo: lanelib.Repo, lane: dict, deadline: float | None = None) -> Non
             return
         for left in ("mirror.new", "mirror.old"):  # an older hook's, killed mid-copy
             shutil.rmtree(left, dir_fd=fd, ignore_errors=True)
-        lanelib.write_at(fd, "mirror.stamp", repr(changed))
+        lanelib.write_at(fd, "mirror.stamp", digest)
     finally:
         os.close(fd)
 
