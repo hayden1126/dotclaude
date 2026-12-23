@@ -1,6 +1,6 @@
 # CHASSIS: how the notes page looks
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 The look only: layout, palette, components and how the page behaves. What the notes say is
 `STYLE.md`'s, and how Markdown becomes HTML is `CONVERT.md`'s. A hub keeps a copy in
@@ -15,7 +15,9 @@ the skill's.
   drawer behind a "Sections" button, which casts its shadow only while open (closed, just
   off-screen, it would paint a strip down the page's left edge; `verify_page.mjs` fails a closed
   drawer with a shadow). Every cross-reference is a link; bold terms carry a
-  highlight band.
+  highlight band. On a page several exams share, a small heading in the rail names the exam that
+  added the sections below it (FB-184): `assemble.py` puts it on each section from PLAN.md's
+  `Sections by exam:` line, and the Review view, whose order differs, hides it.
 - **Space and color** (FB-111): generous vertical space; each section owns one accent hue, on its
   heading, its subsection ticks, its source citations and its bold highlight. `assemble.py`
   writes one accent rule per section, cycling seven hues, and each section's dark rules set its
@@ -82,7 +84,7 @@ the classes written `.class` in its first column are the only ones a fragment ma
 | `a.slink`, `a.xref` | a source citation, linked by assemble.py to its row in the source key, and a cross-reference |
 | `.tbl-wrap` | a table's scroll box |
 | `figure`, `figcaption`, `.fig-controls` | a figure, its caption and a step-through's buttons; the page's script wraps each figure's SVG in a `figbox` scroll box; a slide-image figure's `img` scales to the column |
-| `.concise` | the concise box that opens a subsection: one list of bold-labelled bullets (CONVERT.md; its look is C6) |
+| `.concise` | a subsection's concise box: its rule as a table, a list of bold-labelled bullets, or both (CONVERT.md; its look is C6) |
 | `.bx`, `.accbx`, `.fill-surf`, `.dash`, `.mono`, `.mut`, `.sm`, `.acc` | SVG shapes and text inside a figure; in a table cell, `.mut` and `.sm` make a muted small line (the source key's file name) |
 | `details.examnav`, `.ebody`, `.efound`, `.egrid`, `.eq`, `.eqh`, `.edrill` | the exam-day map |
 | `.ecram` | the map's cram block, which only `assemble.py` writes (refused in `examnav.html`) |
@@ -178,12 +180,12 @@ Only a step-through may add unstyled hook classes for its handler, each named `f
   second figure link swapping it, Escape closing it with focus back on the link, the close button
   closing it, a Ctrl+click left to the browser, and at 1280 px a hover preview after 300 ms that
   holds no repeated id and goes on leaving, while a touch never shows one.
-- **C6.** A concise box (FB-094) is a `div.concise` holding one `ul`, each item opening with its label in
+- **C6.** A concise box (FB-094) is a `div.concise` holding a table (`.tbl-wrap`), one `ul`, or the table then the `ul`, each item opening with its label in
   `strong`; the box takes its section's accent as a top border and a faint wash, both themes from
   the tokens. Above 560 px the labels hang in a column of their own (small capitals in the
   section's accent, no highlight band) so the eye runs down them; at 560 px and below they sit
-  inline before their text. It sits right under its `h3` (after the Depth line, when there is
-  one), so the box is what a skim reads first, and the Review view shows every box with its `h3`.
+  inline before their text. It sits after the text that builds its rule (STYLE S34), and the Review view shows every box with
+  its `h3`.
   `verify_page.mjs` fails a Review view that hides one.
 - The page's head carries `<meta name="claude:search" content="...">` right after its `<title>`:
   two to four plain sentences on the course and the exam (what the notes cover, the exam's day

@@ -1,6 +1,6 @@
 # MOCK: the mock exam and key format
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 A hub keeps a copy in `_build/MOCK.md`. Every mock writer follows it exactly: `mockpage.py` reads
 the mock line by line and refuses anything outside this format, naming the line, and
@@ -153,7 +153,7 @@ The finalization order follows the priority queue; ties break alphabetically ([L
 - When the exam's answer is a table (a trace), the part's answer is that table, one numbered step
   per row, each row the state after that step, right under its `Answer:` line, which keeps the one-line short form `mock_key.py`
   compares (the final order or value); prose steps stay for derivations and proofs (STYLE S36,
-  K04, a trial). No row is worked by hand (hard rule 3, FB-156): with a checker, each row is a
+  K04). No row is worked by hand (hard rule 3, FB-156): with a checker, each row is a
   `value()` for its row id (`Q2(a).3`, its Step number), copied from
   `practice/mock-values-key.md`, and `mock_key.py` asserts it; with no checker for that trace, the
   part is a `reasoned()` and its rows are a working cited from its source.

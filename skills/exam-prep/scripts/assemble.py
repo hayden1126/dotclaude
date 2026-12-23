@@ -43,7 +43,9 @@ table part outside its parent or text or a tag directly inside a table, row grou
 of MathJax's \\href, \\style, \\class, \\cssId, \\data, \\mmlToken, \\require or \\bbox
 outside code (all of a fragment's text read as one string, and the sections again with their
 step-throughs in place, since MathJax and a browser join text across tags this parser keeps
-apart), or a TODO-VERIFY left from 05-verify; when a citation names a code MANIFEST.md has no row for
+apart), a subscript typed as plain text (x_i, PLAIN_SUB)
+outside code, math, headings, a figure's mono text and the source key, or a TODO-VERIFY left from 05-verify; when a figure script
+(_build/frag/*.js) holds `</script` or `<!--`; when a citation names a code MANIFEST.md has no row for
 (naming the code and the fragment), a citation is empty or has an href of its own, MANIFEST.md
 is missing or its table has no Doc id or File column or repeats a code (in any case), or the key's
 own text fails the fragment checks; when a section, the map or a step-through holds what a writer
@@ -56,14 +58,20 @@ tag, an attribute or code or outside a section (in the exam-day map or a step-th
 with no step-through, or a step-through file isn't one <figure id="<fig-id>"> or isn't placed
 exactly once.
 
-A concise box (CONVERT.md) is a div.concise directly in its section, opening its subsection (right
-after the h3, or after its Depth line), one a subsection, holding one <ul> whose items each open
-with <strong>Label:</strong>, the labels from BOX_LABELS, each once and in that order; anything
-else is refused. A slide-image figure is a <figure id="fig-..."> holding one <img> and no SVG, its
+A concise box (CONVERT.md) is a div.concise directly in its section, under an h3, one a subsection,
+holding a table (div.tbl-wrap), a <ul>, or the table then the <ul>, with a Rule item when there is
+no table; each item opens with <strong>Label:</strong>, the labels from BOX_LABELS in that order,
+each once but Trap; anything else is refused. Whether the small case comes before it (S34) is
+notes_size.py's report, on the Markdown. A slide-image figure is a <figure id="fig-..."> holding one <img> and no SVG, its
 alt text said and its figcaption holding a source citation; its src is img/<name>.png, .jpg or
 .webp, a file in _build/img/ that the page embeds as a data URI, refused when missing, over IMG_MAX
 bytes, or not the type its name says. An <img> anywhere else (outside a section's figure, in the
 map or a step-through) or with any other src is refused.
+
+PLAN.md's `- Sections by exam: <exam> from §<N>; <exam> from §<M>` (FB-184, a page several exams
+share) puts each section's exam on it as data-exam, which the rail shows as a heading over each
+exam's first section; a line off that form, or whose first number isn't the page's first section,
+is refused. An exam whose sections aren't written yet shows nothing.
 
 The Review view (CHASSIS.md): the hub root's PLAN.md line `- Review view: <N> minutes of reading`
 keeps the page's Review / Full notes toggle (the chassis's `<!-- REVIEW TOGGLE -->` blocks), and
@@ -163,8 +171,13 @@ IMG_SRC = re.compile(r"img/[\w-]+\.(png|jpe?g|webp)")
 IMG_TYPES = {"png": ("image/png", b"\x89PNG\r\n\x1a\n"), "jpg": ("image/jpeg", b"\xff\xd8\xff"),
              "jpeg": ("image/jpeg", b"\xff\xd8\xff"), "webp": ("image/webp", b"RIFF")}
 IMG_MAX = 1_000_000  # bytes a slide image may take: a crop, not a deck
-# The concise box's labels (CONVERT.md), each at most once and in this order.
-BOX_LABELS = ("Rule", "Why", "Steps", "Example", "Trap", "Answer form")
+# The concise box's labels (CONVERT.md), in this order, each at most once but Trap. Example is for a
+# box read with no small case near it: a watch list's notes row (WATCH.md W24), an older hub's notes.
+BOX_LABELS = ("Rule", "Letters", "Why", "Steps", "Example", "Needs", "Gets", "Trap", "Answer form")
+SCRIPT_END = re.compile(r"</script|<!--", re.I)
+# A subscript typed as plain text (x_i): one letter, an underscore, one or two more characters. A
+# longer name (max_len, My_Id) is an identifier, and reads as one.
+PLAIN_SUB = re.compile(r"(?<![\w/\\])[A-Za-z]_[A-Za-z0-9]{1,2}(?!\w)")
 FIG_COMMENT = re.compile(r"\s*FIG\s+fig-[\w-]+\b[^<>]*")
 # MathJax's html extension, autoloaded, turns these into links, styles, classes and ids that the
 # tag walk never sees; MathJax leaves code and pre alone.
@@ -174,6 +187,9 @@ KEY_TITLE = "Source key"
 # (CHASSIS.md says how math and code count).
 READING_RATE = 150
 REVIEW_LINE = re.compile(r"^- Review view:(.*)$")
+# The exam that added each run of sections, on a page several exams share (FB-184).
+EXAMS_LINE = re.compile(r"^- Sections by exam:(.*)$")
+EXAM_FROM = re.compile(r"(\S.*?) from §(\d+)")
 # A banner label that takes a section out of the Review view when it comes before the first h3.
 OUT_LABEL = re.compile(r"Not on \S.*|Unverified")
 # A subsection's Depth line (p.connects) that takes it out of the Review view, h3 and box.
@@ -551,10 +567,11 @@ def tex_macros(text):
     return TEX_HTML.findall("".join(f.text))
 
 
-def check_fragment(name, text, allowed, problems, hooks=False, markers=True, images=False):
+def check_fragment(name, text, allowed, problems, hooks=False, markers=True, images=False, subs=True):
     """Append what CONVERT.md forbids in one fragment to problems; markers=False for one where a
     FIG marker is never placed (the exam-day map, a step-through); images=True for a section, the
-    one fragment whose slide-image figures get their <img> embedded."""
+    one fragment whose slide-image figures get their <img> embedded; subs=False for the source key,
+    whose file names may read as a subscript (L_01.pdf)."""
     f = Fragment()
     try:
         f.feed(text)
@@ -590,6 +607,11 @@ def check_fragment(name, text, allowed, problems, hooks=False, markers=True, ima
     if unknown:
         problems.append(f"{name}: classes outside CHASSIS.md's component table: {', '.join(unknown)}"
                         + (OLD_OFFEXAM if "offexam" in unknown else ""))
+    plain = sorted(set(plain_subs(Tree(text).root))) if subs else []
+    if plain:
+        problems.append(f"{name}: subscripts typed as plain text: {', '.join(plain[:5])}: write one as math, "
+                        "\\(x_i\\), in a figure as x<tspan class=\"sm\" dy=\"3\">i</tspan>, or a name the course "
+                        "spells that way as <code>x_i</code>, in a figure as <text class=\"mono\"> (CONVERT.md)")
     if "TODO-VERIFY" in text:
         problems.append(f"{name}: a TODO-VERIFY is left (05-verify isn't done)")
     if f.images and not images:
@@ -624,6 +646,16 @@ class Tree(HTMLParser):
 
     def handle_data(self, data):
         self.cur["kids"].append(data)
+
+
+def plain_subs(node):
+    """The plain-text subscripts in node's text outside code, math, headings (which hold no math),
+    a figure's mono text and citations."""
+    if node["tag"] in ("code", "pre", "h2", "h3", "h4") or {"slink", "mono"} & set(classes_of(node)):
+        return []
+    text = "\x1e".join(k for k in node["kids"] if isinstance(k, str))
+    return PLAIN_SUB.findall(MATH.sub(" ", text)) + [s for k in node["kids"] if isinstance(k, dict)
+                                                     for s in plain_subs(k)]
 
 
 def classes_of(node):
@@ -731,9 +763,7 @@ def rv_problems(name, tree):
 
 def box_problems(name, tree):
     """Where a concise box (div.concise) or a slide-image figure breaks CONVERT.md's form: a box
-    sits directly in its section and opens its subsection (after its h3, with at most the Depth line
-    before it), one a subsection, and holds one <ul> and nothing else, each item opening with
-    <strong>Label:</strong>, the label from BOX_LABELS, each once and in that order. An <img> is
+    sits directly in its section under an h3, one a subsection, and holds what box_form reads. An <img> is
     the one image of a <figure id="fig-..."> holding no SVG, with alt text, and the figure's
     figcaption holds a source citation (a.slink)."""
     out = []
@@ -756,20 +786,19 @@ def box_form(name, e):
     at = next(i for i, k in enumerate(sibs) if k is e)  # by identity: == on these dicts recurses
     h3 = next((i for i in range(at - 1, -1, -1) if sibs[i]["tag"] == "h3"), None)
     if h3 is None:
-        return [f"{where} before the section's first h3: a box opens a subsection"]
+                return [f"{where} before the section's first h3: a box belongs to a subsection"]
     before, h3 = sibs[h3 + 1:at], sibs[h3]
     head = h3["attrs"].get("id", "its h3")
     if any("concise" in classes_of(k) for k in before):
         return [f"{where} twice under {head}: one box a subsection"]
-    if any(not (k["tag"] == "p" and "connects" in classes_of(k) and text_of(k).strip().startswith("Depth:"))
-           for k in before):
-        return [f"{where} after other text under {head}: it opens its subsection, right after the h3 "
-                "(and its Depth line)"]
+    
     kids = [k for k in e["kids"] if isinstance(k, dict) or k.strip()]
-    if len(kids) != 1 or not isinstance(kids[0], dict) or kids[0]["tag"] != "ul":
-        return [f"{where} under {head} that isn't one <ul> of labelled items"]
+    table = bool(kids) and isinstance(kids[0], dict) and "tbl-wrap" in classes_of(kids[0])
+    items = kids[table:]
+    if not kids or len(items) > 1 or any(not isinstance(k, dict) or k["tag"] != "ul" for k in items):
+        return [f"{where} under {head} that isn't a table, a <ul> of labelled items, or the table then the <ul>"]
     labels = []
-    for li in kids[0]["kids"]:
+    for li in items[0]["kids"] if items else []:
         if isinstance(li, str):
             if li.strip():
                 return [f"{where} under {head} with text outside its items"]
@@ -782,12 +811,20 @@ def box_form(name, e):
             return [f"{where} under {head} with an item that doesn't open with <strong>Label:</strong>, the "
                     f"label one of {', '.join(BOX_LABELS)}: {(lab or text_of(li).strip())[:40]!r}"]
         labels.append(m.group(1))
-    if not labels:
+    if items and not labels:
         return [f"{where} under {head} with no items"]
-    if len(set(labels)) != len(labels) or labels != sorted(labels, key=BOX_LABELS.index):
-        return [f"{where} under {head} labelled {', '.join(labels)}: each label at most once, in the order "
-                f"{', '.join(BOX_LABELS)}"]
+    if not labels_in_form(labels):
+        return [f"{where} under {head} labelled {', '.join(labels)}: each label but Trap at most once, in the "
+                f"order {', '.join(BOX_LABELS)}"]
+    if not table and "Rule" not in labels:
+        return [f"{where} under {head} with neither a table nor a Rule: it states the subsection's rule"]
     return []
+
+
+def labels_in_form(labels):
+    """Whether a box's labels stand in BOX_LABELS's order, each at most once but Trap."""
+    once = [lab for lab in labels if lab != "Trap"]
+    return len(set(once)) == len(once) and labels == sorted(labels, key=BOX_LABELS.index)
 
 
 def image_form(name, e):
@@ -927,6 +964,27 @@ def review_budget(root, problems):
     return None
 
 
+def section_exams(root, nums, problems):
+    """{section number: exam} from PLAN.md's Sections by exam line; empty with no line."""
+    try:
+        with open(os.path.join(root, "PLAN.md"), encoding="utf-8") as f:
+            lines = [m.group(1).strip() for m in map(EXAMS_LINE.match, f.read().splitlines()) if m]
+    except (OSError, UnicodeDecodeError):
+        return {}  # no plan, or one review_budget has refused
+    if not lines or not nums:
+        return {}
+    starts = [EXAM_FROM.fullmatch(part.strip()) for part in lines[0].split(";")]
+    if len(lines) > 1 or not all(starts):
+        problems.append("PLAN.md: one `- Sections by exam:` line, `<exam> from §<N>; <exam> from §<M>`")
+        return {}
+    starts = [(int(m.group(2)), m.group(1)) for m in starts]
+    if starts[0][0] != nums[0] or any(a[0] >= b[0] for a, b in zip(starts, starts[1:])):
+        problems.append(f"PLAN.md: `- Sections by exam:` starts at the page's first section, §{nums[0]}, "
+                        "and its numbers rise")
+        return {}
+    return {n: [exam for start, exam in starts if start <= n][-1] for n in nums}
+
+
 def hand_cram(nav_tree):
     """What in the hand-written map is a cram block or an open attribute (assemble.py's own)."""
     out = []
@@ -989,6 +1047,7 @@ def build(root, warnings=None, info=None):
         if os.path.isdir(notes) else []
     if not nums:
         problems.append("no notes/NN-<slug>.md files")
+    exams = section_exams(root, nums, problems)
     sections = []
     for n in nums:
         path = os.path.join(frag, f"sec{n}.html")
@@ -1009,6 +1068,8 @@ def build(root, warnings=None, info=None):
         rv += rv_problems(f"frag/sec{n}.html", tree)
         problems += box_problems(f"frag/sec{n}.html", tree)
         text = embed_images(f"frag/sec{n}.html", text, os.path.join(b, "img"), problems)
+        if n in exams:
+            text = text.replace("<section", f'<section data-exam="{html.escape(exams[n])}"', 1)
         sections.append(link_citations(f"frag/sec{n}.html (§{n})", text, key, cited, problems))
 
     examnav = os.path.join(frag, "examnav.html")
@@ -1060,7 +1121,11 @@ def build(root, warnings=None, info=None):
             rv += rv_problems(f"frag/{name}", Tree(text))
         if name.endswith(".js"):
             with open(os.path.join(frag, name), encoding="utf-8") as f:
-                scripts.append(f"<script>\n{f.read().strip()}\n</script>")
+                js = f.read().strip()
+            if SCRIPT_END.search(js):
+                problems.append(f"frag/{name}: holds `</script` or `<!--`, which ends or swallows the page's "
+                                "inline script: write each < in its data as \\u003c (06-site step 2)")
+            scripts.append(f"<script>\n{js}\n</script>")
 
     # A step-through's text and the text beside its marker join on the page: check them together.
     try:
@@ -1076,7 +1141,7 @@ def build(root, warnings=None, info=None):
     elif cited and key is not None:
         # One section after the last, numbered on from it, so the rail lists it like any other.
         keysec = source_key(max(nums, default=0) + 1, key, cited)
-        check_fragment("the source key (from MANIFEST.md)", keysec, classes, problems, markers=False)
+        check_fragment("the source key (from MANIFEST.md)", keysec, classes, problems, markers=False, subs=False)
         body += "\n\n" + keysec
         sections.append(keysec)
 

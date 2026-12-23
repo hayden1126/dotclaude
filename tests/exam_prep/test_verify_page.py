@@ -328,8 +328,10 @@ class BrowserCatchesTest(unittest.TestCase):
             "k === 0 ? 'Walk A-B-C: 2 edges. Walk A-C-B: 2 edges.'"))
 
     def test_tex_errors(self):
-        self.fails("texerr", "TeX errors", page=self.edit(
-            "Count its terms: \\(b - a + 1\\).", "Count its terms: \\(\\frac{b}\\) and \\(\\foo\\)."))
+        out = self.fails("texerr", "TeX errors", page=self.edit(
+            "The rows are \\(b - a + 1\\),", "The rows are \\(\\frac{b}\\) and \\(\\foo\\),"))
+        self.assertIn("Missing argument for", out)
+        self.assertIn("undefined \\\\foo", out)
 
     def test_an_element_named_currentscript_cant_move_mathjax(self):
         # Unpinned, MathJax takes the host its components load from off document.currentScript,
@@ -451,6 +453,16 @@ class BrowserCatchesTest(unittest.TestCase):
         self.assertNotIn("hides div.callout.warn.rv", out)
         no_must = self.edit("if(must&&(tag==='ul'||tag==='ol')){ must=false; return; }", "")
         self.fails("rvmust", "the Review view hides ul", page=no_must)
+
+    def test_the_rail_names_the_exam_that_added_each_section(self):
+        page = self.edit('class="note" id="sec-1"', 'data-exam="Quiz 1" class="note" id="sec-1"').replace(
+            'class="note" id="sec-2"', 'data-exam="Exam 1" class="note" id="sec-2"')
+        r = self.verify("exams", page=page)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("rail exam headings ok: Quiz 1#sec-1, Exam 1#sec-2", r.stdout)
+        self.fails("examsreview", 'the rail\'s exam headings are "Quiz 1#', page=page.replace(
+            ':root[data-notesview="review"] .toc .exam{display:none}', ""))
+        self.fails("examsgone", 'the rail\'s exam headings are ""', page=page.replace("le.className='exam'", "le.className=''"))
 
     def test_a_section_a_banner_takes_out_is_hidden_whole(self):
         # An Unverified section (11-next-exam) ends with its own Must-know list: the view hides it all.

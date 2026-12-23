@@ -1,4 +1,4 @@
-<!-- exam-prep template backbone.md.tmpl. Baseline as of 2026-12-11; changes only via `12-retro`. Drop this line in the hub copy. -->
+<!-- exam-prep template backbone.md.tmpl. Baseline as of 2026-12-22; changes only via `12-retro`. Drop this line in the hub copy. -->
 # Backbone: {{COURSE}} {{EXAM}}: concept order, id registry, coverage
 
 The single source of truth for the writers. Every section number, title and id below is fixed
@@ -42,11 +42,13 @@ Each Write brief carries its section's rows.
 | 1.1 | {{TITLE}} | `sec-1-{{SLUG}}` | {{Know cold, Use, Recognize or Not on {{EXAM}}}} ({{CITE: the exam-format statement, or inferred: WHY}}) | {{D1 pp.8-12}} | {{HW1 Q2a}} | {{the answer shape the practice asks for}} |
 | 1.{{N}} | Must know | `sec-1-must-know` | | summary of §1 | | review checklist |
 
-- Words: {{W}} (the smaller of the caps' sum, as in `2 x 900 + 600 = 2,400`, and the section's
+- Words: {{W}} (the smaller of the caps' sum, as in `2 x 550 + 350 = 1,450`, and the section's
   share of 90% of PLAN.md's Notes minutes, weights Know cold 3, Use 2, Recognize 1 and Not on
   {{EXAM}} 0, as in `60 x 150 x 0.9 x 8/24 = 2,700`, or no share with `Notes: none: caps only`;
-  `03-backbone` step 2). Caps: Know cold 900, Use 600, Recognize 150, Not on
+  `03-backbone` step 2). Caps: Know cold 550, Use 350, Recognize 120, Not on
   {{EXAM}} 150; the Must-know list has none.
+- Small cases: `sec-1-{{SLUG}}`: {{ITS DATA, small enough to count by hand; the methods or steps it
+  shows}} ({{`fig-1-<slug>` | table | code}}); one per Know cold and Use subsection (STYLE S34).
 - Lettered sets: `set-{{NAME}}-a` .. `-{{LAST}}`: a) {{...}}, b) {{...}} [{{CITE}}].
 - Figures: `fig-1-{{SLUG}}` Fig 1.{{K}} ({{static | step-through | slide image}}: {{what it shows,
   its data}}) [{{CITE}}].

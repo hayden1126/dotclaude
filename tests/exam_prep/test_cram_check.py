@@ -35,7 +35,10 @@ with plain-text notes, which have no map). An optional `**Lecture plan:**` line 
 after the intro and before the short plan (before Tier 1 in an order written before it), and the
 map leaves it out; a second one, one before the intro or in a section, or one off its form fails,
 and the template gives it as an optional slot in that place; trailing whitespace on it or on the
-intro line doesn't refuse it. A tier's or the short plan's heading with trailing whitespace
+intro line doesn't refuse it. The optional day lines pass in that same place and the map leaves them
+out; a day out of order, a date that is none or doesn't rise, minutes that aren't its rows' and
+practice's sum, a row skipped, unknown or left over, or a line off its form fails. A tier's or the
+short plan's heading with trailing whitespace
 keeps every tier and its rows in the map, as unpadded, so a TODO-VERIFY under it still fails. A missing file, or one that isn't UTF-8, is bad usage."""
 import contextlib
 import importlib.util
@@ -721,7 +724,7 @@ class Cram(unittest.TestCase):
 
     def test_the_templates_lecture_plan_line_is_optional_and_after_the_intro(self):
         text = read(TEMPLATE)
-        self.assertIn("baseline as of 2026-12-14", text[:200])
+        self.assertIn("baseline as of 2026-12-22", text[:200])
         self.assertIn("FB-031", text[:text.index("-->")])
         text = text[text.index("-->\n") + 4:]
         slots = re.findall(r"\{\{ONLY WHEN PLAN\.md's Study LINE SAYS lectures, ONE LINE: ([^{}]+)\}\}", text)
@@ -827,6 +830,57 @@ class Cram(unittest.TestCase):
     def test_the_title_error_names_its_line(self):
         self.fails("\n\n" + read(FIXTURE).replace("# Cram order: GRF101 Midterm 1", "# GRF101", 1),
                    "the file starts with its # Cram order:", 3)
+
+    DAYS = ("**Day 1 (2026-01-02, 75 min):** rows 1-2; then the review sheet (45 min)\n"
+            "**Day 2 (2026-01-03, 15 min):** row 3\n"
+            "**Day 3 (2026-01-04, 50 min):** then the practice exam (50 min)\n"
+            "**Day 4 (2026-01-05, 25 min):** rows 4-5\n\n")
+
+    def with_days(self, *edits, before="## Short plan"):
+        days = self.DAYS
+        for old, new in edits:
+            self.assertIn(old, days)
+            days = days.replace(old, new, 1)
+        return read(FIXTURE).replace(before, days + before, 1)
+
+    def test_the_day_lines_pass_and_the_map_leaves_them_out(self):
+        rc, out, err = self.run_on(self.with_days())
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("CRAM OK: 4 days; short plan 3 rows", out)
+        rc, out, err = self.run_plain(self.plain_of(self.with_days()))
+        self.assertEqual((rc, err), (0, ""))
+        spec = importlib.util.spec_from_file_location("cram_check", CRAM_CHECK)
+        cram_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cram_check)
+        maps = [cram_check.map_block(cram_check.numbered(t), []) for t in (read(FIXTURE), self.with_days())]
+        self.assertEqual(maps[0], maps[1])
+
+    def test_a_passed_day_has_no_line(self):
+        left = self.DAYS.split("\n", 1)[1]
+        for k in (2, 3, 4):
+            left = left.replace(f"**Day {k} ", f"**Day {k - 1} ")
+        rc, out, err = self.run_on(read(FIXTURE).replace("## Short plan", left + "## Short plan", 1))
+        self.assertEqual((rc, err), (0, ""))
+        self.assertIn("CRAM OK: 3 days;", out)
+
+    def test_the_day_lines_broken_one_way_at_a_time(self):
+        for edit, message, line in (
+                (("Day 2 (", "Day 3 ("), "day 3 where day 2 belongs", "15 min):**"),
+                (("2026-01-03", "2026-01-02"), "2026-01-02 isn't after day 1's 2026-01-02", "**Day 2"),
+                (("2026-01-03", "2026-02-31"), "2026-02-31 is no date", "**Day 2"),
+                (("75 min", "70 min"), "the day says 70 min, its rows and practice sum to 75", "**Day 1"),
+                (("15 min):** row 3", "15 min):** row 4"), "the day starts at row 4, where row 3 is next", "**Day 2"),
+                (("rows 4-5", "rows 5-4"), "rows 5-4 run backwards", "**Day 4"),
+                (("rows 4-5", "rows 4-6"), "row 6 isn't in the tiers, which end at row 5", "**Day 4"),
+                (("rows 1-2;", "rows 1 and 2;"), "a day line is **Day N (YYYY-MM-DD, M min):**", "**Day 1"),
+                (("**Day 4 (2026-01-05, 25 min):** rows 4-5\n", ""), "the day lines stop at row 3, and the tiers "
+                 "end at row 5", "**Day 3")):
+            with self.subTest(edit=edit):
+                self.fails(self.with_days(edit), message, line)
+
+    def test_the_day_lines_sit_before_the_short_plan(self):
+        self.fails(self.with_days(before="## Tier 1:"), "a day line comes after the intro line and before "
+                   "## Short plan", "**Day 1")
 
     def test_a_missing_file_is_bad_usage(self):
         rc, _, err = self.run_on(read(FIXTURE), notes=os.path.join(self.tmp, "none.html"))

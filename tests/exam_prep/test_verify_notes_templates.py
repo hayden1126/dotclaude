@@ -74,10 +74,10 @@ class CompareNotes(Hub):
         r = self.compare("--self-test")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("PASS  the clean sample matches its checker output", r.stdout)
-        self.assertIn("PASS  hub: a changed number at notes/01-counting.md:20 3 to 4: caught",
+        self.assertIn("PASS  hub: a changed number at examples.out.md:13 25 to 251: caught",
                       r.stdout)
         # The reorder lands in the visit order, the miss a hand-written comparison once had.
-        self.assertIn("PASS  hub: a reordered sequence at notes/02-paths.md:29 S, A to A, S: "
+        self.assertIn("PASS  hub: a reordered sequence at examples.out.md:33 S, A to A, S: "
                       "caught", r.stdout)
         self.assertTrue(r.stdout.rstrip().endswith("SELF-TEST OK"), r.stdout)
 
@@ -87,11 +87,16 @@ class CompareNotes(Hub):
         self.assertEqual(r.stdout.strip(), "NOTES MATCH: 2 worked examples, 1 values")
 
     def test_a_wrong_distance_fails_and_names_where(self):
-        self.edit("notes/02-paths.md", "`G`; distance 2.", "`G`; distance 3.")
-        r = self.compare()
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("notes/02-paths.md:29 §2.1 ex-2-bfs: the notes print 3 where the checker "
-                      "has 2", r.stdout)
+        # 3 stands nowhere in the checker's section; 1 does, in its trace.
+        for wrong in "31":
+            with self.subTest(wrong):
+                self.edit("notes/02-paths.md", "`G`; distance 2.", f"`G`; distance {wrong}.")
+                r = self.compare()
+                self.assertEqual(r.returncode, 1)
+                self.assertIn('notes/02-paths.md:29 §2.1 ex-2-bfs: the Result reads "visit order '
+                              f'`S`, `A`, `B`, `G`; distance {wrong}.", where the checker\'s is "visit '
+                              'order `S`, `A`, `B`, `G`; distance 2.": paste it', r.stdout)
+                self.edit("notes/02-paths.md", f"`G`; distance {wrong}.", "`G`; distance 2.")
 
     def test_a_reordered_visit_order_fails(self):
         self.edit("notes/02-paths.md", "visit order `S`, `A`, `B`, `G`",
@@ -103,41 +108,143 @@ class CompareNotes(Hub):
         self.assertTrue(all(l.startswith("notes/02-paths.md:29 §2.1 ex-2-bfs: ")
                             for l in lines[:-1]), r.stdout)
 
-    def test_an_omitted_value_and_a_wrong_conclusion_fail(self):
-        self.edit("notes/02-paths.md", "`G`; distance 2.", "`G`.")
-        self.edit("notes/01-counting.md", "> Step 1: 5 terms.", "> Step 1: the terms.")
-        self.edit("notes/02-paths.md", "at distance 2, the", "at distance 5, the")
-        r = self.compare()
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("ex-2-bfs: the notes omit 2, which the checker prints", r.stdout)
-        # An omission is placed at the next value the notes print.
-        self.assertIn("notes/01-counting.md:22 §1.1 ex-1-range: the notes omit 5", r.stdout)
-        self.assertIn("notes/02-paths.md:30 §2.1 ex-2-bfs: the Conclusion prints 5, which the "
-                      "checker's section doesn't", r.stdout)
+    def test_an_omitted_value_warns_and_a_wrong_conclusion_is_listed(self):
+        r = self.example("Step 1: 40.\n**Result:** 65\n**Conclusion:** 66 in all.",
+                         "40 + 25 = 65\n**Result:** 65")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("WARN  notes/01-t.md:3 §1.1 ex-1-t: the notes leave out 25, which", r.stdout)
+        self.assertIn("CHECK notes/01-t.md:6 §1.1 ex-1-t: the notes print 66, which the checker's "
+                      "section doesn't", r.stdout)
 
-    def test_a_step_tag_naming_its_recipe_step_is_no_value(self):
-        # STYLE's K05 form ties a worked step to its recipe step: `> Step 2 (recipe step 3): ...`.
-        # The recipe step's number is a label, like the Step number, in any case.
-        self.edit("notes/02-paths.md", "> Step 4: expand `G`, the goal.",
-                  "> Step 4 (recipe step 3): expand `G`, the goal.")
-        self.edit("notes/01-counting.md", "> Step 1: 5 terms.", "> Step 1 (Recipe Step 12): 5 terms.")
+    def test_a_value_outside_the_result_is_listed_not_failed(self):
+        # The notes restate a setup number mid-step; the checker prints it once.
+        self.edit("notes/01-counting.md", "> Step 1: 5 terms.", "> Step 1: 5 terms, 3 to 7.")
         r = self.compare()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(r.stdout.strip(), "NOTES MATCH: 2 worked examples, 1 values")
-        # A number in parentheses that is no recipe step tag is still a value.
-        self.edit("notes/01-counting.md", "> Step 1 (Recipe Step 12): 5 terms.", "> Step 1 (step 12): 5 terms.")
-        self.assertEqual(self.compare().returncode, 1)
+        self.assertEqual((r.returncode, "CHECK" in r.stdout), (0, False), r.stdout)
+        self.edit("notes/01-counting.md", "> Step 1: 5 terms, 3 to 7.", "> Step 1: 5 terms, 9 pairs.")
+        r = self.compare()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertRegex(r.stdout, r"CHECK notes/01-counting\.md:2\d §1\.1 ex-1-range: the notes print 9, "
+                                   "which the checker's section doesn't")
+        self.assertEqual(r.stdout.splitlines()[-1],
+                         "NOTES MATCH: 2 worked examples, 1 values, 1 CHECK lines to settle")
 
-    def test_names_count_in_backticks_only(self):
-        # A bare capital is prose; the trace's names are code (CONVERT.md).
-        self.edit("notes/02-paths.md", "> Step 4: expand `G`, the goal.",
-                  "> Step 4: expand `G`, the goal. A run stops here.")
-        self.assertEqual(self.compare().returncode, 0)
-        self.edit("notes/02-paths.md", "visit order `S`, `A`, `B`, `G`",
-                  "visit order S, A, B, G")
+    def test_where_a_name_counts(self):
+        # A bare capital is prose; a trace's names are code, a fence or math.
+        checker = "S, A, B\n**Result:** 7"
+        for spelt, left in (("`S`, `A`, `B`", False), ("\\(S, A, B\\)", False),
+                            ("trace:\n```\nS A B\n```", False), ("S, A, B. A run stops.", True)):
+            with self.subTest(spelt):
+                r = self.example(f"Step 1: {spelt}\n**Result:** 7", checker)
+                self.assertEqual((r.returncode, "CHECK" in r.stdout), (0, False), r.stdout)
+                self.assertEqual("the notes leave out S, A, B, which" in r.stdout, left, r.stdout)
+
+    def test_a_formulas_letters_in_math_are_no_names(self):
+        self.edit("notes/01-counting.md", "\\(3 + 7 = 10\\)", "\\(A + B = 3 + 7 = 10\\)")
         r = self.compare()
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("the notes omit S, A, B, G, which the checker prints", r.stdout)
+        self.assertEqual((r.returncode, "WARN" in r.stdout), (0, False), r.stdout)
+        # In backticks it is a name, and the checker has none.
+        self.edit("notes/01-counting.md", "\\(A + B = 3 + 7 = 10\\)", "`A`: \\(3 + 7 = 10\\)")
+        self.assertIn("the notes print A, which the checker's section doesn't", self.compare().stdout)
+
+    def example(self, notes, checker, *args):
+        """The run over a hub whose one worked example is `notes`, against the checker's `checker`."""
+        for name in os.listdir(os.path.join(self.hub, "notes")):
+            os.remove(os.path.join(self.hub, "notes", name))
+        with open(os.path.join(self.hub, "notes", "01-t.md"), "w", encoding="utf-8") as f:
+            f.write("## 1.1 T {#sec-1-t}\n\n> **Worked example 1.1: T** {#ex-1-t}\n"
+                    + "".join(f"> {l}".rstrip() + "\n" for l in notes.split("\n")))
+        with open(os.path.join(self.hub, "_build", "verify", "examples.out.md"), "w",
+                  encoding="utf-8") as f:
+            f.write(f"## ex-1-t: T\n\n{checker}\n")
+        self.install("compare-notes.py", "compare_notes.py")
+        return self.run_script("compare_notes.py", *args)
+
+    def test_correct_notes_pass(self):
+        # Each once failed: the letters of a formula whose setup the checker prints, a table with
+        # its cost column left out, a citation wrapped over a line, a Result in math or brackets.
+        cases = {
+            "formula": ("Setup: \\(P = 40\\), \\(Q = 25\\).\nStep 1: \\(P + Q = 65\\).\n**Result:** 65",
+                        "P = 40, Q = 25\ntotal = 40 + 25 = 65\n**Result:** 65"),
+            "column": ("Setup: `S`-`A` 2, `S`-`B` 5, `A`-`B` 2, `A`-`G` 7, `B`-`G` 5.\n\n"
+                       "| Expanded | Frontier |\n| --- | --- |\n| `S` | `A`, `B` |\n"
+                       "| `A` | `B`, `G` |\n| `B` | `G` |\n\n**Result:** cost 9",
+                       "Edges S-A 2, S-B 5, A-B 2, A-G 7, B-G 5\nTies: A, B, G, S.\n\n"
+                       "| Expanded | Frontier |\n| --- | --- |\n| S | A 2, B 5 |\n"
+                       "| A | B 4, G 9 |\n| B | G 9 |\n\n**Result:** cost 9"),
+            "code": ("```java\nMap<K, V> m\n```\n**Result:** 7", "**Result:** 7"),
+            "citation": ("Setup: a rule [D1\np.6].\n**Result:** 7", "**Result:** 7"),
+            "step": ("Step 4: go on from Step 2.\n**Result:** 7", "**Result:** 7"),
+            "minus": ("**Result:** −3, then 4", "**Result:** −3, then 4"),
+            "math": ("**Result:** \\(x_{12} \\le 3\\)", "**Result:** \\(x_{12} \\le 3\\)"),
+            "brackets": ("**Result:** [x = 3, y = 4]", "**Result:** [x = 3, y = 4]"),
+            "wrapped": ("**Result:** order `S`,\n`A`", "**Result:** order  `S`, `A`"),
+            "table after": ("**Result:** 7\n\n| a |\n| --- |\n| 7 |", "**Result:** 7\n| a |\n| --- |\n| 7 |"),
+            "figure after": ("**Result:** 7\n<!-- FIG fig-1-t: a drawing -->", "**Result:** 7"),
+            "heading": ("**Result:** 7", "### Trace\n```\n# a comment\n```\n**Result:** 7"),
+        }
+        for name, (notes, checker) in cases.items():
+            with self.subTest(name):
+                r = self.example(notes, checker)
+                self.assertEqual((r.returncode, "CHECK" in r.stdout), (0, False), r.stdout)
+                r = self.example(notes, checker, "--self-test")
+                self.assertEqual(r.returncode, 0, r.stdout)
+
+    def test_a_constant_or_quoted_code_is_listed_not_failed(self):
+        for step in ("\\(P/(k + 3) = 40/5 = 8\\)", "`Map<K, V>`"):
+            with self.subTest(step):
+                r = self.example(f"Step 1: {step}\n**Result:** 8", "40 / 5 = 8\n**Result:** 8")
+                self.assertEqual((r.returncode, r.stdout.count("CHECK notes/")), (0, 1), r.stdout)
+
+    def test_a_result_that_differs_fails(self):
+        cases = {
+            "after a wrapped citation": ("Setup: a rule [D1\np.6].\n**Result:** 8", "**Result:** 7"),
+            "a value printed elsewhere": ("**Result:** 1", "1, then 2\n**Result:** 2"),
+            "an order": ("**Result:** `S`, `B`, `A`", "**Result:** `S`, `A`, `B`"),
+            "a prime": ("**Result:** `F` = `B'`", "F, B, B'\n**Result:** `F` = `B`"),
+            "a word": ("**Result:** not sorted", "**Result:** sorted"),
+            "more": ("**Result:** `S`, `A`, `G`", "G\n**Result:** `S`, `A`"),
+            "another form": ("**Result:** \\(x \\le 3\\)", "**Result:** x ≤ 3"),
+            "no Result": ("Step 1: 7", "**Result:** 7"),
+            "a second Result": ("**Result:** 7", "**Result:** 7\n\n**Result:** 8"),
+        }
+        for name, (notes, checker) in cases.items():
+            with self.subTest(name):
+                r = self.example(notes, checker)
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn("ex-1-t: the Result reads ", r.stdout)
+
+    def test_a_section_with_no_result_is_listed(self):
+        # A label alone, its table under it, is no Result either.
+        for checker in ("Order S, A", "Order S, A\n**Result:**\n\n| S | A |"):
+            with self.subTest(checker):
+                r = self.example("**Result:** `A`, `S`", checker)
+                self.assertEqual(r.returncode, 0, r.stdout)
+                self.assertIn("CHECK notes/01-t.md:4 §1.1 ex-1-t: the checker's section prints no "
+                              "Result", r.stdout)
+
+    def test_a_list_in_code_is_no_citation(self):
+        r = self.example("Step 1: `[A 3, B 5]`\n**Result:** 7", "[A 2, B 5]\n**Result:** 7")
+        self.assertIn("the notes print 3, which", r.stdout)
+
+    def test_the_self_test_skips_a_hub_with_no_order_to_swap(self):
+        r = self.example("\\(P + Q = 65\\)\n**Result:** 65", "40 + 25\n**Result:** 65",
+                         "--self-test")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("SKIP  hub: nowhere to plant a reordered sequence", r.stdout)
+        self.assertIn("PASS  hub: a changed number at examples.out.md:4 65 to 651: caught", r.stdout)
+
+    def test_units_are_no_names(self):
+        r = self.example("**Result:** 25", "25 I/Os for an A+ grade, 1 I/O each\n**Result:** 25")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("the notes leave out 1, which", r.stdout)
+
+    def test_each_result_line_of_a_value_section_is_its_own(self):
+        self.edit("_build/verify/examples.out.md", "**Result:** 17576", "**Result:** 17576\n**Result:** 2 × 5 × 7 = 70")
+        self.assertIn("doesn't print 2, 5, 7, 70, in that order", self.compare().stdout)
+        self.edit("notes/01-counting.md", "To sum a range:", "One case takes \\(N = 2 \\times 5 \\times 7 = 70\\). To sum a range:")
+        r = self.compare()
+        self.assertEqual(r.returncode, 0, r.stdout)
 
     def test_an_id_only_section_is_reviewer_checked_not_compared(self):
         # A writer-built example (a proof, a sketch) has nothing for examples.py to compute: its
@@ -160,7 +267,7 @@ class CompareNotes(Hub):
         self.edit("_build/verify/examples.out.md", "## ex-1-why: Why pairing works\n",
                   "## ex-1-why: Why pairing works\n\n3 pairs of 8, then 4: 28\n")
         r = self.compare()
-        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("REVIEWER-CHECKED", r.stdout)
         self.assertIn("ex-1-why: the notes print", r.stdout)
 
     def test_values_todo_and_coverage(self):
@@ -183,7 +290,7 @@ class CompareNotes(Hub):
         self.install("compare-notes.py", "compare_notes.py", FILLED, NOOP_COMPARE)
         r = self.run_script("compare_notes.py", "--self-test")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("hub: a changed number at notes/01-counting.md:20 3 to 4: NOT CAUGHT",
+        self.assertIn("hub: a changed number at examples.out.md:13 25 to 251: NOT CAUGHT",
                       r.stdout)
         self.assertIn("PASS  the clean sample matches", r.stdout)
         self.assertIn("SELF-TEST FAILED: 4 of the checks", r.stdout)
@@ -204,7 +311,7 @@ class CompareNotesOwnPage(Hub):
     OUT = ("# Worked examples\n\n"
            "## ex-1-range: Summing 3 to 7\n\n5 terms, 3 + 7 = 10, 5 x 10 / 2 = 25\n\n"
            "## ex-4-cut: A two-edge cut\n\ns-a (3), s-b (2)\n3 + 2 = {cut}\n"
-           "**Result:** {cut}\n\n"
+           "**Result:** no flow's value exceeds {cut}.\n\n"
            "## value-codes: 3-letter codes\n\n**Result:** 17576\n\n"
            "## value-bound: the cut's bound\n\n**Result:** 5\n")
 
@@ -234,7 +341,7 @@ class CompareNotesOwnPage(Hub):
     def test_this_exams_example_is_still_compared(self):
         r = self.compare(out=self.OUT.format(cut=6))
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("§4.1 ex-4-cut: the notes print 5, 5 where the checker has 6, 6", r.stdout)
+        self.assertIn("§4.1 ex-4-cut: the notes print 5, which the checker's section doesn't", r.stdout)
 
     def test_an_id_in_neither_place_still_fails(self):
         self.edit("notes/exam1/01-counting.md", "{#ex-1-range .rv}", "{#ex-1-sum .rv}")
@@ -249,7 +356,7 @@ class CompareNotesOwnPage(Hub):
     def test_the_self_test_plants_into_this_exams_notes(self):
         r = self.compare("notes/01-counting.md", None, "--self-test")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("PASS  hub: a changed number at notes/04-cuts.md", r.stdout)
+        self.assertIn("PASS  hub: a changed number at examples.out.md:11 5 to 51: caught", r.stdout)
 
 
 class Fidelity(Hub):
@@ -385,6 +492,29 @@ class Fidelity(Hub):
                   "Step 2: Add the first and the last term [d1 p.5].")
         self.edit("_build/frag/sec1.html", "<li>Add the first and the last term.</li>",
                   '<li>Add the first and the last term <a class="slink">d1 p.5</a>.</li>')
+        r = self.fidelity()
+        self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
+
+    def test_a_wrapped_citation_and_one_in_a_heading_are_citations(self):
+        self.edit("notes/01-counting.md", "Step 2: Add the first and the last term.",
+                  "Step 2: Add the first and the last term [D1\n  p.5].")
+        self.edit("_build/frag/sec1.html", "<li>Add the first and the last term.</li>",
+                  '<li>Add the first and the last term <a class="slink">D1 p.5</a>.</li>')
+        self.edit("notes/01-counting.md", "> Setup: the range 3 to 7.", "> Setup: the range 3 to 7 [D1\n> p.6].")
+        self.edit("_build/frag/sec1.html", "Setup: the range 3 to 7.", 'Setup: the range 3 to 7 <a class="slink">D1 p.6</a>.')
+        self.edit("notes/01-counting.md", "To sum a range:", "### To sum a range [D1 p.7]\n\nIn order:")
+        self.edit("_build/frag/sec1.html", "<p>To sum a range:</p>",
+                  '<h4>To sum a range <a class="slink">D1 p.7</a></h4>\n<p>In order:</p>')
+        r = self.fidelity()
+        self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
+        self.edit("_build/frag/sec1.html", "D1 p.7", "D1 p.8")
+        self.assertIn("citations: the fragment has D1 p.8 where the notes have D1 p.7", self.fidelity().stdout)
+
+    def test_a_partial_builds_banners_are_callouts(self):
+        for label in ("Under review", "Not written yet"):
+            self.edit("notes/01-counting.md", "To sum a range:", f"> **{label}:** back soon.\n\nTo sum a range:")
+            self.edit("_build/frag/sec1.html", "<p>To sum a range:</p>",
+                      f'<div class="callout warn"><div class="lab">{label}</div><p>back soon.</p></div>\n<p>To sum a range:</p>')
         r = self.fidelity()
         self.assertEqual(r.stdout.strip(), "FIDELITY OK: 2 fragments", r.stdout + r.stderr)
 

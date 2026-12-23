@@ -1,6 +1,6 @@
 # 08 Practice
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 The mock exams, their quarantined keys, the mock page and the cram order. A mock is a dress
 rehearsal: it reads and scores like the real exam, so the student finds what they can't do yet
@@ -287,6 +287,16 @@ The night before, the student gets a reading list into the verified notes, never
   (the first source of the ranking above, when the hub has one), then the Must-know lists of the
   highest-ranked sections, adding rows while their sum stays within 75; `M` is their sum. A need in
   it is an earlier short-plan row or on the `**Read already:**` line.
+- With more than one day left before the exam, one line per day (FB-201), after the `**Read
+  already:**` and `**Lecture plan:**` lines and before `## Short plan`: `**Day 1 (YYYY-MM-DD, 120
+  min):** rows 1-4; then <practice paper> (75 min)`, which tier rows that day reads, in order, and
+  the practice it sits (a staff paper, an unattempted set, a mock), named as the student would name it. A day may
+  have only one of the two; its minutes are its rows' and its practice's. The days take the
+  rows from the first still to read to the last, each once, in row order. Spread the reading so the
+  last day holds the least new material. Only the build and step 8's opening write these lines,
+  the opening for the days left. Anything else that adds, moves or drops a tier row or a practice they name, or changes its minutes, takes them out, the
+  student is told so, and the next opening writes them again. `cram_check.py`
+  checks the sums, the order and the dates, not what the student has read. The map leaves them out.
 - The timed practice gets one line, after the last reading tier (FB-198), for the first set
   PLAN.md's `Timed practice:` line lists whose MANIFEST.md row isn't `attempted` (the line lists
   the staff practice papers first, then the sets the student hasn't attempted, each group the most
@@ -401,13 +411,16 @@ Then:
    it. The student acts on the new line, so it comes last, after the handoff's own STATUS edits
    and just before its commit: set the next-step line to `08 step 8, the cram night`, with the
    cram order's path, and with a lecture plan its path and Day 1 date too (`08 step 8, the cram
-   night: practice/cram-order.md; lecture plan practice/lecture-plan.md, Day 1 <date>`), since
-   this is the line the student is told to follow and the plan's first day may come first; replace
+   night: practice/cram-order.md; lecture plan practice/lecture-plan.md, Day 1 <date>`), and with
+   day lines in the cram order their Day 1 date (`practice/cram-order.md, Day 1 <date>`), since
+   this is the line the student is told to follow and a first day may come before the cram night; replace
    the `Build running` line with `Stage 08 built: <exam-slug>, <date>` (`09-tutor` step 1 reads the
    build's end from it); run `mock_leak.py STATUS.md practice/*-key.md` until it prints LEAK OK (a mention of the course's
    answer keys is reworded, since the phrase is a key's marker); commit. The last reply is one
    line, nothing above it worth reading: `Stage 08 is built: type /clear, then "start the cram
-   night".` With a lecture plan, that line adds its path and its Day 1 date, since its first day
+   night".` With day lines, it says when they start: `Stage 08 is
+   built. Your day plan is in practice/cram-order.md and starts <Day 1 date>. Type /clear, then
+   "start the cram night", on that day.` With a lecture plan, that line adds its path and its Day 1 date, since its first day
    may come before the cram night: `Stage 08 is built. Your lecture plan, practice/lecture-plan.md,
    starts <Day 1 date>. Type /clear, then "start the cram night".`, and names, after it, each row
    that had no transcript.
@@ -486,8 +499,8 @@ keeps it in STATUS. Any student's links on the
    `allowed_domains` as `06-site` step 5.3 gives them; look at the shots (W31). While a mock is
    untaken, `python3 -I <skill>/scripts/mock_leak.py practice/videos.html <keys>` prints LEAK OK,
    `<keys>` the untaken mocks' keys (in the build, `practice/*-key.md`; W32).
-7. **Publish** `practice/videos.html` with the Artifact tool, private, and check its sharing
-   setting (W34, FB-118), as `06-site` step 6 says. While STATUS has a `Watch list: <URL>` line,
+7. **Publish** `practice/videos.html` with the Artifact tool, private, and record its sharing
+   (W34, FB-118), as `06-site` step 6 says. While STATUS has a `Watch list: <URL>` line,
    the page is this exam's, and a rebuild republishes to that same URL; with none (the first run,
    or a run after `11-next-exam` step 5 moved the finished exam's URL to `Earlier exams:`), it is a
    new artifact. Put a `Watch list: <URL>` line in STATUS (a version after it at each republish,
@@ -549,7 +562,9 @@ and offers the checks it held (`09-tutor` step 1's Patches and Waiting checks bu
 - Ask what the student has already read, and start from there: a row or a tier they say is read is
   skipped tonight, not deleted. A subsection they name that no row reads goes on the cram order's
   `**Read already:**` line, and step 7 item 1 reruns; the map doesn't show that line, so it needs
-  no rebuild.
+  no rebuild. Then, on their answer, the day lines (step 7): with more than one day left, write them for
+  the days left, whether or not the file has them now; with one day or less left, take them out. Rerun step 7
+  item 1, name today's rows and practice, and commit.
 
 One tab runs
 the cram night: any later session that resumes it first asks the student whether another tab still
@@ -735,14 +750,14 @@ merge, as that step says.
    is committed.
 4. In the cram order, delete the taken mock's line and move a section the misses or the `helped`
    parts (item 2) point at to the first reading rows after it, before the next mock's line (renumbered, its tier's minutes and
-   the intro's total adjusted), since the student has read the rows above it. With no reading row
-   there (the next line is another mock's, or the list ends), they go in a new tier in that place,
+   the intro's total adjusted), since the student has read the rows above it. With no reading row there (the next line is another mock's, or the list ends), they go in a new tier in that place,
    `## Tier <n>: Misses (<M> min)`, the tiers after it renumbered and the intro's tier count up by
-   one. With a sheet, the card's sheet item names the final sheet now, not printed yet. Then step
+   one. Take the day lines out (step 7). With a sheet, the card's sheet item names the final sheet now, not printed yet. Then step
    7's item 1 again, and while a mock is untaken item 2 with the untaken mocks' keys. The page
    isn't rebuilt for it: step 7.4 runs when the student asks (FB-157). The reply says the moved
    rows are in `practice/cram-order.md`, that the page's map still shows the earlier order, and
-   offers the republish.
+   offers the republish; where day lines came out, it says the next session's opening plans the days
+   left.
 5. Commit and hand off as this stage's opening says, then clear each `held: mock first` mark
    (`09-tutor` step 5.5.9), its fields kept, and dispatch the oldest pending patch (`09-tutor` step
    1's Patches bullet).
@@ -762,7 +777,7 @@ merge, as that step says.
    Misses tier when no reading row follows), and the card is left as it is, since a timed practice
    builds no final sheet. The line then moves on to the next set the `Timed practice:` line lists
    whose MANIFEST.md row isn't `attempted`, in the old line's place after the last reading tier, or
-   after the new Misses tier when that tier is the last; with none left, the line is deleted. Then step 7's items 1 and 2 (step 7.4 when the student asks, FB-157), and the
+   after the new Misses tier when that tier is the last; with none left, the line is deleted. The day lines come out, as in item 4. Then step 7's items 1 and 2 (step 7.4 when the student asks, FB-157), and the
    reply says what item 4's does: the new rows are in `practice/cram-order.md`, the page's map
    still shows the earlier order, and the republish is offered; then commit as item 5 says.
 

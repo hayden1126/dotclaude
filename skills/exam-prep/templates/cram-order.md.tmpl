@@ -1,4 +1,4 @@
-<!-- exam-prep template cram-order.md.tmpl, baseline as of 2026-12-14; changes only via `12-retro`.
+<!-- exam-prep template cram-order.md.tmpl, baseline as of 2026-12-22; changes only via `12-retro`.
 08-practice step 7 fills it into practice/cram-order.md, dropping this comment, and
 cram_check.py checks it. It is a reading list into the published notes (FB-157), ranked by the
 staff review material, else points per minute (FB-196, 08-practice step 7): it adds no new text. Every notes link is <notes URL>#<id>, the URL STATUS holds
@@ -27,7 +27,9 @@ Exam facts, and the sheet's item names the one sheet to print by its file, never
 or "final sheet". With PLAN.md's `- Study: lectures` (FB-031), the optional `**Lecture plan:**` line
 names practice/lecture-plan.md, its minutes and days as that file's intro gives them, once, after
 the intro and before the short plan; cram_check.py refuses it anywhere else, and the map leaves it
-out. -->
+out. With more than one day left before the exam, one day line per day (FB-201) sits in that same
+place, its rows the tiers' row numbers, its minutes its rows' and its practice's sum; the map leaves
+them out too. -->
 # Cram order: {{EXAM}}
 
 The night before {{EXAM}}: {{TOTAL}} minutes in {{TIERS}} tiers of reading, ranked by {{THE
@@ -41,6 +43,8 @@ thing to take from it.
 **Read already:** {{NOTHING, OR EACH SUBSECTION THE STUDENT SAYS THEY HAVE READ: [§N.K](<notes URL>#<id>), ...}}.
 
 {{ONLY WHEN PLAN.md's Study LINE SAYS lectures, ONE LINE: **Lecture plan:** practice/lecture-plan.md (<M> min over <D> days)}}
+
+{{ONLY WITH MORE THAN ONE DAY LEFT, ONE LINE PER DAY, THE ROWS OR THE PRACTICE LEFT OUT WHEN THE DAY HAS NONE: **Day N (YYYY-MM-DD, M min):** rows A-B; then <practice paper> (P min)}}
 
 ## Short plan ({{SHORT MINUTES}} min)
 

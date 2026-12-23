@@ -40,6 +40,9 @@ SEC1 = f"""# §1 Widgets
 
 **Depth:** Know cold [D1 p.2]
 
+> **In short:**
+> - **Rule:** {words(3)}
+
 {words(950)}
 
 ### A worked case
@@ -50,7 +53,10 @@ SEC1 = f"""# §1 Widgets
 
 **Depth:** Recognize (inferred: one slide)
 
-{words(100)}
+> **In short:**
+> - **Rule:** {words(3)}
+
+{words(90)}
 <!-- {words(500)} -->
 
 ## 1.3 Loose ends {{#sec-1-loose}}
@@ -72,7 +78,12 @@ SEC2 = f"""# §2 Gadgets
 
 **Depth:** Use
 
-{words(590)}
+{words(4)}
+
+> **In short:**
+> - **Rule:** {words(3)}
+
+{words(325)}
 
 ## 2.2 Old gears {{#sec-2-old}}
 
@@ -85,7 +96,7 @@ BACKBONE = """# Backbone: WID 101 Exam 1
 
 ## §1 Widgets (`sec-1`, file `notes/01-widgets.md`, full)
 
-- Words: 900
+- Words: 550
 
 ## §2 Gadgets (`sec-2`, file `notes/02-gadgets.md`, full)
 
@@ -131,12 +142,12 @@ class NotesSize(unittest.TestCase):
         # §1: the heading words and the intro, 1.1 with its ###, 1.2 (its comment no words), 1.3
         # (its link target and attribute block dropped, its fenced # line counted as text), 1.4.
         self.assertIn(f"§1 Widgets (notes/01-widgets.md): {counted['1']:,} words, "
-                      f"{counted['1'] / 150:.1f} min; ceiling 900", out)
+                      f"{counted['1'] / 150:.1f} min; ceiling 550", out)
         nest = ns.count_words(SEC1[SEC1.index("## 1.1"):SEC1.index("## 1.2")])
         self.assertGreater(nest, 990)  # the ### part counts toward 1.1
-        self.assertIn(f"  over its cap: sec-1-nest, Know cold, {nest:,} words, cap 900 "
-                      f"({round(100 * (nest - 900) / 900)}% over)", out)
-        self.assertNotIn("sec-1-labels", out)  # 104 words, under Recognize's 150: the comment isn't read
+        self.assertIn(f"  over its cap: sec-1-nest, Know cold, {nest:,} words, cap 550 "
+                      f"({round(100 * (nest - 550) / 550)}% over)", out)
+        self.assertNotIn("sec-1-labels", out)  # 104 words, under Recognize's 120: the comment isn't read
         self.assertIn("  cap unknown: sec-1-loose (no Depth line), ", out)
         self.assertNotIn("sec-1-must-know", out)
         # The ceiling holds the capped subsections' words: the title, the intro and the Must-know
@@ -144,9 +155,9 @@ class NotesSize(unittest.TestCase):
         capped = sum(ns.count_words(SEC1[SEC1.index(a):SEC1.index(b)])
                      for a, b in (("## 1.1", "## 1.2"), ("## 1.2", "## 1.3"), ("## 1.3", "## 1.4")))
         self.assertLess(capped, counted["1"])
-        self.assertIn(f"  over its ceiling: {capped:,} words in its capped subsections, ceiling 900 "
-                      f"({round(100 * (capped - 900) / 900)}% over)", out)
-        # §2: 2.1 under Use's 600, 2.2 under Not on <exam>'s 150, the section under 1,200.
+        self.assertIn(f"  over its ceiling: {capped:,} words in its capped subsections, ceiling 550 "
+                      f"({round(100 * (capped - 550) / 550)}% over)", out)
+        # §2: 2.1 under Use's 350, 2.2 under Not on <exam>'s 150, the section under 1,200.
         self.assertIn(f"§2 Gadgets (notes/02-gadgets.md): {counted['2']:,} words", out)
         self.assertNotIn("sec-2-", out)
         total = counted["1"] + counted["2"]
@@ -154,7 +165,7 @@ class NotesSize(unittest.TestCase):
                       f"Notes: 10 minutes of reading: {total / 150 - 10:.1f} min over", out)
 
     def test_the_ceiling_counts_the_capped_subsections(self):
-        # Two Recognize subsections of 140 words each sit under a 300-word ceiling (03-backbone sums
+        # Two Recognize subsections of 110 words each sit under a 240-word ceiling (03-backbone sums
         # the caps); the title, a 20-word intro and a 60-word Must-know list don't count toward it.
         self.write("notes/03-sprockets.md", f"""# §3 Sprockets
 
@@ -164,27 +175,27 @@ class NotesSize(unittest.TestCase):
 
 **Depth:** Recognize
 
-{words(137)}
+{words(107)}
 
 ## 3.2 Pitch {{#sec-3-pitch}}
 
 **Depth:** Recognize
 
-{words(137)}
+{words(107)}
 
 ## 3.3 Must know {{#sec-3-must-know}}
 
 - {words(60)}
 """)
-        self.write("_build/backbone.md", BACKBONE + "\n## §3 Sprockets (`sec-3`, file `notes/03-sprockets.md`, full)\n\n- Words: 300\n")
+        self.write("_build/backbone.md", BACKBONE + "\n## §3 Sprockets (`sec-3`, file `notes/03-sprockets.md`, full)\n\n- Words: 240\n")
         rc, out, _ = self.run_it("--section", "3")
         self.assertEqual(rc, 0)
         sec = out.split("§3 Sprockets", 1)[1]
         self.assertNotIn("over its cap", sec)
         self.assertNotIn("over its ceiling", sec)
         whole = load("notes_size").count_words(open(os.path.join(self.root, "notes/03-sprockets.md")).read())
-        self.assertGreater(whole, 300)  # the section's whole-file words still print, as its reading time
-        self.assertIn(f"(notes/03-sprockets.md): {whole:,} words, {whole / 150:.1f} min; ceiling 300", out)
+        self.assertGreater(whole, 240)  # the section's whole-file words still print, as its reading time
+        self.assertIn(f"(notes/03-sprockets.md): {whole:,} words, {whole / 150:.1f} min; ceiling 240", out)
 
     def test_a_not_on_subsection_is_no_part_of_the_ceiling(self):
         # 04-write keeps a Not on <exam> subsection uncut (FB-121), so it sits outside the ceiling,
@@ -195,7 +206,7 @@ class NotesSize(unittest.TestCase):
 
 **Depth:** Use
 
-{words(590)}
+{words(340)}
 
 ## 4.2 Old spokes {{#sec-4-old}}
 
@@ -203,7 +214,7 @@ class NotesSize(unittest.TestCase):
 
 {words(500)}
 """)
-        self.write("_build/backbone.md", BACKBONE + "\n## §4 Cogs (`sec-4`, file `notes/04-cogs.md`, full)\n\n- Words: 600\n")
+        self.write("_build/backbone.md", BACKBONE + "\n## §4 Cogs (`sec-4`, file `notes/04-cogs.md`, full)\n\n- Words: 350\n")
         rc, out, _ = self.run_it("--section", "4")
         self.assertEqual(rc, 0)
         self.assertNotIn("over its ceiling", out)
@@ -224,10 +235,26 @@ class NotesSize(unittest.TestCase):
                 _, subs = ns.parse(f"# §1 Widgets\n\n## 1.1 Pegs {{#sec-1-pegs}}\n\n{line}\n\n{words(5)}\n")
                 self.assertEqual(subs[0]["label"], label)
 
+    def test_a_missing_box_and_a_box_before_its_small_case_are_named(self):
+        _, out, _ = self.run_it()
+        self.assertIn("  box first: sec-1-nest, Know cold: ", out)
+        self.assertNotIn("box first: sec-1-labels", out)  # a Recognize subsection has no small case
+        self.assertIn("  no box: sec-1-loose ", out)
+        self.assertNotIn("sec-2-gears", out)
+        for clean in ("no box: sec-1-must-know", "no box: sec-2-old"):
+            self.assertNotIn(clean, out)
+        ns = load("notes_size")
+        box = "> **In short:**\n> | n | sum |\n> | --- | --- |\n> | 3 | 6 |\n"
+        for body, want in ((f"**Depth:** Use\n\n{box}", "first"), (f"**Depth:** Use\n\nA case.\n\n{box}", "after"),
+                           (f"**Depth:** Use\n\n<!-- FIG fig-1-peg: three pegs -->\n\n{box}", "after"),
+                           ("**Depth:** Use\n\nA case.\n", None)):
+            with self.subTest(body):
+                self.assertEqual(ns.parse(f"## 1.1 Pegs {{#sec-1-pegs}}\n\n{body}")[1][0]["box"], want)
+
     def test_each_cap_by_label(self):
         ns = load("notes_size")
-        self.assertEqual(ns.CAPS, {"Know cold": 900, "Use": 600, "Recognize": 150, "Not on <exam>": 150})
-        self.write("notes/02-gadgets.md", SEC2.replace(words(590), words(700)).replace(words(140), words(300)))
+        self.assertEqual(ns.CAPS, {"Know cold": 550, "Use": 350, "Recognize": 120, "Not on <exam>": 150})
+        self.write("notes/02-gadgets.md", SEC2.replace(words(325), words(700)).replace(words(140), words(300)))
         rc, out, _ = self.run_it()
         self.assertEqual(rc, 0)
         self.assertIn("  over its cap: sec-2-gears, Use, ", out)

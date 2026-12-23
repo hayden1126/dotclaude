@@ -329,10 +329,10 @@ class Refuses(unittest.TestCase):
         self.fails(lambda d: pick(d, 0, 0, 1).pop("differs"),
                    "topics[0].ideas[0].picks[1].differs: missing (write [] for none)", problems=1)
 
-    def test_explain_label_outside_the_six(self):
+    def test_explain_label_outside_the_list(self):
         self.fails(lambda d: pick(d, 0, 1, 0)["explain"].append({"label": "Hint", "text": "x"}),
-                   "topics[0].ideas[1].picks[0].explain[3].label: 'Hint' isn't one of Rule, Why, Steps, "
-                   "Example, Trap, Answer form", problems=1)
+                   "topics[0].ideas[1].picks[0].explain[3].label: 'Hint' isn't one of Rule, Letters, Why, Steps, "
+                   "Example, Needs, Gets, Trap, Answer form", problems=1)
 
     def test_explain_out_of_order(self):
         self.fails(lambda d: pick(d, 0, 1, 0)["explain"].reverse(),

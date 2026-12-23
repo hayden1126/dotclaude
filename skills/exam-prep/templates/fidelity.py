@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""Fidelity: each HTML fragment says what its Markdown notes file says, checked by script.
 
-exam-prep template fidelity.py, baseline as of 2026-12-11; changes only via `12-retro`.
+exam-prep template fidelity.py, baseline as of 2026-12-22; changes only via `12-retro`.
 Copy it to _build/verify/fidelity.py; it needs no filling. Run from the hub root:
 
   python3 -I _build/verify/fidelity.py --self-test   first: exit 0 only on SELF-TEST OK
@@ -78,9 +78,11 @@ LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]*)\)")
 STEP = re.compile(r"^\s*(?:\*\*)?Step\s+\d+\s*[:.](?:\*\*)?\s*")
 LIST = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 WEX = re.compile(r"^\s*\*\*Worked example\s+(\d+(?:\.\d+)*)\s*:\s*")
-LABEL = re.compile(r"^\s*\*\*(Pitfall|Not on [^*:]+|Unverified|Background)\s*:\s*\*\*")
+LABEL = re.compile(r"^\s*\*\*(Pitfall|Not on [^*:]+|Unverified|Under review|Not written yet|Background)\s*:\s*\*\*")
 CONNECTS = re.compile(r"^\s*\*\*(How it['’]s tested|Connects to|Depth)\s*:\s*\*\*")
-WARN = ("Pitfall", "Not on", "Unverified")
+WARN = ("Pitfall", "Not on", "Unverified", "Under review", "Not written yet")
+# What a citation wrapped over a line break puts between its words: the break and any quote marks.
+WRAP = re.compile(r"\s*\n(?:[ \t]*>)*[ \t]*")
 # A subsection's Depth line that cuts it, read as text with its whitespace normalised: the same
 # pattern as assemble.py, the chassis and verify_page.mjs, so `**Depth:**Not on` (no space) cuts
 # nothing, and a Depth line inside a `>` callout is no subsection's Depth line.
@@ -186,6 +188,8 @@ def read_md(md, ids):
     # wherever the line sits), and each .rv on a worked example or Pitfall with its subsection.
     sub, cut, rv_at = None, set(), []
     cite = cite_pattern(ids)
+    # A citation wrapped over a line reads as one; a blank line ends it.
+    md = cite.sub(lambda m: m.group(0) if re.search(r"\n[ \t>]*\n", m.group(0)) else WRAP.sub(" ", m.group(0)), md)
     for raw in md.split("\n"):
         q = QUOTE.match(raw)
         body = raw[q.end():] if q else raw
@@ -210,11 +214,13 @@ def read_md(md, ids):
             ids, rv = attrs(block)
             if rv:
                 doc.misplaced.append(label)
-            title = words(LINK.sub(r"\1", text))
+            cited = [" ".join(c.group(1).split()) for c in cite.finditer(text)]
+            title = words(LINK.sub(r"\1", cite.sub(" ", text)))
             level = len(h.group(1)) + 1
             m = H1.match(body)
             label = ids[0] if ids else (f"sec-{m.group(1)}" if m else label)
             doc.headings.append(((level, ids[0] if ids else "", title), label))
+            doc.cites += [(c, label) for c in cited]
             if level <= 3:
                 sub = (len(doc.headings), label) if level == 3 else None
             item = False

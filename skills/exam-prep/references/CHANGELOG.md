@@ -1,6 +1,6 @@
 # Changelog
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 One entry per round, oldest first, each written by that round's retro. A hub's copies of the
 templates carry the `Baseline as of` date they were copied at; `11-next-exam` compares it with the
@@ -1001,3 +1001,74 @@ evidence ids.
   O2.C24, O2.C28 to O2.C32, O2.G16, O1 (skill-fixes)); K88 new and `open` (after a pilot, publish
   each unit as it passes review, held out of FB-127) (O2.C26); K89 new and `open` (old material
   checked against a revised file when a later exam brings it back) (round 4 review).
+
+## Round 5 (2026-12-22)
+
+- **Files:** `SKILL.md`, `references/CHANGELOG.md`, `references/backlog.md`, `references/feedback-log.md`,
+  `references/lessons.md`, `templates/CHASSIS.md`, `templates/CONVERT.md`, `templates/MOCK.md`,
+  `templates/PLAN.md.tmpl`, `templates/STYLE.md`, `templates/WATCH.md`,
+  `templates/agent-briefs.md`, `templates/backbone.md.tmpl`, `templates/cheatsheet.html`,
+  `templates/compare-notes.py`, `templates/cram-order.md.tmpl`, `templates/fidelity.py`,
+  `templates/notes-chassis.html`,
+  `templates/verify-examples.py`, `workflows/00-intake.md`, `workflows/01-ingest.md`, `workflows/03-backbone.md`,
+  `workflows/04-write.md`, `workflows/05-verify.md`, `workflows/06-site.md`,
+  `workflows/07-cheatsheet.md`, `workflows/08-practice.md`, `workflows/09-tutor.md`,
+  `workflows/10-polish.md`, `workflows/11-next-exam.md`, each baseline 2026-12-22;
+  `templates/chassis-shots/`, regenerated;
+  `scripts/assemble.py`, `scripts/cram_check.py`, `scripts/fix_annots.js`,
+  `scripts/mock_leak.py`, `scripts/notes_size.py`, `scripts/render_pdf.sh`,
+  `scripts/verify_page.mjs`, `scripts/videos.py`, which carry no date (`scripts/fix_annots.js`
+  new). Outside the skill, under `tests/exam_prep/`: the sample hub's §1 and
+  chassis (`fixtures/site/`), `test_assemble.py`, `test_cram_check.py`, `test_ingest_scripts.py`, `test_mock_leak.py`,
+  `test_notes_size.py`, `test_own_page_flow.py`, `test_verify_notes_templates.py`, `test_verify_page.py`,
+  `test_videos.py`.
+- **Changes:** every one is for a new hub or a reopened one; a hub mid-exam keeps its copies.
+  - FB-094, S34, S6, S18: a subsection teaches its idea once, small case first: the problem, a case
+    counted by hand and drawn, a walk-through that says where each number comes from, the formula
+    built from it, then the concise box, How it's tested and the worked example. The box used to
+    open the subsection. It may now be a table, a Rule line or both, with new labels Letters, Needs
+    and Gets, and Trap may repeat. `notes_size.py` reports a box with nothing before it, and
+    `04-write` step 4.7 sends that subsection back; a page still builds with it (FB-015). The
+    backbone names each subsection's small case (`Small cases:`), and `03-backbone` step 7 gives
+    its counts a `value-` section of the checker (P.O, P.O2, P1.C1, P1.C11, P1.C15, P1.C19, P1.C24,
+    Q2.C2, Q2.C20, Q1.C6, Q1.C10).
+  - FB-096, S35: the word caps are 550 (Know cold), 350 (Use) and 120 (Recognize), where 900, 600
+    and 150 left the notes too long (P.O, Q2.C2).
+  - FB-078, S21: a Must-know line says what to be able to do and never restates the rule (P1.C1).
+  - FB-127: the notes' form counts as a format the student hasn't seen, so a pilot of it is asked
+    about and listed first, until the profile's `Notes form (S34)` line (P.O2).
+  - FB-032, new: intake asks what the student already knows, for PLAN.md's `Knows:` line (P1.C10,
+    Q1.C4, Q1.C5, Q2.C18, Q2.C23).
+  - FB-200, new: the tutor's "Teach me a topic" (P1.C2, P1.C10 to P1.C16, P1.C26, Q1.C1 to Q1.C12,
+    Q1.C21, Q2.C16, Q2.C17, Q2.C25, Q2.C26).
+  - FB-201, new: a day plan in the cram order, checked by `cram_check.py`, written by the build and
+    by each opening of the cram night (P1.C8, Q2.C12).
+  - FB-184, new: the rail of a page several exams share names the exam that added each run of
+    sections (P1.C6).
+  - FB-135, FB-136, FB-140, FB-146: the sheet has no fill target, starts from the exam's question
+    types, and keeps no blank box for handwriting. With no mock pending, space a cut frees goes to a
+    question type that lacks an item, else to a larger body (Q.O, Q2.C1, Q1.C32 to Q1.C40, Q2.C10,
+    Q2.C29).
+  - FB-108: reviewed fixes may go in with one writer per file, in parallel, while no mock is untaken (P1 (section 2), Q2
+    (section 2)).
+  - FB-118: STATUS records the sharing the publish result reports (P1.G10, Q2.G7).
+  - L52: what to do when a safety classifier stops the work more than once (Q2.C6, Q2.C7, Q2.G2).
+  - S10: `assemble.py` refuses a plain-text subscript (`x_i`) outside code and math (P.O2).
+  - `compare-notes.py` requires a worked example's Result to be the checker's as pasted, and within an
+    example only that can fail. Any other value the checker doesn't print is a CHECK line, which
+    `05-verify` step 2 settles, and a value left out is a WARN. The section reviewer compares each
+    step and table cell with the checker's (P1.G2, Q2.G9).
+  - `fidelity.py` reads a citation wrapped over a line or in a heading, and the banner labels
+    `Under review` and `Not written yet` (P1.G3).
+  - `mock_leak.py` reads citation ids from MANIFEST.md, so one with no digit counts (Q2.G10).
+  - `assemble.py` refuses `</script` in a script file it inlines (Q2.G8).
+  - `render_pdf.sh` stops, naming the repair (`scripts/fix_annots.js`, new), on a PDF page poppler
+    can't open, where it used to exit 0 with an empty page (P1.G1).
+  - `verify_page.mjs` takes its `-top` shot at the page's top. The pinned figure check used to leave
+    the page at a figure link, so no shot showed the title (found in this round's review).
+  - `11-next-exam` step 5.2 recopies `fidelity.py` and `compare_notes.py` too, and `01-ingest` lists a course
+    folder page by page and records the printed slide numbers (P1.G4, P1.G6, P1.G7, Q2.G11).
+- **Retired:** none (K05's part of S7 was a trial with no id of its own).
+- **Backlog:** K04 `kept (round 5)`; K05 `dropped (round 5)`, its text out of S7, the Write brief,
+  `07-cheatsheet`
+  step 3, the sheet template's comment and `compare-notes.py`; K06 stays `open`.

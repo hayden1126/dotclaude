@@ -647,6 +647,16 @@ class HubQuestions(unittest.TestCase):
         self.assertEqual((rc, err), (1, ""), out)
         self.assertIn(f"3 numbers in the same order match {sol}:2", out)
 
+    def test_a_citation_whose_code_has_no_digit_is_no_text(self):
+        # Slide numbers of three citations in a row read as three copied numbers once.
+        self.write("MANIFEST.md", HUB_HEAD + "| HW1 | `sources/hw1.pdf` | 1 | in | no | | yes | |\n"
+                                             "| ALPHA | `sources/alpha.html` | 90 | in | no | | n/a | |\n")
+        self.write("_build/extract/hw1.md", "### [HW1 Q1a] Round\nPages: [HW1 p.1]\n\"Units of 31, 47 and 83.\"\n")
+        page = "| a [ALPHA #/31] | b [alpha #/47] | c [ALPHA #/83] |\n"
+        rc, out, err = self.hub(page_text=page)
+        self.assertEqual((rc, err), (0, ""), out)
+        self.assertEqual(self.hub(page_text=page.replace("ALPHA", "BETA").replace("alpha", "BETA"))[0], 1)
+
     def test_an_attempted_sets_files_are_not_read_and_none_unattempted_passes(self):
         rows = ("| HW1 | `sources/hw1.pdf` | 1 | in | {} | | yes | |\n"
                 "| HW2 | `sources/hw2.pdf` | 1 | in | {} | | yes | |\n"

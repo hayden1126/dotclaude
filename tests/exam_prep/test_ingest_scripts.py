@@ -272,6 +272,26 @@ class RenderPdf(unittest.TestCase):
         self.assertIn("D1: pages 1-3 of 3 rendered at 100 dpi", r.stdout)
         self.assertIn("D1: 1 thin pages (under 200 characters; view their images): 2", r.stdout)
 
+    def test_a_page_poppler_cant_open_stops_with_its_repair(self):
+        # poppler draws such a page empty and exits 0, so it once passed as a thin page.
+        with open(self.pdf, "rb") as f:
+            data = f.read()
+        bad = os.path.join(self.tmp.name, "saved.pdf")
+        with open(bad, "wb") as f:
+            f.write(data.replace(b"/Type /Page /Parent", b"/Type /Page /Annots 3 0 R /Parent"))
+        r = self.run_script(bad, "D1")
+        self.assertEqual((r.returncode, r.stdout), (3, ""), r.stderr)
+        self.assertIn("nothing was rendered", r.stderr)
+        self.assertIn("fix_annots.js", r.stderr)
+        self.assertFalse(os.path.exists(self.path("pages")))
+        if not shutil.which("mutool"):
+            self.skipTest("no mutool: the repair not run")
+        fixed = os.path.join(self.tmp.name, "repaired.pdf")
+        subprocess.run(["mutool", "run", os.path.join(SCRIPTS, "fix_annots.js"), bad, fixed], check=True, capture_output=True)
+        r = self.run_script(fixed, "D1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("D1: 1 thin pages", r.stdout)
+
     def test_no_temp_files_are_left(self):
         self.assertEqual(self.run_script(self.pdf, "D1").returncode, 0)
         for sub in ("pages", "text"):

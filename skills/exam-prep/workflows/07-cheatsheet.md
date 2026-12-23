@@ -1,6 +1,6 @@
 # 07 Cheat sheet
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 The sheet the student may bring into the exam: one HTML document printed to PDF, built only when
 the exam rules allow it (FB-130). It condenses the verified notes, organized by task, the way the
@@ -40,7 +40,9 @@ Review view instead ("Tag the review" below).
 
 1. Outline the blocks in `_build/sheet-outline.md`, by task, not by lecture: what the student
    does in a question (trace this, compute that, justify a label, prove), each block under its
-   topic (FB-141), one line per item. Split them across the sides.
+   topic (FB-141), one line per item. Start from the exam's question types (the How it's tested
+   table), what each one needs in the exam, and stop there: there is no target for filling the page
+   (FB-136). Split the blocks across the sides.
 2. Scan for gaps twice, in order (FB-136). Load the delegation skill first, and spawn from
    `<skill>/templates/agent-briefs.md`, section "Sheet gap scan", unnamed, its `{{EXTRACT FILES}}`
    slot filled with each question set's extract under `_build/extract/`, which holds no answer
@@ -51,13 +53,16 @@ Review view instead ("Tag the review" below).
      cons, a worked pattern per type), over the outline as it now stands, so it adds to the first
      pass's picks instead of repeating them. Pick again.
 3. Picking: nothing a MANIFEST.md topic cut takes out (what its backbone Conventions line says stays
-   is in), and nothing under a `Not on <exam>` banner, goes on a sheet. Every item must help cold.
-   It states its purpose first, and a number says what it is for (FB-135). Nothing points into the
+   is in), and nothing under a `Not on <exam>` banner, goes on a sheet. Every item must help cold (FB-135): it
+   states its purpose first, a number says what it is for, a template is complete enough to copy
+   out, and each column header and short word reads without the notes. No blank box or lines for
+   handwriting, unless the student asks: a gap gets printed content or nothing. Nothing points into the
    notes: the student can't open them (FB-134). When the exam asks for proofs, a proof-techniques
    block goes in (FB-079). Log each suggestion you reject, and why, in `_build/logs/sheet-gaps.md`.
 4. The figure pass (FB-145), over the outline as picked: for each block, would a drawn figure settle what
    its text leaves the student to work out cold: a direction (which way an arrow, a shift or an
-   update goes), a shape (a curve, a tree, a region), which cells or entries a formula uses? List
+   update goes), a shape (a curve, a tree, a region), which
+   cells or entries a formula uses, a choice between methods (a flow or a table)? List
    each such block in the outline with the figure it gets, drawn from the notes' figures or the
    checker's output, never a new value of your own. When the figure says all its text said, the
    figure replaces the block and the text goes: the sheet never carries both.
@@ -98,9 +103,7 @@ sheet, delete side 2's `.page`. Write the blocks in these classes only (FB-139):
 - Every topic block takes one layout (FB-147): the parts that apply, and only those, in this
   order, each opened by its label as a `.hd` lead-in: **Formulas** (one per line), **Rules**,
   **Steps** (numbered), **Traps** (red, `.tr`), **Answer forms** (each named by the question it
-  answers). The template's opening comment holds an example block. A block whose Steps copy a
-  notes recipe keeps the recipe's step count and numbering, so step 3 on the sheet is step 3 in the
-  notes and their worked examples (K05, on trial).
+  answers). The template's opening comment holds an example block.
 - Values come from `examples.out.md` or the notes, never from your own arithmetic (hard rule 3).
 - End the last side with a symbol legend for every symbol and abbreviation the sheet uses
   (FB-139).
@@ -111,7 +114,7 @@ sheet, delete side 2's `.page`. Write the blocks in these classes only (FB-139):
   sheet's bottom right corner), one line per topic block: its name as its band shows it, then its
   side and column (`Sums 1B`, `Walks 2A`), in the order the student would look them up. It is the
   sheet's own map (FB-141): the student finds a block from the sheet in hand, so the cram order
-  carries no map of the sheet. Write it once step 4's fill has settled, and correct it after every
+  carries no map of the sheet. Write it once step 4's fit has settled, and correct it after every
   block moved between columns or sides; step 4.3's page images check each line against where the
   block printed.
 - Name and id: never printed (FB-132). When the rules say the sheet is collected with a name,
@@ -141,10 +144,10 @@ From the hub root, once per sheet:
 3. `pdftoppm -r 100 -png cheatsheet/<name>.pdf _build/shots/sheet-<name>` and look at both pages:
    an orphaned heading, a gap under a table, a cramped table, a figure that lost its labels, an
    axis with none, and an index line naming a side or column its block didn't print in.
-4. Fill, aiming for each side's content to end in its last column, 0.84 to 0.96 of the way down.
-   `--fs` sets both sides at once, so: lower it while any side clips; then move blocks from the
-   fuller side to the emptier one; raise it, in steps of 0.1 to 0.3 pt, only while every side
-   has room. At the floor, cut wording instead: the floor is a floor, not the body size
+4. Fit: each side's content ends in its last column, at most 0.96 of the way down. Room left over
+   goes to a larger body, never to an item no question type needs (FB-136). `--fs` sets both
+   sides at once, so: lower it while any side clips; then move blocks from the fuller side to the
+   emptier one; raise it, in steps of 0.1 to 0.3 pt, only while every side has room. At the floor, cut wording instead: the floor is a floor, not the body size
    (FB-131). Rerun 1 to 3 after every change.
 
 ## Step 5: Audit
@@ -183,7 +186,7 @@ Apply the findings as
   present, the session asks once the stage has ended and its `Build running` line is out; in the
   build, `08-practice` step 8's opening asks it. A cut is a change to a shipped sheet ("After
   shipping"), the index corrected with it, and the room it frees goes to the final sheet's
-  items while a mock is pending; else to an addition, as "After shipping" says. Log the answer, the blocks cut or `none cut`, and take the STATUS line out.
+  items while a mock is pending; else as "After shipping" says. Log the answer, the blocks cut or `none cut`, and take the STATUS line out.
 - Publish the mock sheet (or the only sheet) privately with the Artifact tool, as `06-site` step
   6 does, and put its URL in STATUS. A LaTeX sheet isn't published: the student has it.
 - Give the print settings in the report: color or grayscale as the profile says, 100% scale with
@@ -196,7 +199,7 @@ Apply the findings as
 ## The final sheet (after the mock attempt)
 
 `08-practice` runs this once the student has taken the mock. The mock sheet held no room back
-when it was built: it fills like any sheet. So the final sheet makes room for its items. With every
+when it was built. So the final sheet makes room for its items. With every
 untaken mock declined (`08-practice` step 8, "A mock declined", STATUS's `Mocks declined:` line, FB-195),
 the mock sheet is the exam sheet, and this section runs only once the student, told which untaken
 mock parts the held items would spoil, says to add them.
@@ -227,8 +230,9 @@ mock parts the held items would spoil, says to add them.
   A fix to a fact goes into both sheets; an addition the mock prompted goes into the final sheet
   only (FB-133).
 - Space a later scope cut frees stays blank for the final sheet's items while a mock is pending.
-  With none pending (`Mocks: none`, or every mock taken), there is no final sheet to come: the
-  space is refilled as an addition through the list above. Either way, check which sections it
+  With none pending (`Mocks: none`, or every mock taken), there is no final sheet to come: an
+  item a question type still lacks takes the space, as an addition through the list above; with none,
+  a larger body does (step 4.4). Either way, check which sections it
   would help, list them in STATUS, and ask the student when they are next here (FB-140).
 
 ## Tag the review (no sheet allowed)
@@ -281,8 +285,8 @@ them on PLAN.md's line and the view rebuilt from item 2 here (more minutes tag m
    Must-know list and all), nor any block of a subsection whose Depth line reads `Not on <exam>`
    (the view leaves it out whole too): `assemble.py` refuses
    each. Must-know lists and concise boxes are otherwise always in the view, untagged, and count toward
-   the budget before any tag does. No text is added: a subsection with no worked example or pitfall shows only through
-   its Must-know line.
+   the budget before any tag does. No text is added: a subsection with no worked example or pitfall shows only
+   through its box and its Must-know line.
 3. **The fragments.** Make the same edit in each `_build/frag/sec<N>.html`, class `rv` on the
    block as CONVERT.md maps it (or have the section converted again, `06-site` step 3), then
    `06-site` step 3's `fidelity.py`, which compares the marker like an id.

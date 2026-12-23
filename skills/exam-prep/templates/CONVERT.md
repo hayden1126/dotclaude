@@ -1,6 +1,6 @@
 # CONVERT: Markdown notes to an HTML fragment
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 A hub keeps a copy in `_build/CONVERT.md`. Every converter follows it exactly, and reads
 `_build/STYLE.md` too: S11 (figures), S12 (links) and S13 (keep the chassis look) bind every
@@ -59,23 +59,30 @@ this one section: a figure placed outside it shifts every later section's accent
 
 ## The concise box
 
-Each subsection's Markdown opens with its concise box (FB-094): a blockquote right under the `##` heading
-(after the Depth line, when there is one), headed `> **In short:**`, then one bullet per label that
-applies, from **Rule**, **Why**, **Steps**, **Example**, **Trap** and **Answer form**, in that order,
-each once, one or two sentences each:
+Each subsection but the Must-know list and a `Not on <exam>` one has one concise box (S34, FB-094), after the text that builds
+its rule: a blockquote headed `> **In short:**`, holding a table or a **Rule** bullet, or both, the
+table first, then one bullet per label that applies, from **Rule**, **Letters**, **Why**,
+**Steps**, **Needs**, **Gets**, **Trap** and **Answer form**, in that order, each once but Trap,
+which may repeat:
 
 ```markdown
 > **In short:**
-> - **Rule:** the first n integers sum to \(\frac{n(n+1)}{2}\).
-> - **Trap:** a range from a to b has \(b - a + 1\) terms.
+> | Range | Sum |
+> | --- | --- |
+> | 1 to n | \(\frac{n(n+1)}{2}\) |
+>
+> - **Letters:** n: the last integer of the range.
+> - **Trap:** a range from a to b has \(b - a + 1\) terms: 3 to 7 has 5.
 ```
 
 It becomes, in the same place, directly inside the section:
 
 ```html
-<div class="concise"><ul>
-  <li><strong>Rule:</strong> the first n integers sum to \(\frac{n(n+1)}{2}\).</li>
-  <li><strong>Trap:</strong> a range from a to b has \(b - a + 1\) terms.</li>
+<div class="concise">
+<div class="tbl-wrap"><table>...</table></div>
+<ul>
+  <li><strong>Letters:</strong> n: the last integer of the range.</li>
+  <li><strong>Trap:</strong> a range from a to b has \(b - a + 1\) terms: 3 to 7 has 5.</li>
 </ul></div>
 ```
 
@@ -83,7 +90,8 @@ The "In short" heading is dropped (the box's look says it); each item opens with
 colon in `<strong>`, and its text keeps its links, citations, code and math. One box a subsection,
 never before the section's first `h3`, never inside another block, no class `rv` on it (the Review
 view shows every box). `assemble.py` refuses a box anywhere else, one holding anything but that
-one list, an item that opens with no label or another word, and a label repeated or out of order.
+table and that list, one with neither a table nor a Rule, an item that opens with no label or
+another word, and a label out of order or, Trap aside, repeated.
 
 ## Callouts (a few per subsection at most)
 
@@ -114,7 +122,8 @@ one list, an item that opens with no label or another word, and a label repeated
   `_build/CHASSIS.md` lacks `offexam` writes the banner as plain `callout warn`, or first recopies
   the chassis (`11-next-exam` step 5's template reconcile).
 - `> **Unverified:** ...` (material added at the student's request without extract or review,
-  FB-013): `<div class="callout warn"><div class="lab">Unverified</div> ... </div>`.
+  FB-013): `<div class="callout warn"><div class="lab">Unverified</div> ... </div>`. A build that stops
+  partway marks a section `> **Under review:** ...` or `> **Not written yet:** ...` the same way.
 - `> **Background:** ...` (a derivation no practice question asks for, with that evidence, S20):
   `<div class="callout"><div class="lab">Background</div> ... </div>`, the whole quote inside.
 - **`.rv`, the Review view's marker.** A worked example or a Pitfall the notes tag for the Review
@@ -158,7 +167,10 @@ one list, an item that opens with no label or another word, and a label repeated
 - Inline `\( ... \)`, display `\[ ... \]`. Keep the Markdown's LaTeX exactly.
 - Plain-text math the Markdown left outside math mode (`n^2`, `O(n^(d+1))`, `e^(-x/T)`) becomes
   `\(n^2\)`, `\(O(n^{d+1})\)`, `\(e^{-x/T}\)`. Use `\le`, `\ge`, `\neq`, `\Rightarrow`, `\alpha`,
-  `\infty` and the like.
+  `\infty` and the like. A subscript too: `x_i` becomes `\(x_i\)`, in a figure's text
+  `x<tspan class="sm" dy="3">i</tspan>`, any text after it opening `<tspan dy="-3">` to come back
+  up; a name the course spells that way is `<code>`, in a figure `<text class="mono">`.
+  `assemble.py` refuses a plain one.
 - A real hyphen-minus `-` inside math, never `−`.
 - A literal dollar sign stays as it is (`$10`): MathJax reads only `\( \)` and `\[ \]` here (L15).
 - Names in a trace (states, nodes, variables, table rows) stay `<code>`, not math.

@@ -1,6 +1,6 @@
 # Agent briefs
 
-Baseline as of 2026-12-14; changes only via `12-retro`.
+Baseline as of 2026-12-22; changes only via `12-retro`.
 
 One brief per role the pipeline spawns. Fill the `{{...}}` slots per agent and keep the rest as
 written. Each brief follows the delegation skill's shape (purpose, end state, scope, hard
@@ -232,11 +232,15 @@ alone, so it must be correct, cover what the exam tests, and make the ideas easy
   its parts when there is one; an answers page's block in its answers file's home, the one set's
   file when that file solves one set, `<doc id in lower case>.md` when it solves several, the
   file beside its own extract for a doc holding its own key; or "none": drop this item}}, and {{EXAMPLES: the
-  parts of {{ROOT}}/_build/verify/examples.out.md your worked examples use}}.
+    parts of {{ROOT}}/_build/verify/examples.out.md your worked examples and small cases use}}.
 - {{PATTERNS, on a hub `11-next-exam` reopened, when the tutor log has them: Where this student
   stalled before, from the tutor log's ## Patterns, quoted: {{LINES}}. This is evidence from one
   past exam, never an exam-format claim (FB-182): write so a reader doesn't stall there, and never say the
   exam will ask it.}}
+- What the student knows (PLAN.md's `Knows:` line): {{KNOWS: the line, or "not asked": drop this
+  item}}. Compare a new idea to one of these where the comparison is exact, and say where it stops
+  holding. Before the first code in a language that isn't on it, one short table says what each construct
+  the section uses does.
 - Out of scope: every other section's file, the backbone, and every file MANIFEST.md marks
   `reserved` ({{RESERVED FILES}}). Never open a file under practice/ whose name ends in -key.md.
 
@@ -250,17 +254,15 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   `- a) **<member>:** ... {#set-<set>-a}`. A set placed elsewhere is linked, never lettered again.
 - A worked example the backbone lists, as one blockquote: `> **Worked example {{N}}.K: <title>**
   {#<id>}` on one line, then `> Setup: ...`, `> Step 1: ...`, `> **Result:** ...`, and last
-  `> **Conclusion:** ...`, inside the quote (the page folds the whole example). An example that
-  runs a numbered procedure reuses its step numbers, or tags each step with the procedure step
-  it applies (`> Step 2 (recipe step 3): ...`) (K05, a trial). When the exam's answer to what
+  `> **Conclusion:** ...`, inside the quote (the page folds the whole example). When the exam's answer to what
   the example drills is a table (a trace), the steps are that table inside the quote, one
   numbered step per row (`> | Step | <columns> |`), each row the state after that step, before
   the Result line, each row copied as the Numbers line below says, never worked by hand; prose steps stay for
-  derivations and proofs (STYLE S36, K04, a trial). A construction
+  derivations and proofs (STYLE S36, K04). A construction
   outside an example ends with an unquoted `**Conclusion:**` line, after a blank line.
-- Each subsection but the Must-know list ends with `**How it's tested:** <the answer shape>.
-  Practice: [HW1 Q2c], ...`,
-  then any `> **Pitfall:** ...` callouts.
+- Each subsection but the Must-know list has, after its box, `**How it's tested:** <the answer shape>.
+  Practice: [HW1 Q2c], ...`. A classic mistake is a Trap line in the box; one that needs more than
+  a line is a `> **Pitfall:** ...` callout after How it's tested.
 - A derivation only the slides carry, which no practice question asks for (S20): a quote that
   opens `> **Background:** <the evidence, cited: only [D3 p.12] has it; no practice question asks
   for it>`, the derivation inside the same quote.
@@ -268,9 +270,8 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   topic cuts: {{TOPIC CUTS, or "none"}}) stays (FB-121):
   open it with `> **Not on {{EXAM}}:** <where the scope ends, cited>`. Never cut it.
 - Diagram first (STYLE.md S11): {{DIAGRAM-TAUGHT: the backbone marks §{{N}} diagram-taught, so
-  the section leads with its first figure, its marker right after the first subsection's concise
-  box | NOT DIAGRAM-TAUGHT: each figure goes where it teaches}}. The words annotate a figure, and
-  prose that only re-describes one goes. A marker names every axis and part its figure labels.
+  the section leads with its first figure, its marker the first subsection's small case | NOT DIAGRAM-TAUGHT: each figure goes where it teaches}}. The words annotate a figure:
+  the walk-through says how to read it, and prose that only re-describes it goes. A marker names every axis and part its figure labels.
 - A figure the backbone lists for §{{N}} ({{FIGURES: each id, kind and what it shows}}) gets a
   marker where it belongs, on its own line, with no `<` or `>` in its text (`S to A`, not
   `S->A`); it is drawn or placed later. A figure to be drawn (static or step-through):
@@ -288,7 +289,9 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   exam/<slug>:_build/backbone.md`}}.}}
 - Cite every fact from the sources: `[D5 p.23]`, `[D2 #/14]`, `[HW1 Q2c]`. A section of another
   document is cited in brackets too (`[W1 §2.1]`).
-- Numbers: {{CHECKER: copy every trace and computed value from examples.out.md. When a value you
+- Numbers: {{CHECKER: copy every trace and computed value from examples.out.md, and
+  paste each worked example's Result as it stands there, changing nothing (say more, or cite, in the
+  Conclusion). When a value you
   need isn't there, write `TODO-VERIFY: <what to compute, from which inputs>` and go on. Never
   compute one yourself. | NO CHECKER (PLAN.md's Checker line says nothing is computable): take
   every value from a cited source; a step that derives one shows its working, so the reviewers
@@ -305,32 +308,38 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   instructor's memorization or format statement it rests on, cited, or `(inferred: <why>)`. {{FORMAT STATEMENT: the exam-format
   statement's lines on what is memorized and what is provided, quoted from CLAUDE.md with their
   source | NONE: no statement says; mark each label inferred}}.
-- Length (STYLE.md S35): each subsection stays within its depth's word cap, whatever the time
-  the student has: Know cold 900 words (its box, its full explanation and its one worked example when the backbone lists one),
-  Use 600 (its box, then only what the box can't carry, at most one worked example), Recognize
-  150 (its Depth line, its box and its How it's tested line{{DIAGRAM-TAUGHT: , plus its
-  figure}}, no worked example), Not on {{EXAM}} 150; the Must-know list has none. The section's
-  capped subsections (every `##` subsection but the Must-know list and each Not on {{EXAM}} one)
-  stay within its ceiling together, {{WORDS: the backbone's `Words:` line for §{{N}}}} words; the
-  Must-know list and a Not on {{EXAM}} subsection count toward no ceiling. A subsection's words run from its `##` heading to the
-  next heading of that level or higher. Meet a cap by cutting repeats, second examples and background, never a
-  definition, a condition or the tiny instance (S18). The main session measures the file after
-  you report and sends back a section more than 15% over its ceiling or a Know cold, Use or
-  Recognize subsection more than 15% over its cap; a Not on {{EXAM}} subsection over its cap is a
-  note, its material kept (FB-121).
-- Concise box (STYLE.md S34): each subsection but the Must-know list opens, after its Depth line,
-  with its box, then the full explanation, which the box never replaces, but a Recognize
-  subsection is its Depth line, its box and its How it's tested line{{DIAGRAM-TAUGHT: , plus its
-  figure}} (S35):
+- Order (STYLE.md S34, which says what each part holds): each subsection but the Must-know list and a `Not on <exam>` one, after its Depth line, goes problem, small case, walk-through, formula, concise box, How it's
+  tested, worked example, and makes each point once. The small cases are the backbone's:
+  {{SMALL CASES: §{{N}}'s `Small cases:` line, each subsection's case and its figure, table or
+  code}}. A Recognize subsection is its Depth line{{DIAGRAM-TAUGHT: , its figure}}, its box and
+  its How it's tested line, with no small case. The box:
 
   > **In short:**
-  > - **Rule:** <the rule, with its condition>
-  > - **Example:** <the tiny instance, cut to its numbers>
+  > | <what varies> | <the rule, in letters> |
+  > | --- | --- |
+  > | <a method or case> | <its formula> |
+  >
+  > - **Letters:** <each letter the box uses, in words>
+  > - **Trap:** <the condition, and its instance in numbers>
 
-  One `> - **<Label>:**` line per label that applies, from Rule, Why, Steps, Example, Trap and
-  Answer form, in that order, each at most once, one or two sentences each. Concise cuts words,
-  never a step, a condition or the instance (S18). Define every symbol in the box itself, and put
-  nothing in it that the text below doesn't teach.
+  A table or a `> - **Rule:**` line, or both, the table first; then one line per label that
+  applies, from Letters, Why, Steps, Needs, Gets, Trap and Answer form, in that order, each once
+  but Trap, which may repeat. The box defines its own letters, since the Review view shows it
+  alone, and explains nothing the text above it explained.
+- Length (STYLE.md S35): each subsection stays within its depth's word cap, whatever the time
+  the student has: Know cold 550 words, its one worked example included when the backbone lists
+  one; Use 350, at most one worked example; Recognize 120, no worked example; Not on {{EXAM}} 150;
+  the Must-know list has none. FIG markers aren't counted. The section's
+  capped subsections (every `##` subsection but the Must-know list and each Not on {{EXAM}} one)
+  stay within its ceiling together, {{WORDS: the backbone's `Words:` line for §{{N}}}} words. A
+  subsection's words run from its `##` heading to the
+  next heading of that level or higher. Meet a cap by cutting repeats, second examples and
+  background, never a definition, a condition, a step of the walk-through or a derivation (S18):
+  when one of those would have to go, keep it and name the subsection in your summary, so the main
+  session can split it. The main session measures the file after
+  you report and sends back a subsection with no box or with its box first, a section more than 15% over its ceiling or a Know cold, Use or
+  Recognize subsection more than 15% over its cap; a Not on {{EXAM}} subsection over its cap is a
+  note, its material kept (FB-121).
 - Never write a skill rule id, such as (S12) or (FB-123), in the notes: the build refuses an FB
   id in parentheses and a C id right after `CHASSIS`, and only warns on a bare S, L, K or C id,
   `rule (C3)` among them (a course writes a state (S1), a lecture (L3) or the product rule (C3) the
@@ -338,9 +347,10 @@ These are the Markdown forms the page's converter reads (06-site); use them exac
   never sees their names.
 - Names in a trace or a state (nodes, states, variables, table rows) go in backticks in worked
   examples: CONVERT.md keeps them as code, and the notes-to-checker comparison counts a name only
-  in backticks (K67).
-- The last subsection is `## {{N}}.K Must know {#sec-{{N}}-must-know}`: one line per point, each
-  ending with a link into this section, `([§{{N}}.2](#<id>))`. {{FORMAT STATEMENT: Its last two
+  in code (K67), or in math when the checker prints it too.
+- The last subsection is `## {{N}}.K Must know {#sec-{{N}}-must-know}`: one line per
+  subsection, saying what to be able to do, never restating its rule, and ending with its link,
+  `([§{{N}}.2](#<id>))`. {{FORMAT STATEMENT: Its last two
   items are list items like the rest, `- Written from memory: ...` and then `- Provided on the
   exam: ...`, each naming this section's points as the statement sorts them (written as
   paragraphs after the list, the Review view hides them). | NONE: drop this sentence.}}
@@ -365,13 +375,13 @@ ceiling, from `notes_size.py`; each worked example approved for a cut, by its `e
 subsection's approved Depth label, for one with no Depth line}}. {{Add exactly that | Cut exactly that}}, so the reviewed text
 stays as it is otherwise.
 
-- Done means: {{BOX: every listed subsection opens, after its Depth line, with its concise box
-  (Format), and a listed subsection with no Depth line gets one; nothing else changes |
+- Done means: {{BOX: every listed subsection has its concise box (Format) after the text that builds its rule,
+  and a listed subsection with no Depth line gets one; nothing else changes |
   FIGURE: each approved figure's marker is in place (Format), a diagram-taught section's first
-  figure right after its first subsection's box, and prose that only re-describes a new figure is
+  figure in its first subsection, before the box, and prose that only re-describes a new figure is
   trimmed; nothing else changes | LENGTH: each listed subsection is at or under its cap, and
   the section at or under its ceiling, cut by S35's rule (repeats, second examples, background;
-  never a definition, a condition or the tiny instance, S18); each listed subsection with no
+  never a definition, a condition, a step or a derivation, S18); each listed subsection with no
   Depth line gets the approved one; every id, anchor and citation stays but a listed cut
   example's, which goes with it (the main session takes it out of the checker and the
   backbone); a worked example not listed is never cut; a `Not on <exam>` subsection is never cut
@@ -412,7 +422,10 @@ main session checks each finding and applies the fixes.
   its own key; or none),
   {{ROOT}}/_build/backbone.md (§{{N}} and the Conventions block) and
   {{ROOT}}/_build/STYLE.md. {{CHECKER: Every worked example's numbers come from
-  {{ROOT}}/_build/verify/examples.out.md. | NO CHECKER: Nothing in this course is computable, so
+  {{ROOT}}/_build/verify/examples.out.md. Compare each step and table cell of the example with its
+  section there: {{PLAIN TEXT: no script runs, so compare every
+  Result and filled value too. | HTML: a script compares only the Result, so a wrong step is yours
+  to find.}} | NO CHECKER: Nothing in this course is computable, so
   there is no checker output: redo every step of each worked example from its cited sources, and
   report each step that doesn't follow.}}{{REVIEWER-CHECKED: the ids from compare_notes'
   REVIEWER-CHECKED lines, or drop this sentence: These worked examples' values come from no
@@ -428,12 +441,12 @@ main session checks each finding and applies the fixes.
   3. Direction and causation: which condition guarantees which result, which proof needs which
      property; no ambiguous implication.
   4. STYLE: the rest of STYLE.md, S33 among it: each subsection states its depth, citing the
-     instructor's statement or marked inferred with the reason. Each concise box (S34, FB-094) matches
-     the full text below it: nothing in the box that the text doesn't support, no condition the
-     text states dropped from it, and its Example's numbers the text's or the checker's. A
-     Recognize subsection is its Depth line, its box and its How it's tested line, plus its figure
-     in a diagram-taught section (S35): no
-     full text below it is no finding, and its box is checked against its cited source instead. A
+     instructor's statement or marked inferred with the reason. Each subsection goes in S34's order (FB-094): a formula, symbol or term used before the small
+     case that shows it, a number in a walk-through whose origin isn't said, a term of the formula
+     with no derivation, and a point made twice are each a finding. The figure marker's data, the
+     walk-through and the small case's checker section agree. Each concise box states the rule the
+     text above it built, with every condition the text gives, and defines its own letters. A
+     Recognize subsection has no small case, and its box is checked against its cited source. A
      diagram-taught section (the backbone's `Diagram-taught: yes`) leads with its figure (S11, FB-115).
      A skill rule id in the text, such as (S12) or (FB-123), is a finding.
   5. Wording against the official solutions: compare the section's wording with the official
@@ -478,7 +491,8 @@ often than any other. Every line must be true, carry its conditions, and point w
   that section's extract blocks. Report each line that is wrong, overstated, missing a condition,
   or links somewhere that doesn't say it, and each point the section teaches as must-know that
   the condensation leaves out (not for the cram order, whose rows each name one thing on
-  purpose).
+  purpose; for a Must-know list, each subsection with no line, and each line that restates its
+  rule in place of saying what to be able to do, S21).
 - {{SHEET: For the cheat sheet, then list every symbol and abbreviation on the sheet and its
   legend, one line each: the symbol, its meaning, and the sheet line that defines it (or the
   legend's), or `undefined` when none does (STYLE S15). A letter used with two meanings gets a
@@ -542,10 +556,12 @@ checks each finding and applies the fixes.
      table comparing them (S31);
   5. each optional notation that doesn't say when it is required, when it is allowed, and whether
      leaving it out costs marks (S28);
-  6. each concise box (the `> **In short:**` quote under a subsection heading) that doesn't stand
-     alone, read before the text below it: a symbol it doesn't define, a rule without its
-     condition, a step skipped, an Example with no instance. A line too terse to use alone is a
-     finding, as a padded one is (S18, S34).
+    6. each concise box (the `> **In short:**` quote) that doesn't stand alone, as the Review view
+     shows it: a symbol it doesn't define, a rule without its condition, a step skipped, a Trap
+     with no instance. A line too terse to use alone is a finding, as a padded one is (S18, S34);
+  7. each formula, symbol or term that comes before the small case that shows it, each number in a
+     walk-through or a formula you can't trace to the case, and each figure you couldn't read from
+     its description and the walk-through (S34).
 - Then list every symbol and abbreviation your sections use, one line each: the symbol, its
   meaning, and the file and line that defines it, or `undefined` when no line before its first
   use does (S15). A letter used with two meanings gets a line per meaning. This list sits
@@ -814,7 +830,7 @@ picks; the main session merges your file into the page's data.
 - Done means: the topic's intro (W21); for every row of the topic in practice/videos.json its
   thread line (W25), its differs list (W26) and its tested line (W27), every symbol glossed in
   plain words at its first use on the page (W28); and for each notes row whose notes subsection
-  opens with no concise box, its `explain` box (W24).
+  has no concise box, its `explain` box (W24).
 - Artifact path: {{ROOT}}/_build/watch/annot-{{TOPIC}}.json. Write it as you go, row by row.
 - Report: end your reply with the JSON block (status, summary, artifacts, blocked_actions). The
   summary names each symbol clash you found and each row whose notes subsection has no How it's
@@ -851,8 +867,9 @@ UTF-8 JSON, one object:
 - `thread`: one line, what the row picks up from the row before and sets up for the next (W25).
 - `differs`: notation and symbols first, a clashing symbol as the first line; [] when the video
   matches the notes (W26).
-- `explain`: notes rows only, and only when their subsection has no concise box: STYLE S34's
-  labels, in its order, each at most once, every symbol defined in the box (W24).
+- `explain`: notes rows only, and only when their subsection has no concise box: a Rule, then
+  STYLE S34's other box labels in its order, with an Example after Steps, each once but Trap, every
+  symbol defined in the box (W24).
 - Gloss a symbol where it first appears in your lines; quote a transcript a few words at a time
   at most (W35).
 ```
@@ -888,9 +905,9 @@ session assembles the page and checks it in a browser.
   "none"}}) as they are; replace each slide-image marker ({{SLIDE IMAGES: each id and its file,
   {{ROOT}}/_build/img/<id>.png, or "none"}}) with CONVERT.md's slide-image figure: one `img` with
   `src="img/<id>.png"` and alt text saying what it shows, the caption ending in its citation.
-- Each concise box (`> **In short:**` under a subsection heading) becomes, in the same place,
-  `<div class="concise"><ul><li><strong>Rule:</strong> ...</li></ul></div>`, one `li` per bullet,
-  its label and colon in `strong`, the "In short" heading dropped, never tagged `rv`, as
+- Each concise box (`> **In short:**`) becomes, in the same place, `<div class="concise">` holding
+  its table, if any, in its `tbl-wrap`, then `<ul><li><strong>Trap:</strong> ...</li></ul>`, one
+  `li` per bullet, its label and colon in `strong`, the "In short" heading dropped, never tagged `rv`, as
   CONVERT.md's "The concise box" says.
 - Out of scope: every other notes file and fragment, the chassis, sources/, _build/extract/,
   _build/solutions/ and _build/verify/ (a figure's data comes from the notes alone), everything

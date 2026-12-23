@@ -392,6 +392,9 @@ for (const width of [390, 1280]) {
     if (r.onAttrs.length) fail(`${r.onAttrs.length} elements with an inline event handler: ${[...new Set(r.onAttrs)].join(', ')}`);
     if (errors.length) fail('page errors: ' + errors.join(' | '));
 
+    // The pinned figure check leaves the page at a figure link, with the focus on it.
+    await page.evaluate(() => { document.activeElement?.blur?.(); window.scrollTo({ top: 0, behavior: 'instant' }); });
+    await page.waitForTimeout(100);
     await page.screenshot({ path: path.join(outDir, `${tag}-top.png`) });
     // The chassis's scroll-spy marks the last heading above a line 130 px from the top, so a
     // heading in the page's final screen can never reach it.
@@ -425,6 +428,17 @@ for (const width of [390, 1280]) {
       else console.log(`  spy ok #${id}`);
       await page.screenshot({ path: path.join(outDir, `${tag}-${id}.png`) });
     }
+
+    // The rail's exam headings (FB-184): one over each exam's first section, none in the Review view.
+    const exams = await page.evaluate(() => ({
+      got: [...document.querySelectorAll('#toc .exam')].filter((l) => getComputedStyle(l).display !== 'none')
+        .map((l) => `${l.textContent}${l.nextElementSibling.querySelector('a').getAttribute('href')}`),
+      first: [...document.querySelectorAll('section.note[data-exam]')]
+        .filter((s, i, a) => !i || s.dataset.exam !== a[i - 1].dataset.exam).map((s) => `${s.dataset.exam}#${s.id}`),
+    }));
+    const wantExams = review ? [] : exams.first;
+    if (exams.got.join('|') !== wantExams.join('|')) fail(`the rail's exam headings are "${exams.got.join(', ')}", not "${wantExams.join(', ')}"`);
+    else if (wantExams.length) console.log(`  rail exam headings ok: ${wantExams.join(', ')}`);
 
     const figs = review ? [] : await page.evaluate(() => [...document.querySelectorAll('figure')]
       .filter((f) => f.querySelector('.fig-controls'))
