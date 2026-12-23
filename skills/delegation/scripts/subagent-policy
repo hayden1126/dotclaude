@@ -1017,7 +1017,7 @@ class Analyzer:
         wt = self.meta.get("worktreePath")
         if wt:
             return os.path.realpath(wt)
-        if "/.claude/worktrees/" in self.cwd + "/":
+        if "/.claude/worktrees/" in self.cwd:
             # The innermost one: a lead session in a worktree nests its agents' worktrees.
             head, tail = self.cwd.rsplit("/.claude/worktrees/", 1)
             return head + "/.claude/worktrees/" + tail.split("/")[0]
