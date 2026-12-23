@@ -218,15 +218,15 @@ it too. No doc said which window owns which ask.
   carries what the ready ask used to.
 - **Standing push OKs** (Hayden, 2026-12-02 and 2026-12-05). In a repo opted in with `lane init
   --push-ok` (a key in the repo's lanes config in the state dir, which no sandboxed command
-  writes; the flag asks for his click), two pushes need no ask: the lead's push of the lead
-  branch from the main checkout, and a shared lane's push of its own branch, `lane/<its id>`,
+  writes; the flag asks for his click), two pushes need no ask: the lead's push of a private
+  repo's lead branch from the main checkout, and a shared lane's push of its own branch, `lane/<its id>`,
   while it has it checked out. Lanes on two devices, or two people, then publish their work
   without a round trip to Hayden for each checkpoint. `hooks/push-guard.sh` checks each push:
   - only the plain `git push origin <branch>`, the one form that runs outside the sandbox, as
     the whole command; never to main, master, HEAD, a protected branch or the remote's default;
     and no push config that sends it elsewhere or adds refs;
-  - a lead-branch push only when each of its commits over the base touches only STATUS.md and
-    PLAN.md, a file committed and then deleted included;
+  - a lead-branch push only when GitHub calls the repo private, and each of its commits over the
+    base touches only STATUS.md and PLAN.md, a file committed and then deleted included;
   - when GitHub doesn't call the remote private (any error counts as public), the pushed
     range's messages, authors, added lines, file names and branch name against the private
     denylists; a hit is refused, never asked, and the refusal never names the word. Your own
@@ -253,6 +253,19 @@ it too. No doc said which window owns which ask.
   push had none. A push in a chain or a one-liner can't be read for sure: README's `push-guard.sh`
   entry says what is checked instead.
   `hooks/push_guard.py`'s docstring lists the accepted limits.
+
+- **The lead branch's commits stay out of public repos** (Hayden, 2026-12-23). A lane merged the
+  lead branch instead of carrying STATUS.md, and its range grew past 200 unpushed commits; it was
+  caught by hand before a push. The guard now refuses any push it can read, to a repo GitHub
+  doesn't call private, that reaches a commit of the lead branch that the base (`origin/main`)
+  lacks, from any checkout, opted in or not. It compares commits, not words, so a carry passes: it
+  is the lane's own commit. What other branches on origin hold doesn't excuse one, since that is
+  only on record here. The lead branch is the one the main checkout's STATUS.md names, which no
+  lane can write. When that can't be followed to a commit (an unreadable file, a line with no
+  branch in backquotes, a branch that isn't on this device, a missing base), the push asks; a repo
+  with no such line is unchanged. The same day the lead branch lost its standing push in repos
+  that aren't private: its notes move between devices through the coordination repo, so nothing
+  needs it, and pushing it now asks and shows how many commits it would publish.
 
 Why it works this way:
 
@@ -2159,7 +2172,7 @@ left out there too. The fix is the skewed device's clock.
 
 **The lead's notes (PR 3c-2, 2026-12-13).** The lead's STATUS.md and PLAN.md, committed on the
 lead branch, move with the lead between devices through the coordination repo, never through a
-public ref (the lead branch is never pushed). Every sync that publishes first reads every
+public ref. Every sync that publishes first reads every
 device's ledger as just fetched: when this device's claim is the newest (the rule above), its
 ledger carries `projects/<key>.notes/` with STATUS.md and PLAN.md and a `meta.json` (branch,
 commit, claim, UTC time, each file's sha256). The notes are the main checkout's working-tree
@@ -2202,7 +2215,7 @@ no base tip to fall back on, and a refusal says so:
 - this device's notes equal its base, or the base tip's (nothing unmerged to lose, as after its
   lead branch merged and main's notes moved on): it writes theirs into the main checkout and
   commits only those two files on the lead branch (`STATUS, PLAN: the lead's notes, taken over at
-  <commit>`, naming no device, since a lead branch may be pushed), then records them as its base;
+  <commit>`, naming no device, since a private repo's lead branch may be pushed), then records them as its base;
 - else both sides changed: it refuses, naming both commits and times, and takes no lead. Make
   the lead branch's STATUS.md and PLAN.md hold both sides (the refusal names the `git show` of
   theirs in the coordination copy), commit, and rerun `lane lead`.
@@ -2210,7 +2223,7 @@ no base tip to fall back on, and a refusal says so:
 Before writing anything, it also refuses when the main checkout isn't on the lead branch or
 either file has uncommitted changes (a lead branch moved under the checkout reads as those), or
 when git has no `user.name` or `user.email` set: git would guess an address from the hostname, and
-the lead branch's commits reach public PRs. `lane sync-main` refuses on that too, before its merge
+the lead branch may be pushed. `lane sync-main` refuses on that too, before its merge
 commit. A device with no local lead branch (its first take-over)
 is told the exact `git switch --no-track -c <lead> origin/main` to run (tracking origin/main would
 let a plain push aim at main under some `push.default` settings); `lane lead` never switches branches
@@ -2252,7 +2265,7 @@ clone from this same clone after a move or a new `coord.salt`, so either makes i
 read as another clone's, and its claim stops publishing. Then, if it is the only clone, take the
 ledger back: `lane init --push-ok`, a bare `lane sync` (which publishes the repo's lanes until the
 next sync), `lane init --no-push-ok`, and a bare `lane sync` again. `--push-ok` also turns on the
-standing push OKs (the lead branch, and `lane/<id>` branches for `lane new`) until the opt-out, so
+standing push OKs (a private repo's lead branch, and `lane/<id>` branches for `lane new`) until the opt-out, so
 run the four back to back, with no session pushing or running `lane new` meanwhile. Keep one clone per project per device, with its lanes as worktrees. A session with no summary yet (no
 cached label and an empty prompt) is titled with the bare key, which the send rule misses until
 its next prompt. A `lane lead` whose fetch fails takes the lead on this device only and stamps

@@ -901,8 +901,8 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
                          f"STATUS, PLAN: the lead's notes, taken over at {again[:12]}")
 
     def test_the_commit_names_no_device(self):
-        # Review round 1: in a repo opted in with --push-ok the lead branch may be pushed under
-        # the standing OK, and device names stay off public GitHub. The terminal may name it.
+        # Review round 1: the lead branch may be pushed (in a private repo opted in with --push-ok,
+        # with no ask), and device names stay off public GitHub. The terminal may name it.
         theirs = self.mac_notes(self.MAC_STATUS)
         _, res = self.act(["lead"])
         self.assertEqual(res["rc"], 0, res["err"])
@@ -1478,7 +1478,7 @@ class TakeOver(ClaimBase, test_coord.NotesHelpers):
         self.assertEqual(self.git("branch", "--list", "lead"), "")
 
     def test_no_email_set_refuses_before_writing(self):
-        # git would guess <user>@<hostname>, and the lead branch's commits reach public PRs
+        # git would guess <user>@<hostname>, and the lead branch may be pushed
         # (seen on a device with no user.email, 2026-12-15). Where the hostname has no dot, git
         # refuses to guess, so there this passes without useConfigOnly too: test_sync_main's
         # test_only_identity_and_credentials_read_the_users_git_config pins the option.

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# PreToolUse(Bash) hook: in a repo opted in with `lane init --push-ok`, the standing push OKs
-# (the lead branch from the main checkout, a shared lane's own lane/<id> branch from that
-# lane) hold only for a plain `git push origin <branch>` that passes the checks; any other push
-# from those places asks, and a private denylist hit in a public repo's pushed range is
+# PreToolUse(Bash) hook: in a repo opted in with `lane init --push-ok`, the standing push OKs (a
+# private repo's lead branch from the main checkout, a shared lane's own lane/<id> branch from
+# that lane) hold only for a plain `git push origin <branch>` that passes the checks; any other
+# push from those places asks, and a private denylist hit in a public repo's pushed range is
 # refused. From any checkout of any repo, a push it can read, to a repo that isn't private, is
-# refused when a commit's author or committer address is one git made up from a hostname, and
-# asks, saying where, on a denylist hit. The rules and why are in hooks/push_guard.py;
+# refused when a commit's author or committer address is one git made up from a hostname or it
+# takes the lead branch's unpushed commits along (that branch under its own name asks), and asks,
+# saying where, on a denylist hit. The rules and why are in hooks/push_guard.py;
 # tests/setup/test_push_guard.py holds the cases.
 #
 # This shim passes the event on stdin to the module beside this script's real path, run by
