@@ -350,7 +350,8 @@ for f in "$REPO_DIR"/hooks/*.sh "$REPO_DIR"/hooks/*.py; do
 done
 
 # skills/ — one symlink per authored skill directory (plugin skills come from plugins). A
-# directory holding .claude-plugin/ loads as a mod, <name>@skills-dir (skills/autopass).
+# directory holding .claude-plugin/ loads as a mod, <name>@skills-dir (skills/autopass,
+# skills/tray).
 for d in "$REPO_DIR"/skills/*/; do
   [[ -d "$d" ]] || continue
   chmod +x "${d%/}"/scripts/* 2>/dev/null || true
@@ -407,7 +408,8 @@ if [[ -d "$HOME/.local/bin" ]]; then
              "$REPO_DIR"/skills/delegation/scripts/{codex-delegate,delegation-ledger,gh-public} \
              "$REPO_DIR"/skills/lanes/scripts/lane "$REPO_DIR"/skills/handoff/scripts/handoff-check \
              "$REPO_DIR"/skills/pass/scripts/pass-respawn \
-             "$REPO_DIR"/skills/exam-prep/scripts/ed-pull; do
+             "$REPO_DIR"/skills/exam-prep/scripts/ed-pull \
+             "$REPO_DIR"/skills/tray/scripts/tray; do
     [[ -f "$exe" && -x "$exe" ]] || continue  # a dir (bin/__pycache__) is -x too
     # Any other npx there is left alone and named; MCP launches then keep npx's project-dir
     # lookup (gap N2) until it moves.
