@@ -243,6 +243,7 @@ class World:
         self.home = self.root / "home"
         self.state = self.home / ".local" / "state"
         self.sessions = []
+        self.pane_env = {}  # what tmux gives a pane beside the command's own
         for d in (self.home / ".claude" / "skills", self.state, self.home / ".local" / "bin"):
             d.mkdir(parents=True)
         self.env = {
@@ -264,9 +265,10 @@ class World:
     def write_settings(self, **more):
         settings = {
             "permissions": {"defaultMode": "default",
-                            "allow": ["Bash(sleep *)", "Bash(cd *)", "Agent"],
+                            "allow": ["Bash(sleep *)", "Bash(cd *)", "Bash(pass-respawn *)", "Agent"],
                             "deny": ["Edit(~/.local/state/dotclaude/verified/**)"]},
-            "sandbox": {"filesystem": {"denyWrite": ["~/.local/state/dotclaude/verified"]}}}
+            "sandbox": {"filesystem": {"denyWrite": ["~/.local/bin",
+                                                     "~/.local/state/dotclaude/verified"]}}}
         (self.home / ".claude/settings.json").write_text(json.dumps({**settings, **more}))
 
     def install(self):
@@ -301,6 +303,7 @@ class World:
         self.git("add", "README.md", cwd=main)
         self.git("commit", "-q", "-m", "first", cwd=main)
         self.git("push", "-q", "origin", "main", cwd=main)
+        (main / ".git/info/exclude").write_text("/.lane/\n")  # as `lane new` leaves it
         made = self.lane_cli("init", "--root", str(self.root / f"{name}-lanes"), "--cap", "9",
                              *(["--tray"] if tray else []), cwd=main)
         if made.returncode:
@@ -336,6 +339,15 @@ class World:
         self.sessions.append(session)
         return session
 
+    def ready_to_pass(self, session: "Session"):
+        """What pass-respawn needs: it and handoff-check on PATH, the hook that records each stop,
+        and the stand-in API for the `claude` it starts. Session.hand_off writes the record."""
+        for script in ("pass/scripts/pass-respawn", "handoff/scripts/handoff-check"):
+            (self.home / ".local/bin" / Path(script).name).symlink_to(REPO / "skills" / script)
+        self.write_settings(hooks={"Stop": [{"hooks": [
+            {"type": "command", "command": f"bash {REPO}/hooks/stop-ring.sh"}]}]})
+        self.pane_env.update(session.env)
+
     def tmux(self, *args, check: bool = False) -> str:
         p = subprocess.run(["tmux", "-L", "tray-test", "-f", "/dev/null", *args], env=self.env,
                            cwd=self.root, capture_output=True, text=True, timeout=20)
@@ -347,6 +359,7 @@ class World:
         self.tmux("kill-server")
         for session in self.sessions:
             session.script.server.shutdown()
+            session.script.server.server_close()
         end = time.monotonic() + 5  # what the sessions started writes here until it has ended
         while self.root.exists() and time.monotonic() < end:
             shutil.rmtree(self.root, ignore_errors=True)
@@ -364,11 +377,14 @@ class Session:
         self.ctl = Path(tempfile.mkdtemp(prefix="ctl-", dir=world.root))
         self.pane = None
 
+    @property
+    def env(self) -> dict[str, str]:
+        return {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{self.script.port}",
+                "TRAY_TEST_CTL": str(self.ctl)}
+
     # ---- the terminal
     def command(self, *extra: str) -> list[str]:
-        env = {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{self.script.port}",
-               "TRAY_TEST_CTL": str(self.ctl)}
-        return ["env", *(f"{k}={v}" for k, v in env.items()),
+        return ["env", *(f"{k}={v}" for k, v in self.env.items()),
                 str(self.world.home / ".local/bin/claude"), "--model", "claude-opus-5-6", *extra]
 
     def start(self, *extra: str) -> "Session":
@@ -377,6 +393,8 @@ class Session:
             "new-session", "-d", "-x", "160", "-y", "45", "-c", str(self.work), "-P", "-F",
             "#{pane_id}", *self.command(*extra), check=True)
         self.world.tmux("set", "-g", "remain-on-exit", "on")
+        for name, value in self.world.pane_env.items():
+            self.world.tmux("set-environment", "-g", name, value)
         return self.ready()
 
     def beside(self) -> None:
@@ -411,6 +429,12 @@ class Session:
         time.sleep(0.4)
         if enter:
             self.press("Enter")
+
+    def hand_off(self):
+        """The lane's record, as a handoff in this session writes it."""
+        record = self.work / ".lane/STATUS.md"
+        record.parent.mkdir(exist_ok=True)
+        record.write_text("# LANE\n\n## State\n- Working.\n\n## Next\n- Go on.\n")
 
     def kill(self):
         """Claude dies at once; its pane stays."""

@@ -458,6 +458,32 @@ def compacted(world, check):
           and "KEEP-THIS" in s.requests[-1].text, s.requests[-1].text[-600:])
 
 
+@case
+def compacted_midway(world, check):
+    """Claude Code compacts by itself in the middle of a turn: what was told before is only in a
+    summary then, and what he does meanwhile still comes."""
+    world.write_settings(autoCompactWindow=100_000)
+    s = world.session()
+    s.file(kind="note", title="KEEP-THIS")
+    asked = s.file(kind="question", title="MIDWAY")
+    s.start().reads().play("hello")
+    s.script.tokens = 99_000
+    before = s.begin("work", [bash(4)], [say("SUMMARY", 2)], [bash(3)], [say("done")])
+    s.he("answer", asked, "Teal")
+    s.wait(lambda: len(s.requests) > before + 1, 25, "the request for the summary")
+    check("control: it compacts between two steps of one turn",
+          "summary" in s.requests[before + 1].last_prompt.lower(), s.requests[-1].last_prompt[-600:])
+    s.script.tokens = 10
+    s.hears('"MIDWAY": Hayden answered: "Teal"', 25)
+    s.wait(lambda: s.finished(asked), 20, "the end of the turn")
+    s.play("after")
+    now = s.requests[-1].text
+    check("control: the conversation before it is gone", "OK-hello" not in now, now[-600:])
+    check("the open items are listed again, with his answer",
+          "KEEP-THIS" in now and '"Teal"' in now, now[-900:])
+    check("nothing is left untold", s.untold() == 0)
+
+
 # ---- restarts ----------------------------------------------------------------------------------------------
 @case
 def restarts(world, check):
@@ -499,6 +525,50 @@ def restarts(world, check):
     check("after /clear it still comes, with the open items, listed once",
           s.requests[-1].text.count(OPEN) == 1)
     check("nothing is left untold", s.untold() == 0)
+
+
+@case
+def passed(world, check):
+    """/pass itself: pass-respawn restarts Claude in its pane once the turn is over. What he does as
+    the last reply is written goes along with the resume prompt, or, if it wakes the session, starts
+    a turn, and then the pass drops itself as for any other turn."""
+    s = world.session()
+    step, asked = s.file(kind="step", title="PLAIN"), s.file(kind="question", title="WAKES")
+    world.ready_to_pass(s)
+    s.start().reads().play("hello")
+
+    def ask_to_pass(do, item, text=None):
+        s.hand_off()
+        before = len(s.requests)
+        # The words first: pass-respawn must find the prompt in the transcript already, and Claude
+        # Code writes it there a moment after it sends the request.
+        s.script.replies = [[say("handed off", 1.5),
+                             ("tool", "Bash", {"command": f"pass-respawn -C {s.work}",
+                                               "description": "pass"})], [say("passing", 3)]]
+        s.type("pass")
+        s.wait(lambda: len(s.requests) >= before + 2, 25, "the pass")
+        check(f"control: the pass is accepted, then a {do}", "ERROR" not in s.requests[-1].text,
+              s.requests[-1].text[-900:])
+        s.he(do, item, text)
+
+    def log():
+        path = world.state / "dotclaude/pass.log"
+        return path.read_text() if path.exists() else ""
+
+    old = s.pid
+    ask_to_pass("answer", asked, "Plum")
+    s.hears('"WAKES": Hayden answered: "Plum"')
+    s.wait(lambda: "resumed" in log(), 15, "the pass to drop itself")
+    check("an answer that wakes it is heard, and the pass drops itself",
+          s.pid == old and s.untold() == 0, s.screen()[-600:])
+    ask_to_pass("tick", step)
+    s.wait(lambda: len(log().splitlines()) == 2, 30, "the pass to act")
+    check("control: the next pass restarts it", s.pid != old, log())
+    s.hears('"PLAIN": Hayden ticked it', 30)
+    now = s.requests[-1].text
+    check("a plain tick goes along with the resume prompt, in a new conversation",
+          "OK-hello" not in now and "lane record" in s.requests[-1].last_prompt
+          and s.untold() == 0, now[-900:])
 
 
 @case
@@ -678,6 +748,24 @@ def nobody_there(world, check):
           lead.count("no longer waits") == 1)
 
 
+@case
+def after_a_clear(world, check):
+    """The lead's text is said once in a conversation, whatever starts the turns."""
+    lead, lane = world.session("lead"), world.session("lane-x")
+    item = lane.file(kind="step", title="LONELY")
+    first, second = (lead.file(kind="question", title=t) for t in ("FIRST", "SECOND"))
+    park(lane)
+    lead.start().reads().play("one")
+    lead.he("tick", item)
+    lead.type("/clear")
+    time.sleep(3)
+    for asked, title in ((first, "FIRST"), (second, "SECOND")):
+        lead.he("answer", asked, "yes")
+        lead.hears(f'"{title}": Hayden answered')
+    check("shown with the first wake after /clear, and not with the second",
+          lead.count(NOBODY) == 1 and "LONELY" in lead.requests[-1].text, lead.requests[-1].text[-900:])
+
+
 def park(s: Session):
     """The flag `lane park` writes for a lane."""
     repo = traystore.lanelib().Repo(str(s.main_checkout), s.at.common)
@@ -706,6 +794,34 @@ def closing(world, check):
           len(lead.requests) == before + 1 and '"HANDED": lane-z handed it over: "ticked"' in now, now[-400:])
     lead.play("mine now", [call(action="withdraw", id=f"T{item}", rev=2, reason="done")], [say("x")])
     check("and can close what it got", lead.state(item) == "closed", lead.requests[-1].text[-300:])
+
+
+@case
+def lane_done(world, check):
+    """`lane done` itself, with the lane's session still running."""
+    lead, lane = world.session("lead"), world.session("lane-z")
+    lead.start().reads().play("hello")
+    lane.start().reads()
+    closed = lane.file(kind="step", title="DEALT-WITH", waits=True)
+    asked = lane.file(kind="question", title="ANSWERED")
+    lane.file(kind="step", title="STILL-OPEN")
+    lane.he("tick", closed)
+    lane.hears('"DEALT-WITH": Hayden ticked')
+    lane.play("next", [call(action="withdraw", id=f"T{closed}", rev=2, reason="done")], [say("x")])
+    lane.he("answer", asked, "go")
+    lane.hears('"ANSWERED": Hayden answered')
+    lane.hand_off()
+    pid, before = lane.pid, len(lead.requests)
+    done = world.lane_cli("done", "lane-z", "--abandon", cwd=lead.work)
+    check("it ends the session and closes the lane", done.returncode == 0 and not alive(pid)
+          and not lane.work.exists(), done.stdout + done.stderr)
+    check("and says what went to the lead",
+          "2 open Tray items of lane lane-z went to the lead" in done.stdout, done.stdout)
+    lead.hears('"ANSWERED": lane-z handed it over')
+    check("the lead wakes once for what isn't finished", len(lead.requests) == before + 1)
+    lead.he("untick", closed)
+    lead.hears('"DEALT-WITH": Hayden took that back')
+    check("an undo on an item closed before that reaches the lead too", lead.state(closed) == "open")
 
 
 # ---- the check of each reply --------------------------------------------------------------------------------------
@@ -811,15 +927,12 @@ def names_what_cant_wake(world, check):
     check("an approval that mentions an item passes", n == 1, n)
 
 
-CASE_NAMES = list(CASES)
-
-
 def main(names: list[str]) -> int:
     if unknown := [n for n in names if n not in CASES]:
         sys.exit(f"no such case: {', '.join(unknown)}. There are: {', '.join(CASES)}")
     failed = total = 0
     with ThreadPoolExecutor(JOBS) as pool:
-        for checks in pool.map(run, names or CASE_NAMES):
+        for checks in pool.map(run, names or CASES):
             for what, ok, why in checks:
                 total, failed = total + 1, failed + (not ok)
                 print(f"{'PASS' if ok else 'FAIL'}  {what}" + (f"\n      {why}" if why else ""),
