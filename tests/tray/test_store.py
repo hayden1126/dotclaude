@@ -1030,7 +1030,8 @@ class Commands(unittest.TestCase):
     # ---- the bell
     def bell(self, session="s", lane="x"):
         p = subprocess.Popen([TRAY_STORE, "follow", self.at(lane), session], env=self.env,
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             bufsize=0)  # or select() misses a line that came along with another
         for pipe in (p.stdin, p.stdout, p.stderr):
             self.addCleanup(pipe.close)
         self.addCleanup(p.wait)
@@ -1038,9 +1039,13 @@ class Commands(unittest.TestCase):
         return p
 
     def hears(self, bell, want, within=20):
-        if not select.select([bell.stdout], [], [], within)[0]:
-            self.fail(f"the bell never said {want}")
-        self.assertEqual(json.loads(bell.stdout.readline()), want)
+        """The next thing it says, but for the pane, which none of these has."""
+        said = {"pane": "gone"}
+        while said == {"pane": "gone"}:
+            if not select.select([bell.stdout], [], [], within)[0]:
+                self.fail(f"the bell never said {want}")
+            said = json.loads(bell.stdout.readline())
+        self.assertEqual(said, want)
 
     def test_the_bell_rings_and_the_next_session_takes_over_at_once(self):
         items = [self.op("add", kind="step", title="x")["id"] for _ in range(3)]
@@ -1101,8 +1106,12 @@ class TheBell(Store):
                 self.clock += self.bell.step()
         return [json.loads(line) for line in out.getvalue().splitlines()]
 
+    def rings(self, seconds):
+        """The same without what it says of the pane."""
+        return [line for line in self.said(seconds) if "pane" not in line]
+
     def test_changes_made_together_ring_once(self):
-        self.assertEqual(self.said(1), [{"holder": True}])
+        self.assertEqual(self.rings(1), [{"holder": True}])
         self.act("note", "one")
         self.assertEqual(self.said(0.2), [])
         self.act("tick")
@@ -1110,7 +1119,7 @@ class TheBell(Store):
 
     def test_it_rings_again_for_a_wake_that_still_waits(self):
         self.act("tick")
-        self.assertEqual(self.said(2), [{"holder": True}, {"ring": "wake"}])
+        self.assertEqual(self.rings(2), [{"holder": True}, {"ring": "wake"}])
         self.assertEqual(self.said(traystore.AGAIN - 4), [])
         self.assertEqual(self.said(6), [{"ring": "wake"}])
         self.confirm()
@@ -1118,20 +1127,28 @@ class TheBell(Store):
 
     def test_it_does_not_ring_again_for_a_note(self):
         self.act("note", "x")
-        self.assertEqual(self.said(2 * traystore.AGAIN), [{"holder": True}, {"ring": "soon"}])
+        self.assertEqual(self.rings(2 * traystore.AGAIN), [{"holder": True}, {"ring": "soon"}])
 
     def test_a_note_just_before_it_looks_again_rings_too(self):
         self.said(traystore.AGAIN - 0.1)
         self.act("note", "x")
         self.assertEqual(self.said(5), [{"ring": "soon"}])
 
-    def test_it_says_what_he_can_see_of_the_tray_when_that_changes(self):
-        self.assertEqual(self.said(2), [{"holder": True}])  # none yet, which the plugin knows
+    def test_it_says_what_he_can_see_of_the_tray_at_first_and_when_that_changes(self):
+        self.assertEqual(self.said(2), [{"holder": True}, {"pane": "gone"}])
         traystore.pane_beat(self.other, f"{ONE}/x", "%7", "open")
         self.assertEqual(self.said(2), [{"pane": "open"}])
         traystore.pane_beat(self.other, f"{ONE}/x", "%7", "strip")
         self.assertEqual(self.said(2), [{"pane": "strip"}])
         self.assertEqual(self.said(traystore.PANE_LEASE + traystore.BEAT), [{"pane": "gone"}])
+
+    def test_a_session_that_does_not_read_hears_nothing_of_the_pane(self):
+        """It would open one beside the other session's."""
+        self.bell = traystore.Bell(self.d, f"{ONE}/x", "next")  # setUp's session has the place
+        traystore.pane_beat(self.other, f"{ONE}/x", "%7", "open")
+        self.assertEqual(self.said(2), [{"holder": False}])
+        self.d.execute("delete from reader")
+        self.assertEqual(self.said(traystore.BEAT + 1), [{"holder": True}, {"pane": "open"}])
 
     def test_it_keeps_the_place_and_says_when_it_lost_it(self):
         self.said(4 * traystore.LEASE)

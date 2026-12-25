@@ -2,7 +2,9 @@
 // the session, and not in a list that scrolls away. The store program judges the list with the
 // stop check's own reader (hooks/stop_check.py), so the two agree on what counts as one.
 import type { EngineInterface } from 'claude-code'
-import { call, debug } from './delivery.ts'
+import { call } from './delivery.ts'
+import { isHidden } from './pane.ts'
+import { debug } from './store.ts'
 import type { Verdict } from './store.ts'
 import * as words from './words.ts'
 
@@ -26,5 +28,5 @@ export async function sendBack($: EngineInterface, reply: string): Promise<strin
   const why = [...words.objections(verdict)].filter(([k]) => !told.has(k))
   if (!why.length) return null
   for (const [k] of why) told.add(k)
-  return words.sendBack(why.map(([, text]) => text))
+  return words.sendBack(why.map(([, text]) => text), isHidden())
 }

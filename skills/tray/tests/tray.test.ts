@@ -9,6 +9,7 @@ const ROOT = '/work/lane-a'
 const NEWS = { seqs: ['7/3'], how: 'wake', text: '- T7 (rev 2, lane-a) "Run it": Hayden ticked it' }
 const NOTHING = { reader: true, pending: null, items: null, alone: null }
 const TYPED = { wait: false, origin: { kind: 'composer' } } as const
+const PHONED = { wait: false, origin: { kind: 'bridge' } } as const
 
 type Answer = object | Error
 type World = {
@@ -16,11 +17,14 @@ type World = {
   who?: object
   /** The store's answer to each action; an Error is a call that fails. */
   store?: Record<string, Answer | ((input: any) => Answer)>
+  /** What `tray-pane open` exits with; null is a program that can't start. */
+  open?: () => number | null | Promise<number | null>
 }
 
-function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store = {} }: World = {}) {
+function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store = {},
+  open = () => 0 }: World = {}) {
   const seen = {
-    ran: [] as string[][], asked: [] as any[], tools: [] as ToolSpec[], disposed: 0, bells: 0,
+    ran: [] as string[][], asked: [] as any[], tools: [] as ToolSpec[], disposed: 0, bells: 0, opened: 0,
     entered: [] as { text: string; context: readonly string[] }[], request: '',
     ring: (line: object) => {}, clock: mock.clock(on),
   }
@@ -33,9 +37,15 @@ function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store =
   })
   on('process.run', async ($, e) => {
     seen.ran.push([...e.argv])
-    const ok = (o: object) => ({ value: { exitCode: 0, stdout: JSON.stringify(o), stderr: '',
+    const exits = (exitCode: number, stdout = '') => ({ value: { exitCode, stdout, stderr: '',
       isStdoutTruncated: false, isStderrTruncated: false } })
+    const ok = (o: object) => exits(0, JSON.stringify(o))
     if (e.argv[1] === 'who') return ok(who)
+    if (e.argv[1] === 'open') {
+      seen.opened++
+      const code = await open()
+      return code === null ? { deny: 'no such program' } : exits(code)
+    }
     const input = JSON.parse(e.init?.stdin ?? '{}')
     seen.asked.push(input)
     const say = store[input.action] ?? (input.action === 'turn' ? NOTHING : { ok: 1 })
@@ -63,6 +73,7 @@ function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store =
       usage: null } as any
   })
   on('turn.complete', () => ({ text: '' }))
+  on('session.compact', ($, e) => ({ messages: e.messages }) as any)
   return seen
 }
 
@@ -361,4 +372,306 @@ test('a dead bell comes back after 1, 5, then every 30 seconds', async ($, on) =
     await seen.clock.advance(1)
     expect(seen.bells).toBe(bells)
   }
+})
+
+// ---- the pane
+
+/** The bell says this, and the plugin has dealt with it. */
+async function says(seen: ReturnType<typeof engine>, ...lines: object[]) {
+  for (const line of lines) seen.ring(line)
+  await seen.clock.settle()
+  await seen.clock.advance(0)
+  await seen.clock.settle()
+}
+const HIDDEN = /can't see the Tray now/
+const AGAIN = /can see the Tray again/
+
+test('the session that reads for the lane opens the pane, by the program\'s own path', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: false })
+  expect(seen.opened).toBe(0)
+  await says(seen, { holder: true }, { pane: 'gone' })
+  expect(seen.opened).toBe(1)
+  const argv = seen.ran.find(a => a[1] === 'open')!
+  expect(argv[0]).toMatch(/^\/.*\/scripts\/tray-pane$/)
+  expect(argv.slice(1)).toEqual(['open', 'AT'])
+})
+
+test('a pane that is there already is left alone', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: true }, { pane: 'open' })
+  await seen.clock.advance(3_600_000)
+  expect(seen.opened).toBe(0)
+})
+
+test('a pane that keeps dying is opened after 0, 5, 30, then every 300 seconds', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: true }, { pane: 'gone' })
+  let opened = 1
+  expect(seen.opened).toBe(opened)
+  for (const wait of [5_000, 30_000, 300_000, 300_000]) {
+    await says(seen, { pane: 'open' }, { pane: 'gone' })
+    await seen.clock.advance(wait - 1)
+    expect(seen.opened).toBe(opened)
+    await seen.clock.advance(1)
+    expect(seen.opened).toBe(++opened)
+  }
+})
+
+test('one that stood for a minute is opened again at once', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: true }, { pane: 'gone' })
+  await says(seen, { pane: 'empty' })
+  await seen.clock.advance(30_000)
+  await says(seen, { pane: 'open' })
+  await seen.clock.advance(30_000)
+  await says(seen, { pane: 'gone' })
+  expect(seen.opened).toBe(2)
+})
+
+test('outside tmux it is tried once', async ($, on) => {
+  const seen = engine(on, { open: () => 3 })
+  await start($)
+  await says(seen, { holder: true }, { pane: 'gone' })
+  await seen.clock.advance(3_600_000)
+  expect(seen.opened).toBe(1)
+})
+
+for (const [what, line] of [['switched off', { off: true }],
+  ['the lane lost to another session', { holder: false }]] as const)
+  test(`${what}: no pane is opened any more`, async ($, on) => {
+    const seen = engine(on, { open: () => 1 })
+    await start($)
+    await says(seen, { holder: true }, { pane: 'gone' })
+    await says(seen, line)
+    await seen.clock.advance(3_600_000)
+    expect(seen.opened).toBe(1)
+  })
+
+for (const [what, shows, open] of [
+  ['minimized', 'strip', () => 0],
+  ['no tmux', 'gone', () => 3],
+  ['a pane that won\'t open', 'gone', () => 1],
+  ['a program that won\'t start', 'gone', () => null],
+] as const)
+  test(`he can't see it (${what}): Claude is told once, and with each item`, async ($, on) => {
+    const seen = engine(on, { open, store: { add: { id: 7, rev: 1 }, edit: { id: 7, rev: 2 } } })
+    await start($)
+    await $.prompt.submit({ text: 'before', ...TYPED })
+    await says(seen, { holder: true }, { pane: shows })
+    await $.prompt.submit({ text: 'one', ...TYPED })
+    expect(seen.entered[1]!.context[0]).toMatch(HIDDEN)
+    await request($, seen, seen.entered[1]!.context[0]!)
+    await $.prompt.submit({ text: 'two', ...TYPED })
+    expect(seen.entered[2]!.context).toEqual([])
+    for (const action of ['add', 'edit'])
+      expect((await useTool($, { action, kind: 'step', title: 'x' })).result)
+        .toMatch(/^\{"id":"T7".*\}\n.*can't see the Tray now/)
+    expect((await useTool($, { action: 'list' })).result).not.toMatch(HIDDEN)
+    await says(seen, { pane: 'open' })
+    await $.prompt.submit({ text: 'three', ...TYPED })
+    expect(seen.entered[3]!.context[0]).toMatch(AGAIN)
+    expect((await useTool($, { action: 'add', kind: 'step', title: 'x' })).result)
+      .toBe('{"id":"T7","rev":1}')
+  })
+
+test('a pane that is only being opened, or is empty, is no news', async ($, on) => {
+  const seen = engine(on, { store: { add: { id: 7, rev: 1 } } })
+  await start($)
+  await $.prompt.submit({ text: 'before', ...TYPED })
+  await says(seen, { holder: true }, { pane: 'gone' })
+  await $.prompt.submit({ text: 'opening', ...TYPED })
+  await says(seen, { pane: 'empty' })
+  await $.prompt.submit({ text: 'empty', ...TYPED })
+  expect(seen.entered.slice(1).map(x => x.context)).toEqual([[], []])
+  expect((await useTool($, { action: 'add', kind: 'step', title: 'x' })).result)
+    .toBe('{"id":"T7","rev":1}')
+})
+
+test('one that never shows, though it was opened, counts as hidden after 5 seconds', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: true }, { pane: 'gone' })
+  await seen.clock.advance(5_000)
+  await $.prompt.submit({ text: 'one', ...TYPED })
+  expect(seen.entered[0]!.context[0]).toMatch(HIDDEN)
+})
+
+test('it died soon after it came up: hidden until the next one shows', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: true }, { pane: 'gone' })
+  await says(seen, { pane: 'open' }, { pane: 'gone' })
+  await $.prompt.submit({ text: 'one', ...TYPED })
+  expect(seen.entered[0]!.context[0]).toMatch(HIDDEN)
+})
+
+test('an attempt that fails while a pane shows after all counts for nothing', async ($, on) => {
+  let end = (code: number) => {}
+  const seen = engine(on, { open: () => new Promise<number>(resolve => { end = resolve }) })
+  await start($)
+  await says(seen, { holder: true }, { pane: 'gone' })
+  await says(seen, { pane: 'open' })
+  end(1)
+  await seen.clock.settle()
+  await $.prompt.submit({ text: 'one', ...TYPED })
+  expect(seen.entered[0]!.context).toEqual([])
+})
+
+test('a prompt that seemed taken back and got in after all: its word on the pane counts', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: true }, { pane: 'strip' })
+  await $.prompt.submit({ text: 'one', ...TYPED })
+  await says(seen, { pane: 'open' })
+  await $.prompt.submit({ text: 'two', ...TYPED })
+  expect(seen.entered[1]!.context).toEqual([])
+  await request($, seen, seen.entered[0]!.context[0]!)
+  await $.prompt.submit({ text: 'three', ...TYPED })
+  expect(seen.entered[2]!.context[0]).toMatch(AGAIN)
+})
+
+test('a summary took it out of the conversation: it is said again', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: true }, { pane: 'strip' })
+  await $.prompt.submit({ text: 'one', ...TYPED })
+  await request($, seen, seen.entered[0]!.context[0]!)
+  await ($ as any).session.compact({ trigger: 'manual',
+    messages: [{ role: 'user', text: 'a summary', toolUses: [] }] })
+  await $.prompt.submit({ text: 'two', ...TYPED })
+  expect(seen.entered[1]!.context[0]).toMatch(HIDDEN)
+})
+
+test('what a prompt he took back said about the pane is said again', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: true }, { pane: 'strip' })
+  await $.prompt.submit({ text: 'one', ...TYPED })
+  await $.prompt.submit({ text: 'two', ...TYPED })
+  expect(seen.entered.length).toBe(2)
+  for (const { context } of seen.entered) expect(context[0]).toMatch(HIDDEN)
+})
+
+test('from his phone: every prompt brings the open items and asks to list them', async ($, on) => {
+  const item = { id: 7, scope: 'lane-a', kind: 'step', state: 'open', rev: 1, title: 'Run it',
+    answer: null, he_said: [] }
+  const seen = engine(on, { store: { add: { id: 8, rev: 1 },
+    turn: (i: any) => ({ ...NOTHING, items: i.list ? [item] : null }) } })
+  await start($)
+  await says(seen, { holder: true }, { pane: 'open' })
+  for (const text of ['one', 'two']) {
+    await $.prompt.submit({ text, ...PHONED })
+    const got = seen.entered.at(-1)!.context[0]!
+    expect(got).toContain('- T7 (lane-a, step, open, rev 1) "Run it"')
+    expect(got).toMatch(/on their phone/)
+    expect(got).not.toMatch(HIDDEN)
+    await request($, seen, got)
+  }
+  expect((await useTool($, { action: 'add', kind: 'step', title: 'x' })).result).toMatch(HIDDEN)
+  await $.prompt.submit({ text: 'a task ended', wait: false, origin: { kind: 'task-notification' } } as any)
+  expect(seen.entered.at(-1)!.context).toEqual([])
+  await $.prompt.submit({ text: 'back', ...TYPED })
+  expect(seen.entered.at(-1)!.context[0]).toMatch(AGAIN)
+  expect(seen.entered.at(-1)!.context[0]).not.toContain('T7')
+})
+
+test('a reply that goes back asks for the items in words while he can\'t see the Tray', async ($, on) => {
+  const verdict = { reader: true, unfiled: ['run it'], deaf: [], stale: [], foreign: [] }
+  const seen = engine(on, { store: { reply: verdict } })
+  on('classic.Stop', () => ({}))
+  await start($)
+  const stop = async () => (await ($ as any).classic.Stop({ stop_hook_active: false,
+    last_assistant_message: 'Waiting on you:\n- run it' })).block
+  await says(seen, { holder: true }, { pane: 'open' })
+  expect(await stop()).toMatch(/ids only: Waiting on you: T7, T9\./)
+  await complete($, 'answer')
+  await says(seen, { pane: 'strip' })
+  expect(await stop()).toMatch(/what each asks/)
+})
+
+// ---- a session that stopped
+
+const stops = (seen: { asked: any[] }) =>
+  seen.asked.filter(a => a.action === 'state').map(a => a.stopped)
+const turn = ($: Engine) => ($ as any).turn.start({ turnId: 'two', text: 'next' })
+
+test('an Esc is told to the pane, and the next turn takes it back', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await turn($)
+  await complete($, 'answer')
+  expect(stops(seen)).toEqual([])
+  await turn($)
+  await complete($, 'aborted')
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['esc'])
+  await turn($)
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['esc', 'no'])
+  await complete($, 'answer')
+  await turn($)
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['esc', 'no'])
+})
+
+test('a call that broke off may have been taken: the next turn takes it back too', async ($, on) => {
+  let breaks = true
+  const seen = engine(on, { store: { state: () => breaks ? new Error('still running') : { ok: 1 } } })
+  await start($)
+  await complete($, 'aborted')
+  await seen.clock.settle()
+  await turn($)
+  breaks = false
+  await seen.clock.advance(30_000)
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['esc', 'no'])
+})
+
+test('an API error is told once nothing starts the turn again', async ($, on) => {
+  const seen = engine(on, { store: newsStore() })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  await request($, seen, `hello ${seen.entered[0]!.context[0]}`)
+  for (let n = 0; n < 3; n++) {
+    await complete($, 'error')
+    await seen.clock.settle()
+    expect(stops(seen)).toEqual([])
+  }
+  await complete($, 'error')
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['error'])
+})
+
+test('an API error in a turn with nothing of his is told at once', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await complete($, 'error')
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['error'])
+})
+
+test('a store that hangs as he stops the session is told later', async ($, on) => {
+  let hangs = true
+  const seen = engine(on, { store: { state: () => hangs ? new Error('still running') : { ok: 1 } } })
+  await start($)
+  await complete($, 'aborted')
+  await seen.clock.settle()
+  hangs = false
+  await seen.clock.advance(30_000)
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['esc', 'esc'])
+})
+
+test('a session that gets the lane later tells the pane how it stands', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: false })
+  await complete($, 'aborted')
+  await says(seen, { holder: true })
+  expect(stops(seen)).toEqual(['esc', 'esc'])
 })

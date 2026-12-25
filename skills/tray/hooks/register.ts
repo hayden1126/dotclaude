@@ -6,15 +6,16 @@
 // the background) doesn't even ask, and lists what waits on Hayden in its reply, as before.
 //
 // hooks/delivery.ts holds the rules, hooks/reply.ts the check of each reply, hooks/store.ts the
-// calls to the store, hooks/words.ts every text. docs/tray.md has the design. Built on the 2.1.357
-// mod API.
+// calls to the store, hooks/pane.ts the pane beside Claude, hooks/words.ts every text. docs/tray.md
+// has the design. Built on the 2.1.357 mod API.
 import type { EngineInterface, Register } from 'claude-code'
 import {
-  back, call, compacted, debug, idle, isOn, replaced, seen, start, toolEnded, toolStarted,
+  back, call, compacted, idle, isOn, replaced, seen, start, toolEnded, toolStarted,
   turnEnded, turnStarted, withPrompt,
 } from './delivery.ts'
+import { heWrote, isHidden } from './pane.ts'
 import { newTurn, sendBack } from './reply.ts'
-import { SwitchedOff, whereAmI } from './store.ts'
+import { debug, SwitchedOff, whereAmI } from './store.ts'
 import * as words from './words.ts'
 
 async function isAttended($: EngineInterface): Promise<boolean> {
@@ -39,7 +40,9 @@ async function useTool($: EngineInterface, e: Record<string, unknown>) {
     return { result: `Not done: kind must be one of ${words.KINDS.join(', ')}` }
   try {
     const answer = await call($, input)
-    return { result: answer.error ? `Not done: ${answer.error}` : spoken(answer) }
+    if (answer.error) return { result: `Not done: ${answer.error}` }
+    const isNamed = isHidden() && (input.action === 'add' || input.action === 'edit')
+    return { result: spoken(answer) + (isNamed ? `\n${words.NAME_IT}` : '') }
   } catch (err) {
     debug($, 'tool', err)
     return { deny: err instanceof SwitchedOff ? words.OFF : words.DOWN }
@@ -75,7 +78,8 @@ export const register: Register = on => {
 
     on('prompt.submit', async ($, e, next) => {
       if (e.origin.kind === 'plugin' || !isOn()) return next(e)
-      const mine = await withPrompt($)
+      heWrote(e.origin.kind)
+      const mine = await withPrompt($, e.origin.kind === 'bridge')
       if (!mine) return next(e)
       try {
         const entered = await next({ ...e, context: [...(e.context ?? []), mine.text] })
@@ -88,7 +92,7 @@ export const register: Register = on => {
     })
 
     on('turn.start', ($, e, next) => {
-      if (!e.agentId) turnStarted()
+      if (!e.agentId) turnStarted($)
       return next(e)
     })
 

@@ -58,6 +58,11 @@ export async function callStore($: EngineInterface, me: Me, input: object): Prom
   return answer
 }
 
+/** To the debug log alone (`claude --debug`): never into the chat. */
+export function debug($: EngineInterface, what: string, why: unknown) {
+  if (!(why instanceof SwitchedOff)) $.ui.log(`tray ${what}: ${why}`, { to: 'debug' })
+}
+
 export async function openBell($: EngineInterface, me: Me) {
   return $.process.open({ argv: [program($), 'follow', me.at, me.session] })
 }

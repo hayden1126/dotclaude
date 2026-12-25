@@ -14,6 +14,10 @@ export const STORE_AGAIN = 30_000
 export const BELL_AGAIN = [1_000, 5_000, 30_000]
 /** A bell that lived this long had a good start: the next death begins at the first wait. */
 export const BELL_STEADY = 60_000
+/** The pane is gone: open it after each of these, the last one from then on. */
+export const PANE_AGAIN = [0, 5_000, 30_000, 300_000]
+/** A pane that stood this long had a good start: the next time begins at the first wait. */
+export const PANE_STEADY = 60_000
 /** The longest the store may hold up a prompt, a request, the end of a turn or the session's start:
  *  one call takes no longer, and after one that did, none is made for STORE_AGAIN. */
 export const CALL_LIMIT = 3_000

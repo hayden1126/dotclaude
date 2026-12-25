@@ -965,7 +965,7 @@ class Bell:
         self.due = None      # when to ring for what was found
         self.offered = set()  # (mark, how) rung for already
         self.rung = now()
-        self.pane = "gone"  # what the plugin knows of the pane
+        self.pane = None     # what the plugin was told of the pane; None: nothing yet
         self.looked = None   # the store's version when the pane was last looked at
 
     def step(self) -> float:
@@ -984,7 +984,7 @@ class Bell:
             self.holder = take(self.d, self.scope, self.session, is_bell=True)
         self.beat = now()
         if self.holder != was:
-            self.seen = self.due = None
+            self.seen = self.due = self.pane = self.looked = None
             say({"holder": self.holder})
 
     def look_at_pane(self, due: bool) -> None:

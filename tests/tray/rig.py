@@ -48,6 +48,8 @@ export const TELL_AGAIN = [3_000, 3_000, 3_000]
 export const STORE_AGAIN = 3_000
 export const BELL_AGAIN = [1_000, 5_000, 30_000]
 export const BELL_STEADY = 60_000
+export const PANE_AGAIN = [0, 2_000, 2_000, 2_000]
+export const PANE_STEADY = 60_000
 export const CALL_LIMIT = 3_000
 """
 

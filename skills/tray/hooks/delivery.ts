@@ -8,7 +8,8 @@
 // The module's state is this session's: one process loads it once. Plain functions, since Claude
 // Code follows `$` into nothing else.
 import type { EngineInterface } from 'claude-code'
-import { callStore, openBell, Stuck, SwitchedOff } from './store.ts'
+import { forgetPane, isHidden, paneShows } from './pane.ts'
+import { callStore, debug, openBell, Stuck, SwitchedOff } from './store.ts'
 import type { Me, Pending, TurnStart } from './store.ts'
 import * as timing from './timing.ts'
 import * as words from './words.ts'
@@ -19,8 +20,12 @@ type Sent = {
   listed: boolean  // it carries the open items
   /** It carries the lead's text: session.shown before and after. */
   alone?: { before: string | null; after: string }
+  /** It says whether he can see the Tray: session.toldHidden before and after. */
+  sight?: { before: boolean; after: boolean }
   typed: boolean  // it went along with a prompt, which he may take back out of the queue
 }
+/** How the session stopped, until its next turn. The pane says so: a tick may start nothing then. */
+type Stopped = 'no' | 'esc' | 'error'
 type Text = { mark: string; text: string }
 /** One that Claude has seen. */
 type Heard = Sent & { mark: string }
@@ -40,6 +45,8 @@ const session = {
   fresh: true,  // the session has no list of the open items in its context
   shown: null as string | null,  // what the lead was last shown of lanes with nobody there
 
+  toldHidden: false,  // what Claude goes by: whether he can't see the Tray
+
   marks: 0,
   sent: new Map<string, Sent>(),
   /** Given up on and offered again. One that turns up in a request after all still counts. */
@@ -51,6 +58,9 @@ const session = {
   /** He broke the turn off, so nothing comes by itself until the next turn or prompt. */
   hushed: false,
   unsure: [] as string[],  // a confirm of these failed, and may have been taken all the same
+  stopped: 'no' as Stopped,
+  /** What the store has of it. null: a call failed, and may have been taken all the same. */
+  saved: 'no' as Stopped | null,
   tellings: 0,  // turns in a row that died with something of his in them
   queue: Promise.resolve() as Promise<unknown>,
 }
@@ -85,12 +95,13 @@ export async function call($: EngineInterface, input: object): Promise<any> {
 function leaveAlone($: EngineInterface) {
   if (session.stuck) return
   session.stuck = true
-  $.clock.after(timing.STORE_AGAIN, () => { session.stuck = false; look($) })
+  $.clock.after(timing.STORE_AGAIN, () => { session.stuck = false; look($); tellStopped($) })
 }
 
 function switchOff($: EngineInterface) {
   if (!session.isOn) return
   session.isOn = false
+  forgetPane()
   session.dispose().catch(err => debug($, 'dispose', err))
 }
 
@@ -124,8 +135,14 @@ async function ringing($: EngineInterface) {
     for (const said of lines.map(l => JSON.parse(l))) {
       if (said.off) { switchOff($); return }
       // It took over from a session that ended, and has seen no list of what is open.
-      if (said.holder && held === false) session.fresh = true
+      if (said.holder && held === false) {
+        session.fresh = true
+        session.saved = null
+        tellStopped($)
+      }
       if ('holder' in said) held = said.holder
+      if (held === false) forgetPane()
+      if (said.pane) await paneShows($, session.me.at, said.pane)
       if (said.ring) look($)
     }
   }
@@ -145,7 +162,7 @@ async function deliver($: EngineInterface) {
   session.rang = true  // so that the next tool call looks again, unless nothing is left to send
   if (!session.isOn || (session.settling && !session.turn)) return
   let waits = false
-  const mine = await take($, false, w => {
+  const mine = await take($, 'sent', w => {
     waits = w !== null
     return w !== null && (w.how === 'wake' || (w.how === 'soon' && session.tools > 0))
   })
@@ -162,10 +179,10 @@ async function deliver($: EngineInterface) {
 }
 
 /** What goes along with a prompt, whoever sent it. */
-export async function withPrompt($: EngineInterface): Promise<Text | null> {
+export async function withPrompt($: EngineInterface, isPhoned: boolean): Promise<Text | null> {
   // He may have taken an earlier message back out of the queue: this one brings it all again.
   for (const [mark, x] of [...session.sent]) if (x.typed) back(mark)
-  const mine = await take($, true, () => true).catch(err => {
+  const mine = await take($, isPhoned ? 'phoned' : 'typed', () => true).catch(err => {
     debug($, 'prompt', err)
     return null
   })
@@ -181,38 +198,47 @@ function inLine<T>(job: () => Promise<T>): Promise<T> {
   return mine
 }
 
+/** How a text goes in: by itself, with a prompt, or with one from his phone. */
+type Way = 'sent' | 'typed' | 'phoned'
+
 /** Everything the session should be told now, if `wanted` says so of what waits; it counts as on
  *  its way from here. */
 function take(
   $: EngineInterface,
-  typed: boolean,
+  way: Way,
   wanted: (waits: Pending | null) => boolean,
 ): Promise<Text | null> {
   return inLine(async () => {
-    if (typed) session.hushed = false
+    if (way !== 'sent') session.hushed = false
     if (!session.hushed) {
       await recheck($)
       await unconfirm($)
     }
     const skip = [...session.sent.values()].flatMap(x => x.seqs)
     const now: TurnStart = await call($,
-      { action: 'turn', skip, list: session.fresh, lead: !session.turn })
+      { action: 'turn', skip, list: session.fresh || way === 'phoned', lead: !session.turn })
     if (!now.reader || !wanted(now.pending)) return null
-    return compose(now, typed)
+    return compose(now, way)
   })
 }
 
-function compose(now: TurnStart & { reader: true }, typed: boolean): Text | null {
+function compose(now: TurnStart & { reader: true }, way: Way): Text | null {
   const listed = now.items !== null
   const alone = now.alone === null ? '' : leftAlone(now.alone)
+  const hidden = isHidden()
+  const sight = way === 'phoned' ? words.PHONE
+    : hidden === session.toldHidden ? '' : hidden ? words.HIDDEN : words.SEEN
   const parts = [
+    sight,
     listed ? words.openItems(now.items!) : '',
     alone,
     now.pending ? words.news(now.pending.text) : '',
   ].filter(Boolean)
-  const x: Sent = { seqs: now.pending?.seqs ?? [], listed, typed }
+  const x: Sent = { seqs: now.pending?.seqs ?? [], listed, typed: way !== 'sent' }
   if (alone) x.alone = { before: session.shown, after: now.alone! }
+  if (sight) x.sight = { before: session.toldHidden, after: hidden }
   if (listed) session.fresh = false
+  session.toldHidden = hidden
   if (now.alone !== null) session.shown = now.alone
   if (!parts.length) return null
   const mark = `tray ${session.me.session.slice(-6)}.${++session.marks}`
@@ -241,6 +267,7 @@ export function back(mark: string) {
 function unsaid(x: Sent) {
   if (x.listed) session.fresh = true
   if (x.alone) session.shown = x.alone.before
+  if (x.sight) session.toldHidden = x.sight.before
 }
 
 const seqsOf = (texts: Sent[]) => texts.flatMap(x => x.seqs)
@@ -270,6 +297,7 @@ export async function seen($: EngineInterface) {
     if (session.loose.has(x.mark)) {
       if (x.listed) session.fresh = false
       if (x.alone) session.shown = x.alone.after
+      if (x.sight) session.toldHidden = x.sight.after
     }
     session.sent.delete(x.mark)
     session.loose.delete(x.mark)
@@ -321,8 +349,9 @@ async function recheck($: EngineInterface): Promise<boolean> {
 
 // ---- what the session is doing
 
-export function turnStarted() {
+export function turnStarted($: EngineInterface) {
   session.turn = true
+  stoppedBy($, 'no')
   session.hushed = false  // its prompt may have been typed before the Esc
 }
 
@@ -337,11 +366,29 @@ export async function turnEnded($: EngineInterface, reason: string, isAborted: b
   }
   broke()
   session.hushed = isAborted
-  if (!seqsOf(session.heard).length) return
-  if (reason === 'error' && !isAborted && session.tellings < timing.TELL_AGAIN.length) {
+  if (isAborted) stoppedBy($, 'esc')
+  else if (reason !== 'error') return
+  else if (seqsOf(session.heard).length && session.tellings < timing.TELL_AGAIN.length)
     // Nothing else would start a turn: he sees a ticked item, and the session has stopped.
     $.clock.after(timing.TELL_AGAIN[session.tellings++]!, () => void tellAgain($))
-  }
+  else stoppedBy($, 'error')
+}
+
+function stoppedBy($: EngineInterface, how: Stopped) {
+  session.stopped = how
+  tellStopped($)
+}
+
+/** One that fails is told again when a store that hung is tried again, or as a turn starts or ends. */
+function tellStopped($: EngineInterface) {
+  if (session.stopped === session.saved) return
+  inLine(async () => {
+    const how = session.stopped
+    if (!session.isOn || how === session.saved) return
+    session.saved = null
+    await call($, { action: 'state', stopped: how })
+    session.saved = how
+  }).catch(err => debug($, 'stopped', err))
 }
 
 /** A turn ended with an answer: what Claude had heard by then is dealt with. */
@@ -396,6 +443,7 @@ function allBack() {
 export function compacted() {
   session.fresh = true
   session.shown = null
+  session.toldHidden = false
 }
 
 /** A clear, a resume or a rewind: a turn that ends in this conversation says nothing about what is
@@ -404,10 +452,11 @@ export async function replaced($: EngineInterface) {
   compacted()
   session.sent.clear()
   session.loose.clear()
-  // compacted() has the list and the lead's text said again: only the news is still to check.
+  // compacted() has everything else said again: only the news is still to check.
   session.heard = session.heard.map(({ mark, seqs, typed }) => ({ mark, seqs, typed, listed: false }))
   broke()
   session.hushed = false
+  stoppedBy($, 'no')
   await inLine(() => recheck($)).catch(err => debug($, 'recheck', err))
 }
 
@@ -417,8 +466,3 @@ export function toolStarted($: EngineInterface) {
 }
 
 export function toolEnded() { session.tools = Math.max(0, session.tools - 1) }
-
-/** To the debug log alone (`claude --debug`): never into the chat. */
-export function debug($: EngineInterface, what: string, why: unknown) {
-  if (!(why instanceof SwitchedOff)) $.ui.log(`tray ${what}: ${why}`, { to: 'debug' })
-}
