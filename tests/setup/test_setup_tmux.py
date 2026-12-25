@@ -223,7 +223,7 @@ class SetupTmux(unittest.TestCase):
         self.assertEqual(loads[1], loads[0])
         # Each value is <terminal>:<feature>[:<feature>...], after its index.
         features = [f for line in loads[0] for f in line.split(" ", 1)[1].split(":")[1:]]
-        for feature in ("progressbar", "hyperlinks"):
+        for feature in ("progressbar", "hyperlinks", "RGB"):
             self.assertEqual(features.count(feature), 1, loads[0])
 
 

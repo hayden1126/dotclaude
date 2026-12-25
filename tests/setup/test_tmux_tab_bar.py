@@ -1571,7 +1571,7 @@ class Conf(unittest.TestCase):
             self.assertIsNotNone(m, line)
             self.assertNotIn(m[1], found, line)
             found[m[1]] = m[2]
-        self.assertEqual(sorted(found.values()), ["hyperlinks", "progressbar"])
+        self.assertEqual(sorted(found.values()), ["RGB", "hyperlinks", "progressbar"])
 
     def test_the_tap_menu_has_the_right_click_menus_claude_items(self):
         right = self.items("bind -n MouseDown3Status")
