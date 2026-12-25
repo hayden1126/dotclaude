@@ -1985,7 +1985,6 @@ def cmd_new(args) -> None:
                 # whatever its record says: no session starts in the tree while the marker vouches
                 # for it (finished_lane).
                 lane = pinned_update(repo, lane, lambda x: x.update(setup_failed="setup"))
-        tray_leftovers(repo, args.id)
         say(f"lane {args.id}: branch {branch} from {label}, {lanelib.ports_text(lane)}")
         if stale:
             say(stale)
@@ -2049,6 +2048,7 @@ def finished_lane(repo: Repo, lane: dict) -> dict:
     dropped refuses, leaving the lane setup-failed at 'setup' (which `open` refuses): the kept
     marker then still tells the truth, so `adopt` may finish it once the drop works. lane is the
     pin (pinned_update): a lane.json that names another lane refuses before the drop."""
+    tray_leftovers(repo, lane["id"])  # here, where both end up, and before any session
     with lock(repo):
         still_pinned(repo, lane)
     try:
@@ -7443,9 +7443,6 @@ def close_record(repo: Repo,
                 if wt_fd is None:
                     raise LaneError(f"git's worktrees dir is gone, so lane {lane_id}'s worktree "
                                     f"was not removed: {rerun}")
-                # limit: remove_worktree can still refuse (a registration changed in this
-                # moment), and the items are the lead's then; the rerun closes the lane.
-                tray_to_lead(repo, lane_id, verb, abandon)
                 if keep_branch:
                     # handover's judged branch, recorded once nothing is left to refuse before
                     # the removal: a rerun after a failed close, the worktree gone, judges it
@@ -7455,6 +7452,9 @@ def close_record(repo: Repo,
                         lanelib.update_lane(repo, lane_id,
                                             lambda x: x.update(handoverBranch=keep_branch))
                 try:
+                    # limit: remove_worktree can still refuse (a registration changed in this
+                    # moment), and the items are the lead's then; the rerun closes the lane.
+                    tray_to_lead(repo, lane_id, verb, abandon)
                     remove_worktree(repo, lane_id, path, wt_fd, verb)
                 except BaseException:
                     # Refused with the tree still at its path (renamed aside only once nothing
