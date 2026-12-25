@@ -15,7 +15,13 @@ one of its paths
   - would widen if a command substitution, a `read` line, or a variable holding one came back
     empty: to a directory (`"$HOME/$d"` becomes `$HOME/`), an absolute path (`"$d"/x` becomes
     `/x`), a bare glob (`"$d"/*` becomes `/*`) or `.`/`..`. A lone `"$d"` only empties the
-    argument, and `"$d".txt` stays in the working directory, so both pass;
+    argument, and `"$d".txt` stays in the working directory, so neither widens;
+  - starts with the output of a command other than plain mktemp (`"$(pwd)"`, `d=$(cd "$x" &&
+    pwd); rm -rf "$d"`), which can name any directory, the checkout included. `${d:?}` doesn't
+    help, since the output isn't empty, and a later assignment doesn't either, since it may not
+    run (`[ -n "$d" ] || d=/a/b`). mktemp names a path it has just made, so
+    `d=$(mktemp -d); rm -rf "$d"` passes, and so does output after a literal start
+    (`/tmp/x-$(date +%s)`), which stays inside it;
   - is, after the command's own values, ~ and brace expansion, a catastrophic target: /, a
     top-level system directory, the home directory or one of its main trees (~/.claude, ~/code,
     ..., and a Windows home /mnt/c/Users/<name>; on macOS also /Users/<name>, /System, /Library,
@@ -28,10 +34,10 @@ one of its paths
 A find that filters what it deletes (-name, -path, -mtime, ...) is held only to the untrusted
 rule: `find ~/code -name __pycache__ -exec rm -rf {} +` is ordinary cleanup.
 
-Replayed over a month of transcripts (4367 sandbox-off Bash calls, 247 with a delete), it would
-have denied 6, all a path built from $TMPDIR (directly, through a variable, or `${TMPDIR:-/tmp}`)
-in a command where $TMPDIR was /tmp. A sandboxed command is never judged, and neither is any
-other command: normal rm runs without prompts.
+Replayed over three months of transcripts (42,092 sandbox-off Bash calls, 1,613 with a delete,
+2026-09-24 to 2026-12-25), it denies 50, none of them the cleanup of a plain `d=$(mktemp -d)`.
+A sandboxed command is never judged, and neither is any other command: normal rm runs without
+prompts.
 
 How it reads a command (hooks/bash_words.py, shared with practices_check.py): one quote-aware
 pre-pass joins backslash-newline continuations, drops `#` comments, skips heredoc bodies, and
@@ -40,7 +46,8 @@ into simple commands. Accepted limits (accidents, not
 an adversary, are the target): `xargs rm` (its paths come from stdin), a delete inside
 `bash -c`, `eval`, a function or a script, a single-quoted '$X' (read as a variable: it can only
 over-deny), a glob two levels down (`~/*/*`), an array assigned from an unset variable
-(`a=($X)`), more than 64 brace or loop values, and a `)` inside `$(case ...)`.
+(`a=($X)`) or a command substitution, more than 64 brace or loop values, a `)` inside `$(case ...)`,
+and a value a loop gives a variable after the delete that uses it.
 
 Fails closed: on an error or an unparsable command this module exits 3, and the shim then denies a
 command that names a delete and passes any other. Errors, unparsable commands and denies are logged
@@ -70,13 +77,17 @@ def load_bash_words():
 
 
 bash_words = load_bash_words()
-ASSIGN, SUBST, segments = bash_words.ASSIGN, bash_words.SUBST, bash_words.segments
+ASSIGN, SUBST = bash_words.ASSIGN, bash_words.SUBST
+OUTPUT = "%OUTPUT%"  # the placeholder of a substitution that runs anything but mktemp
+SUBSHELL = "%SUBSHELL%"  # the same for `$((a; b) | c)`, whose value is read as arithmetic's
+SUBSTITUTION = re.compile(f"{SUBST}|{OUTPUT}")
 
 DELETERS = {"rm", "rmdir", "shred", "unlink"}
 STABLE = {"HOME", "USER"}
 TAINT = object()      # a value built from something untrusted
-EMPTYABLE = object()  # a lone command substitution, which can come back empty
-UNKNOWN = object()    # set by the command, value unknown (read, a for over a substitution)
+EMPTYABLE = object()  # a lone command substitution or a read, which can come back empty
+UNKNOWN = object()    # set by the command, value unknown (a for over a substitution)
+APPEND = re.compile(r"([A-Za-z_]\w*)\+=(.*)", re.S)
 VAR = re.compile(r"\$(?:\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*)|([0-9@*#?!-]))")
 FIND_FILTERS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex",
                 "-iregex", "-newer", "-mtime", "-mmin", "-user", "-size", "-empty"}
@@ -96,6 +107,22 @@ def log(line):
 
 # --- Reading the command ----------------------------------------------------------------------
 # bash_words.py has the pre-pass, the segment split and the wrapper walk.
+
+def mark(body, plain):
+    """The placeholder of a substitution: plain (SUBST or ARITH) when it runs mktemp and nothing
+    else, which names a path it has just made (or prints nothing); OUTPUT or SUBSHELL otherwise,
+    or when it won't parse."""
+    other = OUTPUT if plain == SUBST else SUBSHELL
+    try:
+        names = [bash_words.command_words(words)[0] for words in bash_words.segments(body)]
+    except ValueError:
+        return other
+    return plain if names and set(names) == {"mktemp"} else other
+
+
+def segments(command):
+    return bash_words.segments(command, mark)
+
 
 def command_words(words):
     """(name, args, prefix assignments) of a simple command, through wrappers: an option's
@@ -120,18 +147,54 @@ def key_of(brace, name, special):
 
 def refs(text):
     """The variables text reads: (key, operator expansion?, guarded?) per reference. ${X:?} is
-    guarded (bash stops on an empty X, so it can't widen a path); ${X[@]} reads the array X; any
+    guarded (bash stops on an empty X, so it can't widen a path), ${X?} isn't (bash stops only on
+    an unset X) and reads as plain X; ${X[@]} reads the array X; any
     other operator (${X:-/tmp}, ${X%/*}) can come back other than it reads."""
     out = []
     for brace, name, special in VAR.findall(text):
         m = PLAIN_BRACE.fullmatch(brace) if brace else None
         out.append((key_of(brace, name, special), bool(brace) and not m,
-                    bool(m and m.group(2) and "?" in m.group(2))))
+                    bool(m and m.group(2) and m.group(2).startswith(":?"))))
     return out
 
 
 def problem(text, state):
     """Why text can't be trusted as a path, or None."""
+    why = untrusted(text, state)
+    if why is None and starts_anywhere(text, state):
+        return "the output of a command other than plain mktemp, which can name any directory"
+    return why
+
+
+def starts_anywhere(text, state):
+    """Whether text's first part that can't be empty is output other than mktemp's, in any of
+    its brace expansions."""
+    for t in itertools.islice(braces(text), MAX_CANDIDATES):
+        while t:
+            m = VAR.match(t)
+            key = key_of(*m.groups()) if m else None
+            value = state["vars"].get(key)
+            if t.startswith((OUTPUT, SUBSHELL)) or key in state["output"] or \
+                    (m and (OUTPUT in m.group() or SUBSHELL in m.group())):
+                return True
+            if t.startswith(SUBST):
+                t = t[len(SUBST):]
+            elif m and can_be_empty(key, value) and not refs(m.group())[0][2]:  # not ${X:?}
+                t = t[m.end():]
+            else:
+                break
+    return False
+
+
+def can_be_empty(key, value):
+    """Whether a variable with this value (None when the command didn't set it) can be empty."""
+    if value is None:
+        return key not in STABLE
+    return value is EMPTYABLE or value is TAINT or (isinstance(value, tuple) and "" in value)
+
+
+def untrusted(text, state):
+    """Why a variable or an empty substitution makes text unsafe as a path, or None."""
     vals = state["vars"]
     empty = []
     for key, operator, guarded in refs(text):
@@ -151,8 +214,9 @@ def problem(text, state):
                     "part (a variable this command doesn't set)")
         if vals[key] is EMPTYABLE and not guarded:
             empty.append(key)
-    if (empty or SUBST in text) and widens(text, empty, state):
-        what = "a command substitution" if SUBST in text and not empty else \
+    has_subst = SUBSTITUTION.search(text)
+    if (empty or has_subst) and widens(text, empty, state):
+        what = "a command substitution" if has_subst and not empty else \
             f"${empty[0]}, which holds a command substitution,"
         return f"{what} that can come back empty and widen this path to {residue(text, empty)!r}"
     return None
@@ -160,10 +224,10 @@ def problem(text, state):
 
 def residue(text, empty):
     """The path as it reads if every emptyable part comes back empty."""
-    text = text.replace(SUBST, "")
+    text = SUBSTITUTION.sub("", text)
     for key in empty:
         pat = r"\$(?:[0-9@*]|\{[0-9@*]\})" if key == "#pos" else \
-            r"\$(?:\{%s\}|%s(?![A-Za-z0-9_]))" % (re.escape(key), re.escape(key))
+            r"\$(?:\{%s(?:\?[^}]*)?\}|%s(?![A-Za-z0-9_]))" % (re.escape(key), re.escape(key))
         text = re.sub(pat, "", text)
     return text
 
@@ -172,7 +236,7 @@ def widens(text, empty, state):
     rest = residue(text, empty)
     if not rest:
         return False  # the argument itself becomes empty, which rm refuses
-    starts_empty = text.startswith(SUBST) or (empty and re.match(r"\$\{?(%s)(?![A-Za-z0-9_])" % "|".join(
+    starts_empty = SUBSTITUTION.match(text) or (empty and re.match(r"\$\{?(%s)(?![A-Za-z0-9_])" % "|".join(
         re.escape(k) if k != "#pos" else r"[0-9@*]" for k in empty), text))
     for cand in candidates(rest, state) or [rest]:
         first = cand.split("/")[0]
@@ -183,15 +247,25 @@ def widens(text, empty, state):
     return False
 
 
+def store(state, key, value, texts):
+    """Set the variable key, built from texts. Once one of them starts with another command's
+    output, key counts as output for the rest of the command: a later assignment may not run
+    (`[ -n "$d" ] || d=...`, an else branch), or may end with its subshell."""
+    if any(starts_anywhere(t, state) for t in texts):
+        state["output"].add(key)
+    state["vars"][key] = value
+
+
 def value_of(text, state):
-    """What an assignment stores: TAINT, EMPTYABLE, or the candidate values of its text."""
-    if problem(text, state):
+    """What an assignment stores: TAINT, EMPTYABLE, UNKNOWN, or the candidate values of its
+    text."""
+    if untrusted(text, state):
         return TAINT
-    keys = [k for k, _, _ in refs(text)]
-    if text == SUBST or (SUBST in text and not text.replace(SUBST, "")) or \
-            any(state["vars"].get(k) is EMPTYABLE for k in keys):
+    kinds = [state["vars"].get(k) for k, _, _ in refs(text)]
+    has_subst = SUBSTITUTION.search(text)
+    if (has_subst and not SUBSTITUTION.sub("", text)) or EMPTYABLE in kinds:
         return EMPTYABLE
-    if SUBST in text or any(state["vars"].get(k) is UNKNOWN for k in keys):
+    if has_subst or UNKNOWN in kinds:
         return UNKNOWN
     return tuple(candidates(text, state, expand_home=False)) or UNKNOWN
 
@@ -224,20 +298,23 @@ def candidates(text, state, expand_home=True):
         options = nxt[:MAX_CANDIDATES]
     if any(VAR.search(t) for t in options):
         return []
-    out = []
-    for t in options:
-        for b in braces(t):
-            out.append(os.path.expanduser(b) if expand_home else b)
-    return out[:MAX_CANDIDATES]
+    expanded = itertools.chain.from_iterable(map(braces, options))
+    return [os.path.expanduser(b) if expand_home else b
+            for b in itertools.islice(expanded, MAX_CANDIDATES)]
 
 
 def braces(text):
-    """Bash brace expansion of the simple comma form: `~/{code,vault}` -> two paths."""
-    m = re.search(r"\{([^{}]*,[^{}]*)\}", text)
-    if not m:
-        return [text]
-    return list(itertools.chain.from_iterable(
-        braces(text[:m.start()] + part + text[m.end():]) for part in m.group(1).split(",")))
+    """Bash brace expansion of the simple comma form: `~/{code,vault}` -> two paths. Lazy: a
+    JSON body can hold millions, and callers take MAX_CANDIDATES."""
+    stack = [text]
+    while stack:
+        t = stack.pop()
+        m = re.search(r"\{([^{},]*,[^{}]*)\}", t)
+        if m:
+            stack += [t[:m.start()] + part + t[m.end():]
+                      for part in reversed(m.group(1).split(","))]
+        else:
+            yield t
 
 
 # macOS's own top-level dirs, and the real paths behind /tmp, /var and /etc (links into /private,
@@ -282,29 +359,36 @@ def is_catastrophic(target, platform=sys.platform):
 def judge(command):
     """None to allow, or (reason, note) to deny."""
     # cwd: None (unchanged or unknown), TAINT, or a known path. $_ (the last argument) is set.
-    state = {"vars": {"_": UNKNOWN}, "cwd": None}
+    # output: the variables that ever held a path from a command other than mktemp (store).
+    state = {"vars": {"_": UNKNOWN}, "cwd": None, "output": set()}
     for words in segments(command):
+        # An append may not run, so it only marks its variable and leaves its values alone.
+        for m in filter(None, map(APPEND.fullmatch, words)):
+            if starts_anywhere(f"${{{m.group(1)}}}{m.group(2)}", state):
+                state["output"].add(m.group(1))
         name, args, prefix = command_words(words)
         if name is None:  # a pure assignment persists; a prefix one doesn't reach its command
             for var, val in prefix:
-                state["vars"][var] = value_of(val, state)
+                store(state, var, value_of(val, state), [val])
             continue
         vals = state["vars"]
         if name in ("export", "local", "declare", "readonly", "typeset"):
             for a in args:
                 m = ASSIGN.match(a)
                 if m:
-                    vals[m.group(1)] = value_of(m.group(2), state)
+                    store(state, m.group(1), value_of(m.group(2), state), [m.group(2)])
             continue
         if name == "for" and args:
-            items = args[2:] if len(args) > 1 and args[1] == "in" else []
-            vals[args[0]] = loop_value(items, state)
+            items = args[2:] if len(args) > 1 and args[1] == "in" else ["$@"]
+            store(state, args[0], loop_value(items, state), items)
             continue
         if name == "set" and args and (args[0] == "--" or not args[0].startswith(("-", "+"))):
             items = args[1:] if args[0] == "--" else args
-            vals["#pos"] = loop_value(items, state)
-            if vals["#pos"] is UNKNOWN and any(SUBST in w for w in items):
-                vals["#pos"] = EMPTYABLE  # `set -- $(cmd)` leaves $1 empty when cmd prints nothing
+            value = loop_value(items, state)
+            if value is UNKNOWN and any(value_of(w, state) is EMPTYABLE or SUBSTITUTION.search(w)
+                                        for w in items):
+                value = EMPTYABLE  # `set -- $(cmd)` leaves $1 empty when cmd prints nothing
+            store(state, "#pos", value, items)
             continue
         if name in ("read", "mapfile", "readarray"):
             for a in args:
@@ -334,7 +418,7 @@ def cd_target(args, state):
     target = bash_words.cd_arg(args)
     if target is not None:
         keys = [k for k, _, _ in refs(target)]
-        if problem(target, state) or SUBST in target or \
+        if problem(target, state) or SUBSTITUTION.search(target) or \
                 any(state["vars"].get(k) is EMPTYABLE for k in keys):
             return TAINT
     return bash_words.cd_target(args, state["cwd"], lambda w: candidates(w, state))
@@ -342,12 +426,12 @@ def cd_target(args, state):
 
 def loop_value(items, state):
     """The value a for variable (or $1, $@ after set --) takes over items."""
-    if any(problem(w, state) for w in items):
+    if any(untrusted(w, state) for w in items):
         return TAINT
     values = []
     for w in items:
         c = candidates(w, state, expand_home=False)
-        if not c or SUBST in w:
+        if not c or SUBSTITUTION.search(w):
             return UNKNOWN
         values += c
     return tuple(values)
@@ -380,11 +464,12 @@ def check(name, paths, state, filtered=False):
     (`-name`, `-path`, ...) is only held to the untrusted rule: `find ~/code -name __pycache__
     -exec rm -rf {} +` is ordinary cleanup."""
     for p in paths:
+        shown = SUBSTITUTION.sub("$(...)", p).replace(SUBSHELL, "$(...)")
         why = problem(p, state)
         if why:
-            return (f"delete-guard: this sandbox-off {name} deletes {p}, built from {why}. Spell "
-                    "out the absolute path, or run the delete sandboxed.",
-                    f"deny untrusted {name} {p}")
+            return (f"delete-guard: this sandbox-off {name} deletes {shown}, built from {why}. "
+                    "Spell out the absolute path, or run the delete sandboxed.",
+                    f"deny untrusted {name} {shown}")
         if filtered:
             continue
         cands = candidates(p, state)
@@ -398,9 +483,10 @@ def check(name, paths, state, filtered=False):
             ([p] if not p.startswith(("/", "~", "$")) else [])
         cwd = state["cwd"]
         if relative and cwd is TAINT:
-            return (f"delete-guard: this sandbox-off {name} deletes {p} relative to a cd into a "
-                    "path this command doesn't set, or one that can come back empty. Spell out "
-                    "the absolute path.", f"deny untrusted-cwd {name} {p}")
+            return (f"delete-guard: this sandbox-off {name} deletes {shown} relative to a cd into "
+                    "a path this command doesn't set, or one that can come back empty or name "
+                    "any directory. Spell out the absolute path.",
+                    f"deny untrusted-cwd {name} {shown}")
         for rel in relative if isinstance(cwd, str) else []:
             if is_catastrophic(os.path.join(cwd, rel)):
                 return (f"delete-guard: this sandbox-off {name} would delete {p} inside {cwd}, a "

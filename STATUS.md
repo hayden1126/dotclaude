@@ -5,17 +5,17 @@
 > in its record (`lane ls`). Full text of every backlog line below, as of the trim:
 > `git show 580e5e8:STATUS.md` (search the item's title). Soft ceiling: about 120 lines.
 
-Last updated: 2026-12-23
+Last updated: 2026-12-25
 Base: `main`. Branch and PR state: `gh pr list`, `git log main..HEAD`.
 Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merge order carries
 them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): improver-read's turn** (draft #261, opened again 2026-12-23, the last open PR): it merges main and carries. No new trial if `git diff` shows only STATUS.md
-  against tree 6b8dc7b (#260's trial tested it: 3bf358f plus 211eb9d, all green). Then its push ask, install go, merge, the chain and `lane done`. Then "After the current lanes".
+- **Next (lead): answer lanes guard-fix, mac-paste and tray-plumbing as they report;** merge order as listed, but the first one ready goes first, and no new lanes until guard-fix merges (README.md rows overlap; clean by git merge-tree at 8fc2b1d and 49575a5). Slots given 2026-12-25, each once its review is minor-only: guard-fix a plain trial of setup, practices, delegation and `tests/lanes/test_merge_docs.py` naming tray-spike only, mac-paste one run of setup. On a report: read the log, scan the range and PR body, clear the push ask; install go only after the push, one at a time.
+  guard-fix is a private-fix lane (FINDINGS DG1; memory private-fix-squash-before-push): every push asks while it is open. mac-paste is draft #262 (pushed at 299f1ed, scanned) and waits on Hayden's steps on his Mac; then one minor fix with its review, the carry, install go, trial with every suite its PR body lists as skipped. tray-plumbing (the Tray's PR 1, switched off) runs every suite, since it changes lanelib.py. tray-spike closes once Hayden's checks there are settled. An open question to him: `~/scratch/session-panel/IDEAS-FROM-LEAD.md`.
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #260 merged (#257 ask-wording, #259 improver-read, #260 push-lead; `git log --first-parent origin/main`), their lanes closed but improver-read, whose PR 2 is #261. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+- **Now:** #249 to #261 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -64,7 +64,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Backlog (one line each; full text at 580e5e8)
 **Hayden's ideas and features**
-- The setup improver: steps 1 and 2 are in (#250, #259; round 1 done). #261: `lane ls` names a stale collector. Then the repo improver (PLAN.md).
+- The setup improver: steps 1 and 2 are in (#250, #259, #261; round 1 done, read to 2026-12-22). `lane ls` counts unread moments; a round is typed (`/improver`). Then the repo improver (PLAN.md).
 - Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
 - Lane plans that start without Hayden's accept: his yes to the idea; the deploy and database prompt is in (#253).
   Next: check the limits `hooks/outward_guard.py` names, then the ExitPlanMode hook test. Not picked 2026-12-23.
@@ -85,7 +85,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - A hung lock holder keeps the machine locks: no stall detection.
 - `lane done` loops on a quick lane (workaround `sleep 6; lane note ...`); refuses on macOS's
   transient `sleep`s; another close-path gap needs Hayden's design call (private rows).
-- #260 (the push guard keeps the lead branch's unpushed commits out of public repos): the Mac's `--push-ok` is unchecked, and a `Lead branch:` line without backquotes (Sapphire's) can't be read by the guard or `lane`.
+- #260 (the push guard keeps the lead branch's unpushed commits out of public repos): the Mac's `--push-ok` is unchecked, and a `Lead branch:` line without backquotes (Sapphire's) can't be read by the guard or `lane`. Its denylist scan reads git's `index` lines too, so a blob hash can match a short entry (false hit on tray-plumbing's 3b97ba5, 2026-12-25).
 - `lane trial`: can't tell a lane's own new failure from main's; can't name a node 26 failure;
   turns baselines red without `--trial-link node_modules`.
 - A lane can install out of merge order (a machine-readable merge order).
@@ -122,7 +122,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 **Tests and flakes**
 - test_practices_check.GitHelper's safe-directory test fails under umask 002: chmod its .gitconfig (instr-fixes, 2026-12-22).
 - tests/deck_production fails 26 tests in the sandbox, on main too: full Chrome can't open its socket; set DECKKIT_ENV_CHROME to chrome-headless-shell.
-- tests/mocks storage flake under load; `test_chrome_bg` record race; `tests/pass` timing under load.
+- tests/mocks storage flake under load; `test_chrome_bg` record race (`records()` lists the dir, then opens a record the supervisor just deleted: let it skip FileNotFoundError; hit mac-paste's run 2026-12-25); `tests/pass` timing under load.
 - setup.sh prints `SessionEnd ... Hook cancelled` after each `claude plugin install` (harmless).
 - bwrap can't start in the Bash sandbox: about 6 tests/practices tests skip (known).
 - ask-check held one AskUserQuestion twice on the Mac.
