@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from urllib.parse import urlparse
 
 import _host
@@ -1423,9 +1424,10 @@ class Live(unittest.TestCase):
         out = []
         for n in sorted(names):
             if re.fullmatch(r"[0-9a-f]{8}\.json", n):
-                # A malformed record (its own tests) is skipped; json recurses on nesting.
-                with open(os.path.join(recdir, n)) as f, \
-                        contextlib.suppress(ValueError, RecursionError):
+                # Skipped: a record its holder deleted since the listing, and a malformed one
+                # (its own tests); json recurses on nesting. Any other read error raises.
+                with contextlib.suppress(FileNotFoundError, ValueError, RecursionError), \
+                        open(os.path.join(recdir, n)) as f:
                     out.append(json.load(f))
         return out
 
@@ -1658,6 +1660,30 @@ class Live(unittest.TestCase):
         d = os.path.join(self.base, rid)
         os.makedirs(os.path.join(d, "profile"), exist_ok=True)
         os.utime(d, (time.time() - age,) * 2)  # wall clock
+
+    def test_records_skips_one_deleted_since_the_listing(self):
+        for rid in ("aaaa0001", "aaaa0002"):
+            self.put_record(rid, 99999999, "5")
+        listdir = os.listdir
+
+        def listing(path):  # a holder removes its record just after the dir is read
+            names = listdir(path)
+            os.remove(os.path.join(self.recdir, "aaaa0001.json"))
+            return names
+        with mock.patch.object(os, "listdir", listing):
+            got = self.records()
+        self.assertEqual([x["id"] for x in got], ["aaaa0002"])
+
+    def test_records_skips_a_malformed_one_and_raises_on_an_unreadable_one(self):
+        self.put_record("aaaa0001", 99999999, "5")
+        with open(os.path.join(self.recdir, "aaaa0002.json"), "w") as f:
+            f.write(JUNK["junk"])
+        self.assertEqual([x["id"] for x in self.records()], ["aaaa0001"])
+        unreadable = os.path.join(self.recdir, "aaaa0003.json")
+        os.mkdir(unreadable)
+        self.addCleanup(os.rmdir, unreadable)  # before reap, which reads the records too
+        with self.assertRaises(IsADirectoryError):
+            self.records()
 
     def test_gc_stops_runs_whose_owner_is_dead(self):
         live = self.sleeper()
