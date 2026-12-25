@@ -50,8 +50,10 @@ SHELL_ARG_OPTS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 # Placeholders. They start with a character no variable name can hold, so `$p$(date)` stays two
 # parts; shlex keeps % inside a word.
 SUBST, ANSI, ARITH, REDIR, DOC = "%SUBST%", "%ANSI%", "%ARITH%", "%REDIR%", "%HEREDOC%"
-# With prepass's exact: escaped or quoted operator characters that are a word of their own.
-OPERAND = "%OPERAND%"
+# With prepass's exact: escaped or quoted operator characters that are a word of their own. A lone
+# `\(`, `\)` or `\;` has a placeholder of its own, so that find's groups can be followed.
+OPERAND, OPEN, CLOSE, END = "%OPERAND%", "%OPEN%", "%CLOSE%", "%END%"
+OPERANDS = {"(": OPEN, ")": CLOSE, ";": END}
 HERESTR = "%HERESTR%"  # a `<<<` redirection, whose word is the command's stdin
 # Commands whose arguments are text, never a command they run (`grep -rn "git push" .`).
 TEXT_COMMANDS = {"grep", "egrep", "fgrep", "rg"}
@@ -158,9 +160,9 @@ def prepass(command, bodies=None, heredocs=None, mark=None, exact=False):
 
     With exact, three forms are read as the shell reads them, and not as the rest of this file's
     callers have them: what follows the subshell in `$((a; b) | c)` no longer stays in the text;
-    the operands of `find . \\( -name x \\)` and `-exec x {} \\;` become OPERAND, where shlex
-    would hand _split an operator; and the parentheses of a `((n = 1))` command become `;`,
-    since they are no subshell."""
+    the operands of `find . \\( -name x \\)` and `-exec x {} \\;` become OPERAND or
+    one of OPERANDS, where shlex would hand _split an operator; and the parentheses of a
+    `((n = 1))` command become `;`, since they are no subshell."""
     s, out, i, quote, pending = command, [], 0, None, []
     arith = -1  # exact: where the `))` of the `((` command being read is
     while i < len(s):
@@ -182,7 +184,7 @@ def prepass(command, bodies=None, heredocs=None, mark=None, exact=False):
             continue
         if exact and quote is None and (i == 0 or s[i - 1] in " \t\n;&|(") and \
                 (m := LONE.match(s, i)):
-            out.append(OPERAND)
+            out.append(OPERANDS.get(m.group(0).strip("\\'\""), OPERAND))
             i = m.end()
             continue
         if c == "\\":

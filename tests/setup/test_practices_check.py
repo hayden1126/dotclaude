@@ -5090,8 +5090,11 @@ class BashWords(unittest.TestCase):
         self.assertEqual([n for _, _, n, _ in BW._split(text)], [0])  # SUBST alone by default
         text = "f \\( '))' '|' \"&&\" x\\( \"a \\( b\" \\; \\)"  # OPERAND too, for exact alone
         self.assertEqual([w for _, w, *_ in BW._split(BW.prepass(text, exact=True))],
-                         [["f", *[BW.OPERAND] * 4, "x(", "a \\( b", BW.OPERAND, BW.OPERAND]])
-        self.assertNotIn(BW.OPERAND, BW.prepass(text))
+                         [["f", BW.OPEN, *[BW.OPERAND] * 3, "x(", "a \\( b", BW.END, BW.CLOSE]])
+        self.assertEqual(BW.prepass("'(' \")\" ';' \\;", exact=True),
+                         " ".join([BW.OPEN, BW.CLOSE, BW.END, BW.END]))
+        for word in (BW.OPERAND, *BW.OPERANDS.values()):
+            self.assertNotIn(word, BW.prepass(text))
         # `((` is a command, not two subshells, and holds shifts, not heredocs (their second <
         # reads as a redirection either way); the tail stays out.
         for text, exact, plain in (("((n=1)); a", ";n=1;; a", "((n=1)); a"),

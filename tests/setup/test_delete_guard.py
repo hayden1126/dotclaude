@@ -377,6 +377,38 @@ class DeleteGuard(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
 
+    def test_a_find_filter_counts_in_its_own_branch(self):
+        for command in ("find ~/code -name keep -prune -o -exec rm -rf {} +",
+                        "find ~/code -name x -or -delete", "find ~/code -name x , -delete",
+                        "find ~/code \\( -name x -o -type f \\) -delete",
+                        "find ~/code \\( -type f -o -name x \\) -delete",
+                        "find ~/code '(' -name x ')' -o -delete",
+                        "find ~/code -name x -o \\( -type d \\) -delete",
+                        "find ~/code \\( -name x -o \\( -type f \\) \\) -delete",
+                        "find ~/code \\( -type f -o \\( -name x \\) \\) -delete",
+                        "find ~/code \\( -name x , -delete \\)",
+                        "find ~/code -name x -delete -o -delete",
+                        "find ~/code -name x -exec rm {} \\; -o -exec rm -rf {} +",
+                        "find ~/code -exec grep -name x {} \\; -delete",
+                        "find ~/code -type f -exec grep -name x {} + -delete",
+                        "find ~/code -exec find {} -delete \\; -name x",
+                        "cd ~ && find code -name x -o -delete"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("find ~/code -name d -prune -o -type f -name '*.pyc' -delete",
+                        "find ~/code -name d -prune -o \\( -name a -o -name b \\) -delete",
+                        "find ~/code \\( \\( -name a -o -name b \\) -o -empty \\) -delete",
+                        "find ~/code -name x \\( -type f -o -type l \\) -delete",
+                        "find ~/code -name x \\( -type f -o -delete \\)",
+                        "find ~/code -name x -exec grep -o y {} \\; -delete",
+                        "find ~/code -name x -exec grep + -o {} \\; -delete",
+                        "find ~/code -type f -o \\( -name x \\) -delete",
+                        "find ~/code -type f -exec grep -o y {} + -name x -delete",
+                        "find ~/code -name x -exec cp {} y \\; -exec rm {} \\;",
+                        "find ~/code ! -name x -delete", "find /a/b -name x -o -delete"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
     def test_a_finds_escaped_operands_are_its_arguments(self):
         for command in ("find ~ \\( -type f -o -type l \\) -delete",
                         "find ~ '(' -type f -o -type l ')' -delete",

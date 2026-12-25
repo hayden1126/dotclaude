@@ -38,9 +38,11 @@ one of its paths
     untrusted cd holds for the rest of the command, or of its ( ... ), since a later one may not
     run (`cd "$X" || cd /a/b`): spell out the absolute path.
 
-A find with a filter (one of FIND_FILTERS: -name, -path, -mtime, ...) before its first deleting
-action is held only to the untrusted rules, the cd's included: `find ~/code -name __pycache__
--exec rm -rf {} +` is ordinary cleanup. After it, a filter comes too late.
+A find with a filter (one of FIND_FILTERS: -name, -path, -mtime, ...) before each deleting action
+is held only to the untrusted rules, the cd's included: `find ~/code -name __pycache__ -exec rm
+-rf {} +` is ordinary cleanup. A filter after the action comes too late, and one on the other
+side of an `-o` or a `,` narrows nothing (`find ~/code -name keep -prune -o -delete`). A negated
+filter counts like any other.
 
 A delete inside a $(...) or `...` is judged too, by the variables and the cwd in force before the
 simple command that holds it; what the body sets ends with it. After a ( ... ), a delete has to
@@ -111,6 +113,7 @@ ARRAY = re.compile(r"([A-Za-z_]\w*)\+?=")  # `a=(...)`, which the split ends at 
 VAR = re.compile(r"\$(?:\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*)|([0-9@*#?!-]))")
 FIND_FILTERS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex",
                 "-iregex", "-newer", "-mtime", "-mmin", "-user", "-size", "-empty"}
+FIND_EXECS = {"-exec", "-execdir", "-ok", "-okdir"}
 MAX_CANDIDATES = 64
 
 
@@ -509,9 +512,9 @@ def walk(command, state, exact, depth=0):
         filtered = False
         if name in DELETERS:
             paths = [a for a in args if not a.startswith("-") or a == "-"]
-        elif name == "find" and (end := deletes(args)) is not None:
+        elif name == "find" and any(deletes_at(args, k) for k in range(len(args))):
             paths = find_roots(args)
-            filtered = any(a in FIND_FILTERS for a in args[:end])
+            filtered = all_filtered(args)
         else:
             continue
         verdict = check(name, paths, state, filtered, exact)
@@ -563,22 +566,43 @@ def find_roots(args):
             (k < len(args) and re.fullmatch(r"-O\d", args[k])):
         k += 2 if args[k] == "-D" else 1
     for a in args[k:]:
-        if a.startswith(("-", "(", "!", bash_words.OPERAND)):
+        if a.startswith(("-", "(", "!", bash_words.OPERAND, bash_words.OPEN)):
             break
         roots.append(a)
     return roots or ["."]
 
 
-def deletes(find_args):
-    """The index of find's first deleting action, or None. A test after it filters nothing: find
-    runs its expression from left to right."""
+def deletes_at(find_args, k):
+    """Whether find's word k starts an action that deletes."""
+    return find_args[k] == "-delete" or (
+        find_args[k] in FIND_EXECS and k + 1 < len(find_args)
+        and os.path.basename(find_args[k + 1]) in DELETERS)
+
+
+def all_filtered(find_args):
+    """Whether find reaches every deleting action only through a filter. An `-o` or a `,` starts a
+    branch that the tests before it don't narrow, and a group narrows what follows it when each
+    of its branches holds a filter."""
+    outer, every, branch, words = [], True, False, False  # every: each earlier branch had one
     for k, a in enumerate(find_args):
-        if a == "-delete":
-            return k
-        if a in ("-exec", "-execdir", "-ok", "-okdir") and k + 1 < len(find_args) \
-                and os.path.basename(find_args[k + 1]) in DELETERS:
-            return k
-    return None
+        if deletes_at(find_args, k) and not (branch or any(b for _, b in outer)):
+            return False
+        if words:  # of an -exec, up to its `;` or `{} +`
+            words = a != bash_words.END and find_args[k - 1:k + 1] != ["{}", "+"]
+        elif a in FIND_EXECS:
+            words = True
+        elif a in FIND_FILTERS:
+            branch = True
+        elif a in ("-o", "-or", ","):
+            every, branch = every and branch, False
+        elif a == bash_words.OPEN:
+            outer.append((every, branch))
+            every, branch = True, False
+        elif a == bash_words.CLOSE and outer:
+            group = every and branch
+            every, branch = outer.pop()
+            branch = branch or group
+    return True
 
 
 def check(name, paths, state, filtered, exact):
