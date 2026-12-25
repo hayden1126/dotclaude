@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import unittest
 from unittest import mock
 
 import _fixture
@@ -223,6 +224,20 @@ class TrayItems(test_handover.HandoverBase):
         self.write(os.path.join(self.lane_path("docs"), "ready.flag"), "")
         self.assertNotIn("Tray", self.lane("adopt", self.lane_path("docs")))
         self.assertEqual(self.owners(), {"Old": f"{self.key}/main", "Own": f"{self.key}/docs"})
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads a chmod 0 file")
+    def test_a_lane_whose_copy_failed_gives_up_old_items_at_once(self):
+        self.switch_on()
+        self.write(os.path.join(self.main, ".worktreeinclude"), "a.cfg\n")
+        self.write(os.path.join(self.main, "a.cfg"), "local\n")
+        self.write(os.path.join(self.main, ".git", "info", "exclude"), "/a.cfg\n/.lane/\n")
+        self.file("Old", lane="docs")
+        unreadable = os.path.join(self.main, "a.cfg")
+        os.chmod(unreadable, 0)
+        self.addCleanup(os.chmod, unreadable, 0o644)
+        self.assertEqual(self.run_lane("new", "docs").returncode, 1)
+        self.assertEqual(self.lane_json("docs")["setup_failed"], "copy")
+        self.assertEqual(self.owners(), {"Old": f"{self.key}/main"})
 
     def test_the_items_move_only_once_the_lanes_session_has_ended(self):
         # A live session could file one more after the move, and it would stay behind.

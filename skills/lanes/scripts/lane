@@ -1975,6 +1975,9 @@ def cmd_new(args) -> None:
                 # Registered the moment the worktree exists, so a failure below leaves a lane
                 # that `adopt` finishes or `done --abandon` removes, never an orphan worktree.
                 lanelib.write_lane_json(repo, args.id, lane)
+                # Now, and in no `adopt` that finishes the lane: what is filed from here on is this
+                # lane's own.
+                tray_leftovers(repo, args.id)
                 # Before anything else is written in the tree. .worktreeinclude's copies come
                 # after, from the main checkout, which no lane's sandbox can write.
                 verify_new(repo, lane, vstore, config, start, label)
@@ -1985,9 +1988,6 @@ def cmd_new(args) -> None:
                 # whatever its record says: no session starts in the tree while the marker vouches
                 # for it (finished_lane).
                 lane = pinned_update(repo, lane, lambda x: x.update(setup_failed="setup"))
-        # Before the setup, which may fail: whatever is filed from then on is this lane's own, and
-        # an `adopt` that finishes the lane must leave it.
-        tray_leftovers(repo, args.id)
         say(f"lane {args.id}: branch {branch} from {label}, {lanelib.ports_text(lane)}")
         if stale:
             say(stale)
