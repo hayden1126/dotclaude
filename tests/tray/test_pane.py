@@ -1,0 +1,300 @@
+"""The Tray's pane (skills/tray/scripts/traypane.py): its rules on their own, and its life in a tmux
+server of the test's own, where `sleep` stands for Claude. The second part needs the Bash sandbox
+off, since it blocks tmux's socket, and skips without."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "skills/tray/scripts"
+sys.path.insert(0, str(SCRIPTS))
+import traypane  # noqa: E402
+import traystore  # noqa: E402
+
+TRAY_PANE = str(SCRIPTS / "tray-pane")
+KEY = "0123456789ab"
+PLACE = traypane.Place(window_width=200, is_active=False, is_zoomed=False, star="",
+                       title="", folder="/")
+
+
+class Rules(unittest.TestCase):
+    def test_how_wide_it_is_and_what_he_can_see(self):
+        for change, is_small, has_items, want in (
+                ({}, False, True, (52, "open")),
+                ({}, False, False, (3, "empty")),
+                ({}, True, True, (3, "strip")),
+                ({}, True, False, (3, "strip")),  # its first item wouldn't open it
+                ({"window_width": 100}, False, True, (52, "open")),
+                ({"window_width": 99}, False, True, (3, "strip")),
+                ({"window_width": 99}, False, False, (3, "strip")),
+                ({"is_zoomed": True}, False, True, (52, "strip")),
+                ({"is_zoomed": True, "is_active": True}, False, True, (52, "open"))):
+            with self.subTest(change=change, is_small=is_small, has_items=has_items):
+                self.assertEqual(traypane.plan(PLACE._replace(**change), is_small, 52, has_items),
+                                 want)
+
+    def test_settings_that_are_wrong_count_as_not_set(self):
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.dict(os.environ, XDG_CONFIG_HOME=home):
+            self.assertEqual(traypane.settings(), (None, False))
+            os.mkdir(os.path.join(home, "dotclaude"))
+            for text, want in (('host = "pc"\nicons = "plain"\n', ("pc", True)),
+                               ("host = 5", (None, False)), ("host =", (None, False)),
+                               ('icons = "nerd"', (None, False))):
+                with open(os.path.join(home, "dotclaude", "tray.toml"), "w") as f:
+                    f.write(text)
+                self.assertEqual(traypane.settings(), want, text)
+
+    def test_outside_tmux_there_is_no_pane(self):
+        for env in ({}, {"TMUX": "/nowhere/sock,1,0"}, {"TMUX_PANE": "%1"},
+                    {"TMUX": "/nowhere/sock,1,0", "TMUX_PANE": "%1"},
+                    {"TMUX": "/nowhere/sock,1,0", "TMUX_PANE": "-x"}):
+            p = subprocess.run([TRAY_PANE, "open", "{}"], capture_output=True, text=True,
+                               env={"PATH": "/usr/bin:/bin", **env}, timeout=20)
+            self.assertEqual((p.returncode, p.stderr), (traypane.NO_TMUX, ""), env)
+
+
+class InTmux(unittest.TestCase):
+    def setUp(self):
+        if not shutil.which("tmux"):
+            self.skipTest("tmux not installed")
+        try:  # a socket's path has room for 108 bytes
+            self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="tp-", dir="/tmp"))
+        except OSError:
+            self.skipTest("the Bash sandbox blocks tmux's socket; run outside it")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.sock = os.path.join(self.tmp, "s")
+        self.work = os.path.join(self.tmp, "work")
+        os.mkdir(self.work)
+        self.config = os.path.join(self.tmp, "lanes.toml")
+        self.switch(True)
+        self.at = traystore.At(f"{KEY}/lane-a", self.config, os.path.join(self.tmp, ".git"))
+        self.env = {"PATH": os.environ["PATH"], "HOME": self.tmp, "TERM": "xterm-256color",
+                    "LANG": "C.UTF-8", "XDG_STATE_HOME": os.path.join(self.tmp, "state")}
+        p = self.tmux("new-session", "-d", "-s", "t", "-x", "180", "-y", "30", "-c", self.work,
+                      "-P", "-F", "#{pane_id}", "sleep", "600", check=False)
+        if "Operation not permitted" in p.stderr:
+            self.skipTest("the Bash sandbox blocks tmux's socket; run outside it")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.addCleanup(self.tmux, "kill-server", check=False)
+        self.claude = p.stdout.strip()
+        self.server = f"{self.sock},{self.show('#{pid}')}"
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=self.env["XDG_STATE_HOME"]):
+            self.d = traystore.connect(traystore.store_path())
+        self.addCleanup(self.d.close)
+        self.program = TRAY_PANE
+        self.attend()
+
+    # ---- the world
+    def switch(self, on):
+        with open(self.config, "w") as f:
+            f.write(f"tray = {str(on).lower()}\n")
+
+    def tmux(self, *args, check=True):
+        p = subprocess.run(["tmux", "-u", "-S", self.sock, "-f", "/dev/null", *args], env=self.env,
+                           capture_output=True, text=True, timeout=20)
+        if check:
+            self.assertEqual(p.returncode, 0, (args, p.stderr))
+        return p
+
+    def show(self, fmt, pane=None):
+        return self.tmux("display-message", "-p", "-t", pane or self.claude, fmt).stdout.strip("\n")
+
+    def attend(self, ahead=0.0):
+        """A session reads for the lane, and `ahead` seconds from now still does."""
+        with traystore.transaction(self.d):
+            self.d.execute("insert or replace into reader(scope,session,beat) values(?,?,?)",
+                           (self.at.scope, "s", traystore.now() + ahead))
+
+    def file(self, title="Run it"):
+        self.attend()
+        return traystore.op(self.d, self.at, "s", {"action": "add", "kind": "step",
+                                                   "title": title})["id"]
+
+    def open(self, claude=None):
+        """What the plugin runs, under the Claude in that pane."""
+        return subprocess.run([self.program, "open", self.at.text()], capture_output=True, text=True,
+                              timeout=20, env={**self.env, "TMUX": f"{self.server},0",
+                                               "TMUX_PANE": claude or self.claude})
+
+    def wait(self, check, why, seconds=10.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if got := check():
+                return got
+            time.sleep(0.05)
+        err = Path(self.env["XDG_STATE_HOME"], "dotclaude/tray/pane.err")
+        self.fail(f"{why}\n{self.tmux('list-panes', '-a').stdout}"
+                  f"{err.read_text() if err.exists() else ''}")
+
+    def shows(self, claude=None):
+        return traystore.pane_shows(self.d, self.at.scope, f"{self.server} {claude or self.claude}")
+
+    def trays(self):
+        rows = self.tmux("list-panes", "-a", "-F", "#{pane_id} #{@tray_of} #{pane_width}").stdout
+        return {r.split()[0]: int(r.split()[2]) for r in rows.splitlines() if len(r.split()) == 3}
+
+    def tray(self, *titles):
+        """An open Tray with these items: its pane."""
+        for title in titles:
+            self.file(title)
+        self.assertEqual(self.open().returncode, 0)
+        want = "open" if titles else "empty"
+        self.wait(lambda: self.shows() == want, f"never {want}")
+        (pane,) = self.trays()
+        return pane
+
+    # ---- the cases
+    def test_it_opens_beside_claude_and_leaves_him_there(self):
+        tray = self.tray("Run it")
+        self.wait(lambda: self.trays() == {tray: 52}, "not 52 wide")
+        self.assertEqual(self.show("#{pane_active}"), "1")
+        self.assertEqual(self.show("#{pane_current_path}", tray), "/")
+        self.assertEqual(self.show("#{@tray_cwd}", tray), self.work)
+        self.assertIn("Run it", self.tmux("capture-pane", "-p", "-t", tray).stdout)
+
+    def test_the_first_item_opens_it_and_a_new_one_shows(self):
+        tray = self.tray()
+        self.wait(lambda: self.trays() == {tray: 3}, "an empty one is not a strip")
+        self.file("First")
+        self.wait(lambda: self.trays() == {tray: 52} and self.shows() == "open", "it stayed a strip")
+        self.wait(lambda: "First" in self.tmux("capture-pane", "-p", "-t", tray).stdout, "not drawn")
+
+    def test_it_copies_what_the_tab_bar_and_the_menus_read(self):
+        tray = self.tray("x")
+        self.tmux("select-pane", "-t", tray)
+        self.tmux("select-pane", "-t", self.claude, "-T", "✳ export · #(touch nope) x")
+        self.tmux("select-pane", "-t", tray)
+        self.tmux("set-option", "-p", "-t", self.claude, "@claude_star", "1")
+        self.wait(lambda: self.show("#{pane_title}|#{@claude_star}", tray)
+                  == self.show("#{pane_title}|1"), "title and star")
+        self.assertIn("export", self.show("#{pane_title}", tray))
+        self.tmux("set-option", "-pu", "-t", self.claude, "@claude_star")
+        self.wait(lambda: self.show("#{@claude_star}", tray) == "", "the star stayed")
+        self.assertEqual(self.show("#{@tray_of}", tray), self.claude)
+
+    def test_a_narrow_window_makes_it_a_strip_and_a_wide_one_brings_it_back(self):
+        tray = self.tray("x")
+        self.wait(lambda: self.trays() == {tray: 52}, "not 52 wide")
+        for columns, want in ((90, (3, "strip")), (140, (52, "open")), (100, (52, "open")),
+                              (99, (3, "strip")), (220, (52, "open"))):
+            self.tmux("resize-window", "-t", "t", "-x", str(columns))
+            self.wait(lambda: (self.trays()[tray], self.shows()) == want, (columns, want))
+
+    def test_a_width_he_dragged_stays_until_the_window_changes(self):
+        tray = self.tray("x")
+        self.wait(lambda: self.trays() == {tray: 52}, "not 52 wide")
+        self.tmux("resize-pane", "-t", tray, "-x", "70")
+        time.sleep(1.5)
+        self.assertEqual(self.trays(), {tray: 70})
+        self.tmux("resize-window", "-t", "t", "-x", "200")
+        self.wait(lambda: self.trays() == {tray: 52}, "not back at 52")
+
+    def test_the_keys_that_change_its_size_and_the_ones_that_never_close_it(self):
+        tray = self.tray("x")
+        for key, want in (("w", 60), ("w", 44), ("w", 52), ("m", 3), ("m", 52)):
+            self.tmux("send-keys", "-t", tray, key)
+            self.wait(lambda: self.trays() == {tray: want}, (key, want))
+        self.tmux("send-keys", "-t", tray, "C-c", "C-d", "C-z", "C-\\", "Escape", "q")
+        time.sleep(1.2)
+        self.assertEqual(self.trays(), {tray: 52})
+        self.assertEqual(self.shows(), "open")
+
+    def test_claude_zoomed_hides_it(self):
+        tray = self.tray("x")
+        self.tmux("resize-pane", "-Z", "-t", self.claude)
+        self.wait(lambda: self.shows() == "strip", "still counts as seen")
+        self.tmux("resize-pane", "-Z", "-t", self.claude)
+        self.wait(lambda: self.shows() == "open", "not seen again")
+        self.assertEqual(self.trays(), {tray: 52})
+
+    def test_it_closes_with_claude_and_the_tab_with_it(self):
+        """What Shelve does, and an exit."""
+        self.tmux("new-window", "-d", "-t", "t", "sleep", "600")
+        self.tray("x")
+        self.tmux("kill-pane", "-t", self.claude)
+        self.wait(lambda: not self.trays(), "it stayed", 3)
+        self.assertEqual(len(self.tmux("list-windows", "-t", "t").stdout.splitlines()), 1)
+        self.assertEqual(self.d.execute("select count(*) from pane").fetchone()[0], 0)
+
+    def test_it_closes_when_claude_moves_to_another_window(self):
+        self.tray("x")
+        self.tmux("break-pane", "-d", "-s", self.claude)
+        self.wait(lambda: not self.trays(), "it stayed")
+
+    def test_it_closes_at_once_when_the_tray_is_switched_off(self):
+        self.tray("x")
+        self.switch(False)
+        self.wait(lambda: not self.trays(), "it stayed", 3)
+
+    def test_killed_it_is_gone_and_opens_again(self):
+        tray = self.tray("x")
+        self.tmux("kill-pane", "-t", tray)
+        self.assertEqual(self.open().returncode, 0)
+        self.wait(lambda: self.shows() == "open" and self.trays(), "no new one")
+        self.assertNotIn(tray, self.trays())
+
+    def test_one_that_hangs_is_started_again_in_its_place(self):
+        tray = self.tray("x")
+        pid = int(self.show("#{pane_pid}", tray))
+        self.assertEqual(self.open().returncode, 0)
+        self.wait(lambda: int(self.show("#{pane_pid}", tray)) != pid, "the same process")
+        self.wait(lambda: self.shows() == "open", "not open")
+        self.assertEqual(list(self.trays()), [tray])
+
+    def test_the_lane_moves_to_another_tab_and_the_old_tray_closes(self):
+        old = self.tray("x")
+        other = self.tmux("new-window", "-d", "-t", "t", "-c", self.work, "-P", "-F", "#{pane_id}",
+                          "sleep", "600").stdout.strip()
+        self.assertEqual(self.shows(other), "gone")
+        self.assertEqual(self.open(other).returncode, 0)
+        self.wait(lambda: self.shows(other) == "open" and old not in self.trays(), "two Trays", 15)
+        self.assertEqual([self.show("#{@tray_of}", p) for p in self.trays()], [other])
+
+    def test_a_narrow_window_opens_a_strip(self):
+        self.tmux("resize-window", "-t", "t", "-x", "80")
+        self.file("x")
+        self.assertEqual(self.open().returncode, 0)
+        self.wait(lambda: self.shows() == "strip", "not a strip")
+        self.assertEqual(list(self.trays().values()), [3])
+
+    def test_no_room_for_a_pane_is_a_failure_and_not_the_end_of_trying(self):
+        self.tmux("resize-window", "-t", "t", "-x", "2")
+        self.assertEqual(self.open().returncode, 1)
+
+    def test_a_locked_store_neither_ends_it_nor_loses_its_place(self):
+        tray = self.tray("x")
+        self.d.execute("begin immediate")
+        time.sleep(4)
+        self.d.execute("rollback")
+        self.attend()
+        self.wait(lambda: self.shows() == "open", "it didn't come back")
+        self.assertEqual(list(self.trays()), [tray])
+
+    def test_nobody_reads_for_the_lane(self):
+        """Through a /pass it stays, and then it closes. With 6 seconds here for its 30."""
+        self.assertGreater(traypane.UNREAD, 2 * traystore.LEASE - 1)
+        self.program = os.path.join(self.tmp, "tray-pane")
+        with open(self.program, "w") as f:
+            f.write(f"#!{sys.executable} -I\nimport sys\nsys.path.insert(0, {str(SCRIPTS)!r})\n"
+                    f"import traypane\ntraypane.UNREAD, traypane.SELF = 6.0, {self.program!r}\n"
+                    "sys.exit(traypane.main(sys.argv[1:]))\n")
+        os.chmod(self.program, 0o755)
+        tray = self.tray("x")
+        for _ in range(2):
+            self.attend(ahead=-traystore.LEASE - 1)
+            time.sleep(4)
+            self.assertEqual(list(self.trays()), [tray])
+            self.attend()
+            time.sleep(1)
+        self.attend(ahead=-traystore.LEASE - 1)
+        self.wait(lambda: not self.trays(), "it stayed", 12)
+
+
+if __name__ == "__main__":
+    unittest.main()

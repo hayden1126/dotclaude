@@ -95,9 +95,10 @@ TABLES = (
     # stopped: why nothing starts a turn there until he types (STOPPED)
     """create table reader(scope text primary key, session text not null, beat real not null,
          stopped text not null default 'no') without rowid""",
-    # the pane that draws a scope's Tray: its tmux id, and what he can see of it (SHOWN)
-    """create table pane(scope text primary key, id text not null, shown text not null,
-         beat real not null) without rowid""")
+    # the pane that draws a scope's Tray and the Claude it is beside, each as pane_here says it, and
+    # what he can see of it (SHOWN)
+    """create table pane(scope text primary key, id text not null, beside text not null,
+         shown text not null, beat real not null) without rowid""")
 # From the schema before, by its number.
 UPGRADES = {1: (
     "alter table item add column opened int not null default 0",  # the words he last opened
@@ -902,20 +903,41 @@ def board(d: sqlite3.Connection, at: At) -> dict:
 
 
 # ---- the pane's own row -----------------------------------------------------------------------
-def pane_beat(d: sqlite3.Connection, scope: str, pane: str, shown: str) -> None:
-    """The pane says that it is there and what it shows. The newest pane has the row."""
-    d.execute("insert into pane values(?,?,?,?) on conflict(scope) do update set "
-              "id=excluded.id, shown=excluded.shown, beat=excluded.beat", (scope, pane, shown, now()))
+def pane_here(pane: str | None = None) -> str | None:
+    """A tmux pane, this process's by default, named so that no pane of a different server has the
+    same name. None outside tmux."""
+    server, pane = os.environ.get("TMUX", "").rpartition(",")[0], pane or os.environ.get("TMUX_PANE")
+    return f"{server} {pane}" if server and pane else None
+
+
+def pane_row(d: sqlite3.Connection, scope: str) -> sqlite3.Row | None:
+    """The scope's pane, unless it stopped saying that it is there."""
+    row = d.execute("select * from pane where scope=?", (scope,)).fetchone()
+    return row if row and 0 <= now() - row["beat"] <= PANE_LEASE else None
+
+
+def pane_beat(d: sqlite3.Connection, scope: str, pane: str, beside: str, shown: str,
+              is_first: bool = False) -> bool:
+    """The pane says that it is there and what it shows. False: a newer one has taken its place,
+    as each does with its first beat, and this one should close."""
+    with transaction(d):
+        row = pane_row(d, scope)
+        if row and row["id"] != pane and not is_first:
+            return False
+        d.execute("insert or replace into pane values(?,?,?,?,?)",
+                  (scope, pane, beside, shown, now()))
+    return True
 
 
 def pane_left(d: sqlite3.Connection, scope: str, pane: str) -> None:
     d.execute("delete from pane where scope=? and id=?", (scope, pane))
 
 
-def pane_shows(d: sqlite3.Connection, scope: str) -> str:
-    """What he can see of a scope's Tray: one of SHOWN, or gone."""
-    row = d.execute("select shown, beat from pane where scope=?", (scope,)).fetchone()
-    return row["shown"] if row and 0 <= now() - row["beat"] <= PANE_LEASE else "gone"
+def pane_shows(d: sqlite3.Connection, scope: str, beside: str | None) -> str:
+    """What he can see of a scope's Tray: one of SHOWN, or gone. beside: the asking session's pane.
+    A Tray beside a different one is gone too: the lane's session has moved, so it gets a new one."""
+    row = pane_row(d, scope)
+    return row["shown"] if row and beside in (None, row["beside"]) else "gone"
 
 
 def give_to_lead(d: sqlite3.Connection, key: str, lane_id: str) -> int:
@@ -965,6 +987,7 @@ class Bell:
         self.due = None      # when to ring for what was found
         self.offered = set()  # (mark, how) rung for already
         self.rung = now()
+        self.beside = pane_here()
         self.pane = None     # what the plugin was told of the pane; None: nothing yet
         self.looked = None   # the store's version when the pane was last looked at
 
@@ -993,7 +1016,7 @@ class Bell:
         if stamp == self.looked and not due:
             return
         self.looked, was = stamp, self.pane
-        self.pane = pane_shows(self.d, self.scope)
+        self.pane = pane_shows(self.d, self.scope, self.beside)
         if self.pane != was:
             say({"pane": self.pane})
 

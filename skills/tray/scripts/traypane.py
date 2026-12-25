@@ -1,0 +1,370 @@
+"""The Tray's pane: how it gets beside Claude, and its life there. trayview.py draws it, trayterm.py
+is its terminal, traystore.py holds the items.
+
+It belongs to one Claude pane, and follows it: it copies its title, star and folder, so the tab
+bar and the tab's menus work the same with the focus on the Tray. It closes by itself when that
+pane is gone, when a newer Tray has taken over, when the Tray is switched off, or when no session has
+read for its lane for UNREAD seconds. A /pass is shorter than that, so the Tray stays through one.
+
+It runs in /, since a folder of the lane would keep `lane done` from removing it."""
+import contextlib
+import os
+import re
+import select
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+import tomllib
+import traceback
+from typing import NamedTuple
+
+import trayterm
+import traystore
+import trayview
+
+NO_TMUX = 3        # exit code of `open`: no tmux here, so there will be no pane
+WIDTHS = (52, 60, 44)  # columns, in the order the width key steps through
+STRIP = 3          # columns of a minimized Tray
+NARROW = 100       # a window with fewer columns gets the strip
+LOOK = 0.5         # seconds between looks at the store
+ASK = 1.0          # seconds between looks at Claude's pane while the tab shows this one's title
+ASK_IDLE = 5.0     # and otherwise
+UNREAD = 30.0      # seconds without a session before it closes
+PANE_ID = re.compile(r"%[0-9]+")
+TOOK = 3.0         # seconds a tmux call may take
+SELF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tray-pane")
+
+
+class TmuxFailed(Exception):
+    """tmux said no: what it was asked for isn't there, or it isn't running."""
+
+
+class TmuxSlow(TmuxFailed):
+    """It gave no answer in time, which says nothing about what is there."""
+
+
+def tmux(*args: str) -> str:
+    """-u: without it, a server started in no UTF-8 locale prints tabs and accents as _."""
+    try:
+        run = subprocess.run(["tmux", "-u", *args], capture_output=True, text=True, errors="replace",
+                             timeout=TOOK, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as e:
+        raise TmuxSlow(str(e)) from None
+    except OSError as e:
+        raise TmuxFailed(str(e)) from None
+    if run.returncode:
+        raise TmuxFailed(run.stderr.strip())
+    return run.stdout
+
+
+# ---- beside Claude ----------------------------------------------------------------------------
+def open_pane(at: str) -> int:
+    """Put the Tray of `at` beside the Claude whose environment this runs in. A Tray that is there
+    already but that nobody hears from is started again in its place."""
+    claude = os.environ.get("TMUX_PANE", "")
+    if not (traystore.pane_here() and PANE_ID.fullmatch(claude)):
+        return NO_TMUX
+    fields = "#{pane_id}\t#{window_width}\t#{@tray_of}"
+    try:
+        panes = [line.split("\t") for line in
+                 tmux("list-panes", "-t", claude, "-F", fields).splitlines()]
+    except TmuxSlow:
+        raise
+    except TmuxFailed:
+        return NO_TMUX
+    start = ["-c", "/"]
+    for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME"):  # the server's own may differ
+        if name in os.environ:
+            start += ["-e", f"{name}={os.environ[name]}"]
+    start += [SELF, "draw", at, claude]
+    was = next((pane for pane, _, beside in panes if beside == claude), None)
+    if was:
+        tmux("respawn-pane", "-k", "-t", was, *start)
+    else:
+        width = STRIP if int(panes[0][1]) < NARROW else WIDTHS[0]
+        tmux("split-window", "-h", "-d", "-l", str(width), "-t", claude, *start)
+    return 0
+
+
+class Place(NamedTuple):
+    """Where the Tray's pane is, and what it copies from Claude's."""
+    window_width: int
+    is_active: bool  # its title is the tab's
+    is_zoomed: bool  # one pane fills the window
+    star: str
+    title: str
+    folder: str
+
+
+MINE = "#{window_id}\t#{window_width}\t#{pane_active}\t#{window_zoomed_flag}"
+CLAUDES = "#{window_id}\t#{pane_dead}\t#{?@claude_star,1,}\t#{pane_title}\t#{pane_current_path}"
+
+
+def look_around(me: str, claude: str) -> Place | None:
+    """None: Claude's pane is gone, or in a different window. Raises TmuxSlow."""
+    try:
+        out = tmux("display-message", "-p", "-t", me, MINE, ";",
+                   "display-message", "-p", "-t", claude, CLAUDES)
+        mine, _, claudes = out.partition("\n")
+        window, window_width, active, zoomed = mine.split("\t")
+        # The folder last: it may hold anything.
+        beside, is_dead, star, title, folder = claudes.removesuffix("\n").split("\t", 4)
+    except TmuxSlow:
+        raise
+    except (TmuxFailed, ValueError):
+        return None
+    if beside != window or is_dead == "1":
+        return None
+    return Place(int(window_width), active == "1", zoomed == "1", star, title, folder)
+
+
+def plan(place: Place, is_small: bool, width: int, has_items: bool) -> tuple[int, str]:
+    """How wide the Tray should be, and what he can see of it (traystore.SHOWN)."""
+    if is_small or place.window_width < NARROW:
+        return STRIP, "strip"
+    if place.is_zoomed and not place.is_active:
+        return width, "strip"
+    if not has_items:
+        return STRIP, "empty"
+    return width, "open"
+
+
+# ---- its settings -----------------------------------------------------------------------------
+class Settings(NamedTuple):
+    """This device's, from ~/.config/dotclaude/tray.toml, which only he writes."""
+    host: str | None = None  # what `ssh` on his other computer calls this one
+    is_plain: bool = False   # icons that need no Nerd Font
+
+
+def settings() -> Settings:
+    """Whatever is missing or wrong there counts as not set."""
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    try:
+        with open(os.path.join(base, "dotclaude", "tray.toml"), "rb") as f:
+            said = tomllib.load(f)
+    except (OSError, ValueError):
+        return Settings()
+    host = said.get("host")
+    return Settings(host if isinstance(host, str) else None, said.get("icons") == "plain")
+
+
+# ---- its life ---------------------------------------------------------------------------------
+class Pane:
+    def __init__(self, d: sqlite3.Connection, at: traystore.At, me: str, claude: str,
+        screen: trayterm.Screen,
+    ):
+        self.d, self.at, self.me, self.claude, self.screen = d, at, me, claude, screen
+        self.name, self.beside = traystore.pane_here(me), traystore.pane_here(claude)
+        self.switch = traystore.Switch(at.config)
+        self.keys = trayterm.Keys()
+        self.view = trayview.View(settings())
+        self.is_small, self.width = False, WIDTHS[0]
+        self.board, self.stamp = None, None
+        self.place: Place | None = None
+        self.copied: dict = {}  # what its own pane has of Claude's
+        self.fitted = None      # the window's width and the Tray's, when it was last fitted
+        self.shown = None       # as last told to the store
+        self.beat = self.asked = self.read = float("-inf")
+        self.began = time.monotonic()
+        self.to_copy: tuple[float, str] | None = None
+
+    # ---- what it knows
+    def look(self) -> str | None:
+        """One look at the store and at tmux. Returns why the pane should close, or None."""
+        t = time.monotonic()
+        if not self.switch.on():
+            return "switched off"
+        is_due = t - self.beat >= traystore.BEAT
+        with self.trouble():
+            stamp = self.d.execute("PRAGMA data_version").fetchone()[0]
+            if stamp != self.stamp or is_due:
+                self.board, self.stamp = traystore.board(self.d, self.at), stamp
+        if self.board and self.board["attended"]:
+            self.read = t
+        if t - max(self.read, self.began) > UNREAD:
+            return "nobody reads for the lane"
+        if t - self.asked >= (ASK if self.place and self.place.is_active else ASK_IDLE):
+            self.asked = t
+            try:
+                self.place = look_around(self.me, self.claude)
+            except TmuxSlow:
+                if self.place is None:
+                    return None
+            if self.place is None:
+                return "no Claude beside it"
+            self.copy_claudes(self.place)
+        if self.place is None:
+            return None
+        width, shown = plan(self.place, self.is_small, self.width, self.has_items())
+        self.fit(width)
+        if (is_due or shown != self.shown) and not self.tell(shown):
+            return "a newer Tray took over"
+        return None
+
+    def has_items(self) -> bool:
+        return bool(self.board and (self.board["items"] or self.board["lanes"]))
+
+    def tell(self, shown: str) -> bool:
+        """The beat. False: a newer pane has the place. It needn't outlast a power cut, so it
+        doesn't wait for the disk as his ticks do."""
+        with self.trouble():
+            self.d.execute("PRAGMA synchronous=NORMAL")
+            try:
+                is_mine = traystore.pane_beat(self.d, self.at.scope, self.name, self.beside, shown,
+                                              is_first=self.shown is None)
+            finally:
+                self.d.execute("PRAGMA synchronous=FULL")
+            self.beat, self.shown = time.monotonic(), shown
+            return is_mine
+        return True
+
+    @contextlib.contextmanager
+    def trouble(self):
+        """A store that is locked or full doesn't end the pane: it says so, and looks again."""
+        try:
+            yield
+            self.view.trouble = ""
+        except sqlite3.Error as e:
+            self.view.trouble = f"The Tray's store doesn't answer ({e})"
+
+    # ---- what it does to tmux
+    def copy_claudes(self, place: Place) -> None:
+        """The tab bar and the menus read these from the pane with the focus."""
+        want = {"@claude_star": place.star, "@tray_cwd": place.folder}
+        with contextlib.suppress(TmuxFailed):
+            for name, value in want.items():
+                if self.copied.get(name) != value:
+                    tmux("set-option", "-p", "-t", self.me, *(
+                        [name, value] if value else ["-u", name]))
+                    self.copied[name] = value
+        if self.copied.get("title") != place.title:
+            # Not with select-pane -T, which would run a #(command) in a title.
+            self.screen.write(f"\x1b]2;{trayterm.safe(place.title)}\x1b\\".encode())
+            self.copied["title"] = place.title
+
+    def fit(self, width: int) -> None:
+        """Set the width when it changes, or the window's does. In between it is his to drag."""
+        want = (self.place.window_width, width)
+        if self.place.is_zoomed or want == self.fitted:
+            return
+        self.fitted = want
+        with contextlib.suppress(TmuxFailed):
+            tmux("resize-pane", "-t", self.me, "-x", str(width))
+
+    # ---- what he does
+    def on(self, event) -> None:
+        """One key, click or paste. What the view makes of it comes back as an act."""
+        if event == trayterm.Key("focus"):
+            self.asked = float("-inf")  # its title shows from now on
+        for act, *args in self.view.on(event, self.board):
+            getattr(self, f"do_{act}")(*args)
+
+    def do_small(self) -> None:
+        self.is_small = not self.is_small
+
+    def do_width(self) -> None:
+        self.width = WIDTHS[(WIDTHS.index(self.width) + 1) % len(WIDTHS)]
+
+    def do_item(self, do: str, item: int, rev: int, text: str | None = None) -> None:
+        """An act on an item, on disk before the Tray shows it as done."""
+        try:
+            traystore.hayden(self.d, self.at.key, {"do": do, "id": item, "rev": rev, "text": text})
+        except traystore.Refused as e:
+            self.view.said(item, f"Not saved: {e}")
+        except sqlite3.Error as e:
+            self.view.said(item, f"Not saved, try again ({e})")
+        else:
+            self.view.saved(do, item)
+        self.stamp = None  # its own writes don't show in data_version
+
+    def do_opened(self, item: int, rev: int) -> None:
+        with self.trouble():
+            traystore.opened(self.d, self.at.key, item, rev)
+        self.stamp = None
+
+    def do_copy(self, text: str) -> None:
+        self.screen.copy(" ")
+        self.to_copy = (time.monotonic() + trayterm.COPY_GAP, text)
+
+    # ---- the loop
+    def run(self) -> str:
+        """Until there is a reason to close, which it returns."""
+        woken = wake_on(signal.SIGTERM, signal.SIGHUP, signal.SIGWINCH)
+        while True:
+            if why := self.look():
+                return why
+            self.screen.draw(self.view.rows(self.board, *self.screen.size()))
+            ready = select.select([self.screen.fd_in, woken], [], [], self.pause())[0]
+            if self.to_copy and time.monotonic() >= self.to_copy[0]:
+                self.screen.copy(self.to_copy[1])
+                self.to_copy = None
+            if woken in ready:
+                if set(os.read(woken, 1024)) - {signal.SIGWINCH}:
+                    return "told to end"
+                self.asked = float("-inf")
+                self.screen.again()
+            if self.screen.fd_in in ready:
+                data = os.read(self.screen.fd_in, 65536)
+                if not data:
+                    return "no terminal"
+                events = self.keys.feed(data)
+            else:
+                events = self.keys.late()
+            for event in events:
+                self.on(event)
+
+    def pause(self) -> float:
+        if self.keys.rest and self.keys.pasting is None:
+            return trayterm.ESC_WAIT
+        if self.to_copy:
+            return max(0.0, min(LOOK, self.to_copy[0] - time.monotonic()))
+        return LOOK
+
+
+def wake_on(*signals: int) -> int:
+    """A descriptor with a byte for each of these signals, its number."""
+    out, into = os.pipe()
+    os.set_blocking(into, False)
+    signal.set_wakeup_fd(into)
+    for number in signals:
+        signal.signal(number, lambda *_: None)
+    return out
+
+
+def draw_pane(at_text: str, claude: str) -> int:
+    """What runs in the pane."""
+    at, me = traystore.At.read(at_text), os.environ.get("TMUX_PANE", "")
+    if not (traystore.pane_here(me) and PANE_ID.fullmatch(me) and PANE_ID.fullmatch(claude)):
+        return NO_TMUX
+    tmux("set-option", "-p", "-t", me, "@tray_of", claude, ";",
+         "set-option", "-p", "-t", me, "remain-on-exit", "off")
+    with contextlib.closing(traystore.connect(traystore.store_path())) as d:
+        try:
+            with trayterm.Screen() as screen:
+                Pane(d, at, me, claude, screen).run()
+        finally:
+            with contextlib.suppress(sqlite3.Error):
+                traystore.pane_left(d, at.scope, traystore.pane_here(me))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    match argv:
+        case ["open", at]:
+            try:
+                return open_pane(at)
+            except TmuxFailed as e:
+                print(f"tray-pane: {e}", file=sys.stderr)
+                return 1
+        case ["draw", at, claude]:
+            try:
+                return draw_pane(at, claude)
+            except Exception:  # the pane closes with it, so it is kept where somebody can look
+                path = os.path.join(traystore.state_dir(), "tray", "pane.err")
+                with contextlib.suppress(OSError), open(path, "w") as f:
+                    f.write(f"{time.ctime()}\n{traceback.format_exc()}")
+                return 1
+    print("usage: tray-pane open AT | tray-pane draw AT PANE", file=sys.stderr)
+    return 2

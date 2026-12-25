@@ -306,6 +306,9 @@ class World:
         shim = plugin / "scripts/tray-store"
         shim.write_text(SHIM.format(scripts=str(TRAY / "scripts")))
         shim.chmod(0o755)
+        # The pane as it ships, from this checkout: it finds the lanes code beside itself.
+        (plugin / "scripts/tray-pane").unlink()
+        (plugin / "scripts/tray-pane").symlink_to(TRAY / "scripts/tray-pane")
 
     def git(self, *args, cwd):
         return subprocess.run(["git", *args], cwd=cwd, env=self.env, check=True,

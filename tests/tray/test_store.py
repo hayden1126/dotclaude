@@ -299,8 +299,8 @@ class ThePane(Store):
     def board(self, lane="x", key=ONE):
         return traystore.board(self.d, self.at(lane, key))
 
-    def show(self, shown, lane="x", pane="%7"):
-        traystore.pane_beat(self.d, f"{ONE}/{lane}", pane, shown)
+    def show(self, shown, lane="x", pane="%7", beside="%1", is_first=False):
+        return traystore.pane_beat(self.d, f"{ONE}/{lane}", pane, beside, shown, is_first)
 
     def test_a_lanes_board(self):
         first = self.file("Run it", waits=True, body={"text": "now", "copy": "ls"})
@@ -383,7 +383,7 @@ class ThePane(Store):
         self.assertFalse(self.board()["attended"])
 
     def test_what_he_can_see(self):
-        seen = lambda: traystore.pane_shows(self.d, f"{ONE}/x")
+        seen = lambda: traystore.pane_shows(self.d, f"{ONE}/x", "%1")
         self.assertEqual(seen(), "gone")
         for shown in ("open", "strip", "empty"):
             self.show(shown)
@@ -399,7 +399,27 @@ class ThePane(Store):
     def test_a_beat_from_before_a_restart_shows_nothing(self):
         self.show("open")
         self.clock = 50.0
-        self.assertEqual(traystore.pane_shows(self.d, f"{ONE}/x"), "gone")
+        self.assertEqual(traystore.pane_shows(self.d, f"{ONE}/x", "%1"), "gone")
+
+    def test_a_newer_pane_takes_over_and_the_older_one_hears_so(self):
+        self.assertTrue(self.show("open", pane="%7", is_first=True))
+        self.assertTrue(self.show("open", pane="%8", is_first=True))
+        self.assertFalse(self.show("strip", pane="%7"))
+        self.assertTrue(self.show("open", pane="%8"))
+        self.clock += traystore.PANE_LEASE + 1  # the newer one died, and the older one is still there
+        self.assertTrue(self.show("open", pane="%7"))
+
+    def test_a_tray_beside_another_claude_does_not_count(self):
+        """The lane's session has moved to a different tab."""
+        self.show("open", beside="%1")
+        self.assertEqual([traystore.pane_shows(self.d, f"{ONE}/x", beside)
+                          for beside in ("%1", "%2", None)], ["open", "gone", "open"])
+
+    def test_a_pane_is_named_with_its_server(self):
+        for env, want in (({"TMUX": "/tmp/a,b,12,3", "TMUX_PANE": "%4"}, "/tmp/a,b,12 %4"),
+                          ({"TMUX_PANE": "%4"}, None), ({"TMUX": "/tmp/a,12,3"}, None)):
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(traystore.pane_here(), want)
 
     def test_a_closing_lane_takes_its_pane_along(self):
         self.show("open")
@@ -1091,7 +1111,8 @@ class TheBell(Store):
         self.item = self.file(waits=True)
         self.other = traystore.connect(self.path)  # his pane: a connection sees only others' writes
         self.addCleanup(self.other.close)
-        self.bell = traystore.Bell(self.d, f"{ONE}/x", f"{ONE} x")
+        with mock.patch.object(traystore, "pane_here", return_value="%1"):
+            self.bell = traystore.Bell(self.d, f"{ONE}/x", f"{ONE} x")
 
     def act(self, do, text=None):
         traystore.hayden(self.other, ONE, {"do": do, "id": self.item, "rev": self.rev(self.item),
@@ -1136,16 +1157,16 @@ class TheBell(Store):
 
     def test_it_says_what_he_can_see_of_the_tray_at_first_and_when_that_changes(self):
         self.assertEqual(self.said(2), [{"holder": True}, {"pane": "gone"}])
-        traystore.pane_beat(self.other, f"{ONE}/x", "%7", "open")
+        traystore.pane_beat(self.other, f"{ONE}/x", "%7", "%1", "open")
         self.assertEqual(self.said(2), [{"pane": "open"}])
-        traystore.pane_beat(self.other, f"{ONE}/x", "%7", "strip")
+        traystore.pane_beat(self.other, f"{ONE}/x", "%7", "%1", "strip")
         self.assertEqual(self.said(2), [{"pane": "strip"}])
         self.assertEqual(self.said(traystore.PANE_LEASE + traystore.BEAT), [{"pane": "gone"}])
 
     def test_a_session_that_does_not_read_hears_nothing_of_the_pane(self):
         """It would open one beside the other session's."""
-        self.bell = traystore.Bell(self.d, f"{ONE}/x", "next")  # setUp's session has the place
-        traystore.pane_beat(self.other, f"{ONE}/x", "%7", "open")
+        self.bell.session = "next"  # setUp's session has the place
+        traystore.pane_beat(self.other, f"{ONE}/x", "%7", "%1", "open")
         self.assertEqual(self.said(2), [{"holder": False}])
         self.d.execute("delete from reader")
         self.assertEqual(self.said(traystore.BEAT + 1), [{"holder": True}, {"pane": "open"}])
