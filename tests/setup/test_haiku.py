@@ -207,6 +207,8 @@ class WantsInput(Base):
                 "Done.\n\nWaiting on you:\n- Approve the push.",
                 "Done.\n\nWaiting on Hayden: the merge approval.",
                 "Done.\n\n**Waiting on you:** pick A or B.",
+                "Done.\n\nWaiting on you: T7",  # by its number on the Tray (docs/tray.md)
+                "Done.\n\n**Waiting on you:** T7, T9",
                 "## Push\n**Waiting on you:** approve the push.\n\nWaiting on the lead: the go."
                 "\n\n**Waiting on you:**\n- Approve the push.",
                 "Restored.\n\n**Waiting on you:**\n```\n! git restore x\n```",

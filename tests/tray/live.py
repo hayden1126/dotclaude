@@ -1176,6 +1176,38 @@ def cleared_after_an_esc(world, check):
 
 # ---- the check of each reply --------------------------------------------------------------------------------------
 @case
+def pane_is_used(world, check):
+    """From his keys and clicks on the Tray to the session, and back."""
+    s = world.session().start().reads()
+    keys = lambda *what: world.tmux("send-keys", "-t", s.tray, *what)
+    screen = lambda: world.tmux("capture-pane", "-p", "-t", s.tray)
+    s.play("file them", [call(action="add", kind="step", title="RUN-IT", waits=True),
+                         call(action="add", kind="waiting", title="WHICH-ONE", waits=True)], [say("x")])
+    s.shows("open")
+    s.wait(lambda: "WHICH-ONE" in screen(), 5, "both on the Tray")
+    keys("Down", "Space")
+    s.hears('"RUN-IT": Hayden ticked')
+    check("a tick with the space bar wakes the session", True)
+    keys("a")
+    keys("-l", "the second one")
+    keys("Enter")
+    s.hears('"WHICH-ONE": Hayden answered')
+    check("an answer typed there does too", "the second one" in s.requests[-1].text)
+    s.play("close them", [call(action="withdraw", id="T1", rev=2, reason="done"),
+                          call(action="withdraw", id="T2", rev=2, reason="done")], [say("x")])
+    s.shows("empty")
+    check("with nothing left it is a strip",
+          world.tmux("display", "-p", "-t", s.tray, "#{pane_width}") == "3")
+    time.sleep(0.6)
+    keys("-l", "\x1b[<0;2;5M")
+    s.wait(lambda: "2 recently closed" in screen(), 5, "the strip to open")
+    keys("h", "Down", "Down", "u")
+    s.hears('"RUN-IT": Hayden took that back')
+    s.shows("open")
+    check("an undo after it was closed opens it again, for both", s.state(1) == "open")
+
+
+@case
 def lists_in_chat(world, check):
     s = world.session().start().reads()
     s.script.replies = [

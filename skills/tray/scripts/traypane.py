@@ -413,11 +413,10 @@ class Pane:
                 events = self.keys.feed(data)
             else:
                 events = self.keys.late()
-            for event in events:  # each on what the one before left, as he sees it
-                if self.on(event):
-                    if why := self.look():
-                        return why
-                    self.draw()
+            for event in events:  # each on what the one before left, also when they come together
+                if self.on(event) and (why := self.look()):
+                    return why
+                self.draw()
 
     def draw(self) -> None:
         self.screen.draw(self.view.rows(self.board, *self.screen.size()))

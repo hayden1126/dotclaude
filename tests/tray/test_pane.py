@@ -284,8 +284,8 @@ class InTmux(unittest.TestCase):
         self.wait(lambda: self.trays() == {tray: 3} and self.shows() == "empty", "not a strip again")
         self.keys(tray, "m")
         self.see(tray, "2 recently closed")
-        self.keys(tray, "h")
-        self.see(tray, "Old thing")
+        self.keys(tray, "-l", "h\x1b[B\x1b[Bu")  # all in one read
+        self.wait(lambda: self.item(item)["state"] == "open", "the older one wasn't opened again")
 
     def test_it_opens_beside_claude_and_leaves_him_there(self):
         tray = self.tray("Run it")
