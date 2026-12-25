@@ -416,17 +416,21 @@ def bundle(waiting: list[Waiting]) -> dict | None:
             "text": "\n".join(text for _, text in sorted(lines))}
 
 
-def take(d: sqlite3.Connection, scope: str, session: str) -> bool:
+def take(d: sqlite3.Connection, scope: str, session: str, is_bell: bool = False) -> bool:
     """Whether session reads for the lane, taking the place if it is free. One at a time: with
     two, each would hear half. A new one is told again what the last one heard and didn't end its
-    turn on, and any item still ticked or answered."""
+    turn on, and any item still ticked or answered. Only the bell renews a place that was given up
+    or has lapsed, so a call that ends after its session left can't hold up the next one."""
     # From before the machine started again. Gone at the first look of any session, or the lane
     # would seem to be attended once the clock gets back to there.
     d.execute("delete from reader where beat>?", (now(),))
     reader = d.execute("select * from reader where scope=?", (scope,)).fetchone()
     new = reader is None or reader["session"] != session
-    if reader and new and now() - reader["beat"] <= LEASE:
+    lapsed = reader is None or now() - reader["beat"] > LEASE
+    if new and not lapsed:
         return False
+    if lapsed and not new and not is_bell:
+        return True
     if new:
         d.execute("update follow set told=min(told,done) where scope=?", (scope,))
         d.execute("update follow set told=min(told, (select max(seq) from event "
@@ -703,9 +707,14 @@ def turn(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
     seen no list yet, and for the lead what lies in lanes with nobody there."""
     if not take(d, at.scope, session):
         return {"reader": False}
-    return {"reader": True,
-            "pending": bundle(waits_for(d, at.scope, request.get("skip", []))),
-            "items": open_items(d, at, own=True) if request.get("list") else None,
+    waiting = waits_for(d, at.scope, request.get("skip", []))
+    pending = bundle(waiting)
+    items = open_items(d, at, own=True) if request.get("list") else None
+    later = {w.item for w in waiting if w.mark not in pending["seqs"]}
+    for item in items or []:
+        if item["id"] in later:  # some of its news doesn't fit: see event_line
+            item["rev"] = None
+    return {"reader": True, "pending": pending, "items": items,
             "alone": left_alone(d, at) if request.get("lead") and at.is_lead else None}
 
 
@@ -868,7 +877,7 @@ class Bell:
     def keep_place(self) -> None:
         was = self.holder
         with transaction(self.d):
-            self.holder = take(self.d, self.scope, self.session)
+            self.holder = take(self.d, self.scope, self.session, is_bell=True)
         self.beat = now()
         if self.holder != was:
             self.seen = self.due = None
@@ -973,7 +982,7 @@ def main(argv: list[str]) -> int:
         try:
             say(run_op(args.at, args.session, sys.stdin.buffer.read()))
         except sqlite3.OperationalError as e:
-            if e.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+            if e.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY:  # the low byte: any kind of busy
                 raise
             print(f"the store is locked: {e}", file=sys.stderr)
             return LOCKED

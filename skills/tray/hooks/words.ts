@@ -53,7 +53,8 @@ export const TOOL = {
   },
 }
 
-const line = (i: Item) => `- T${i.id} (${i.scope}, ${i.kind}, ${i.state}, rev ${i.rev}) `
+const line = (i: Item) => `- T${i.id} (${i.scope}, ${i.kind}, ${i.state}, `
+  + (i.rev === null ? 'more about it follows) ' : `rev ${i.rev}) `)
   + quoted(i.title)
   + (i.answer ? `, answered ${quoted(i.answer)}` : '')
   + (i.he_said.length ? `, he said ${quoted(i.he_said)}` : '')

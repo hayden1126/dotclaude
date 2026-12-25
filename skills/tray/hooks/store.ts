@@ -7,7 +7,8 @@ export type How = 'wake' | 'soon' | 'quiet'
 /** What he did that the lane hasn't been told: which events, how urgent, and the lines to add. */
 export type Pending = { seqs: string[]; how: How; text: string }
 export type Item = {
-  id: number; scope: string; kind: string; state: string; rev: number; title: string
+  id: number; scope: string; kind: string; state: string; title: string
+  rev: number | null  // null: he did more, which the news beside it doesn't tell yet
   answer: string | null; he_said: string[]
 }
 export type TurnStart =

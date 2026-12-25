@@ -409,6 +409,17 @@ class WhatIsTold(Store):
         self.assertNotIn("(rev", first)
         self.assertIn(f'- T{a} (rev 3, x) "A": Hayden took that back', rest)
 
+    def test_the_list_beside_a_cut_message_leaves_those_revs_out_too(self):
+        a, b, c = self.file("A"), self.file("B"), self.file("C")
+        self.him("tick", a)
+        for _ in range(20):
+            self.him("note", b, "x" * 1900)
+        self.him("untick", a)
+        got = self.op("turn", list=True)
+        self.assertEqual({i["id"]: i["rev"] for i in got["items"]}, {a: None, b: None, c: 1})
+        self.op("confirm", seqs=got["pending"]["seqs"])
+        self.assertEqual([i["rev"] for i in self.op("turn", list=True)["items"]], [3, 21, 1])
+
     def test_a_long_history_is_listed_in_short(self):
         item = self.file()
         for n in range(40):
@@ -549,14 +560,15 @@ class LeadAndLanes(Store):
         self.parked.add(f"{ONE}/x")
         self.assertEqual(alone(), "")  # parked, and its session is still there
         self.clock += traystore.LEASE + 1
-        self.op("turn", "y")
+        traystore.take(self.d, f"{ONE}/y", f"{ONE} y", is_bell=True)
         self.assertEqual(alone(), f'- T{item} (rev 2, x) "LONELY": Hayden ticked it')
         self.parked.clear()
         self.assertEqual(alone(), "")  # only restarting, perhaps
         self.clock += traystore.GONE
-        self.op("turn", "y")
+        traystore.take(self.d, f"{ONE}/y", f"{ONE} y", is_bell=True)
         self.him("problem", item, "half ran")
         self.assertEqual(len(alone().splitlines()), 2)
+        traystore.take(self.d, f"{ONE}/x", f"{ONE} x", is_bell=True)
         self.assertEqual(self.pending("x")["how"], "wake")  # the lane still gets it all
         self.assertEqual(alone(), "")
 
@@ -577,6 +589,12 @@ class LeadAndLanes(Store):
                 self.parked.clear()
                 self.clock = traystore.GONE + 1
                 self.assertIn("LONELY", alone())
+
+    def test_a_call_that_ends_after_the_session_left_does_not_take_its_place_back(self):
+        self.op("turn", session="s1")
+        traystore.leave(self.d, f"{ONE}/x", "s1")
+        self.assertEqual(self.op("finished", session="s1", seqs=[]), {"ok": 1})
+        self.assertTrue(self.op("turn", session="s2")["reader"])
 
     def test_a_beat_from_before_a_restart_never_counts_again(self):
         item = self.file("LONELY")
@@ -717,6 +735,21 @@ class TheFile(Store):
         with mock.patch.dict(os.environ, XDG_STATE_HOME=os.path.join(self.tmp, "none")):
             self.assertEqual(traystore.hand_over(ONE, "x"), 0)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "none")))
+
+    def test_any_kind_of_busy_counts_as_locked(self):
+        for code, want in ((sqlite3.SQLITE_BUSY, traystore.LOCKED),
+                           (sqlite3.SQLITE_BUSY_RECOVERY, traystore.LOCKED),
+                           (sqlite3.SQLITE_FULL, None)):
+            failure = sqlite3.OperationalError("no")
+            failure.sqlite_errorcode = code
+            with self.subTest(code), mock.patch.object(traystore, "run_op", side_effect=failure), \
+                    mock.patch.object(sys, "stdin", mock.Mock()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                if want is None:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        traystore.main(["op", self.at().text(), "s"])
+                else:
+                    self.assertEqual(traystore.main(["op", self.at().text(), "s"]), want)
 
     def test_the_clock_without_boottime_is_the_monotonic_one(self):
         fake = types.SimpleNamespace(monotonic=lambda: 7.0)
