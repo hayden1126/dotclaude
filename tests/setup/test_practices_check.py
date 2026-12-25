@@ -5071,10 +5071,42 @@ class BashWords(unittest.TestCase):
         self.assertEqual(list(BW.segments(command)),
                          [["a", S, "x" + S], ["f", A, "<"], ["g", S], ["i", A], ["l"]])
         seen = []
-        self.assertEqual(list(BW.segments(command, lambda *a: seen.append(a) or "%M%")),
-                         [["a", "%M%", "x%M%"], ["f", A, "<"], ["g", "%M%"],
-                          ["i", "%M%"], ["l"]])
-        self.assertEqual(seen, [('b "$(c)"', S), ("d `e`", S), ("h", S), ("(j; k) | l", A)])  # outermost ones, as the shell runs them
+        text = BW.prepass(command, mark=lambda *a: seen.append(a) or "%M%", exact=True)
+        self.assertEqual([(w, n) for kind, w, n, _ in BW._split(text, ("%M%",)) if w],
+                         [(["a", "%M%", "x%M%"], 2), (["f", A, "<"], 0), (["g", "%M%"], 1),
+                          (["i", "%M%"], 1)])
+        self.assertEqual(seen, [('b "$(c)"', S, False), ("d `e`", S, False), ("h", S, False),
+                                ("(j; k) | l", A, False)])  # the outermost ones
+
+    def test_mark_sees_quotes_and_the_counts_hold_redirection_targets(self):
+        seen = []
+        text = BW.prepass('a "$(b)" "x`c`" "$((d; e) | f)" $(g) \'$(h)\' > "$(i)"',
+                          mark=lambda *a: seen.append(a) or "%M%", exact=True)
+        self.assertEqual([(body, quoted) for body, _, quoted in seen],
+                         [("b", True), ("c", True), ("(d; e) | f", True), ("g", False),
+                          ("i", True)])
+        self.assertEqual([(w, n) for _, w, n, _ in BW._split(text, ("%M%", "%N%"))],
+                         [(["a", "%M%", "x%M%", "%M%", "%M%", "$(h)"], 5)])
+        self.assertEqual([n for _, _, n, _ in BW._split(text)], [0])  # SUBST alone by default
+        text = "f \\( '))' '|' \"&&\" x\\( \"a \\( b\" \\; \\)"  # OPERAND too, for exact alone
+        self.assertEqual([w for _, w, *_ in BW._split(BW.prepass(text, exact=True))],
+                         [["f", *[BW.OPERAND] * 4, "x(", "a \\( b", BW.OPERAND, BW.OPERAND]])
+        self.assertNotIn(BW.OPERAND, BW.prepass(text))
+        # `((` is a command, not two subshells, and holds shifts, not heredocs (their second <
+        # reads as a redirection either way); the tail stays out.
+        for text, exact, plain in (("((n=1)); a", ";n=1;; a", "((n=1)); a"),
+                                   ("(( n = 1<<2 ))\nb", "; n = 1< %REDIR% 2 ;\nb",
+                                    "(( n = 1< %REDIR% 2 ))\nb"),
+                                   ("((a); b)", "((a); b)", "((a); b)"),
+                                   ('"((a))"', '"((a))"', '"((a))"'),
+                                   ("x$((a; b) | c)", "x" + BW.ARITH, "x" + BW.ARITH + " | c)")):
+            self.assertEqual(BW.prepass(text, exact=True), exact)
+            self.assertEqual(BW.prepass(text), plain)
+        # An escaped quote in backticks in double quotes stands for the quote, for mark alone.
+        text, seen, bodies = '"`a \\"b\\"`" `c \\"d`', [], []
+        BW.prepass(text, mark=lambda *a: seen.append(a[0]) or "%M%")
+        BW.prepass(text, bodies)
+        self.assertEqual((seen, bodies), (['a "b"', 'c \\"d'], ['a \\"b\\"', 'c \\"d']))
 
     def test_a_literal_shell_script_and_time_options(self):
         # Review round 2, low 2: `bash -c` was a documented limit, and `time -p` made -p the

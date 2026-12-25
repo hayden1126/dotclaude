@@ -15,13 +15,18 @@ one of its paths
   - would widen if a command substitution, a `read` line, or a variable holding one came back
     empty: to a directory (`"$HOME/$d"` becomes `$HOME/`), an absolute path (`"$d"/x` becomes
     `/x`), a bare glob (`"$d"/*` becomes `/*`) or `.`/`..`. A lone `"$d"` only empties the
-    argument, and `"$d".txt` stays in the working directory, so neither widens;
+    argument, and `"$d".txt` stays in the working directory, so neither widens. A `for` over a
+    quoted substitution (`for e in "$(cmd)"`) runs once with an empty item, so its variable
+    counts; over an unquoted one it doesn't run at all;
   - starts with the output of a command other than plain mktemp (`"$(pwd)"`, `d=$(cd "$x" &&
     pwd); rm -rf "$d"`), which can name any directory, the checkout included. `${d:?}` doesn't
     help, since the output isn't empty, and a later assignment doesn't either, since it may not
     run (`[ -n "$d" ] || d=/a/b`). mktemp names a path it has just made, so
     `d=$(mktemp -d); rm -rf "$d"` passes, and so does output after a literal start
-    (`/tmp/x-$(date +%s)`), which stays inside it;
+    (`/tmp/x-$(date +%s)`), which stays inside it. An array filled by a command (`a=($(cmd))`)
+    and a variable `read` or `mapfile` fills count as such output too. `rm "./${p:?}"` makes such
+    a path relative (a `..` in it still climbs). The variable counts for the rest of the command,
+    in a later loop over literal paths too: give that loop a name of its own;
   - is, after the command's own values, ~ and brace expansion, a catastrophic target: /, a
     top-level system directory, the home directory or one of its main trees (~/.claude, ~/code,
     ..., and a Windows home /mnt/c/Users/<name>; on macOS also /Users/<name>, /System, /Library,
@@ -29,30 +34,42 @@ one of its paths
     ~/Documents and the other home folders), or a glob matching everything directly inside
     one (`~/*`, `~/.*`, `/tmp/?*`; a narrower `/tmp/pytest-*` is ordinary cleanup);
   - is relative, by its value (`for f in *; do rm -rf "$f"`), after a `cd` into an untrusted or
-    possibly empty path (`cd "$TMPDIR" && rm -rf ./*`) or into a catastrophic target.
+    possibly empty path (`cd "$TMPDIR" && rm -rf ./*`) or into a catastrophic target. An
+    untrusted cd holds for the rest of the command, or of its ( ... ), since a later one may not
+    run (`cd "$X" || cd /a/b`): spell out the absolute path.
 
-A find that filters what it deletes (-name, -path, -mtime, ...) is held only to the untrusted
-rule: `find ~/code -name __pycache__ -exec rm -rf {} +` is ordinary cleanup.
+A find with a filter (one of FIND_FILTERS: -name, -path, -mtime, ...) before its first deleting
+action is held only to the untrusted rules, the cd's included: `find ~/code -name __pycache__
+-exec rm -rf {} +` is ordinary cleanup. After it, a filter comes too late.
 
-Replayed over three months of transcripts (42,092 sandbox-off Bash calls, 1,613 with a delete,
-2026-09-24 to 2026-12-25), it denies 50, none of them the cleanup of a plain `d=$(mktemp -d)`.
+A delete inside a $(...) or `...` is judged too, by the variables and the cwd in force before the
+simple command that holds it; what the body sets ends with it. After a ( ... ), a delete has to
+be fine both with the values it gave and with those from before it (`cd ~; (cd /a/b && make);
+rm -rf code` isn't).
+
+Replayed over three months of transcripts (42,254 sandbox-off Bash calls, 1,629 with a delete,
+2026-09-24 to 2026-12-25), it denies 51, none of them the cleanup of a plain `d=$(mktemp -d)`.
 A sandboxed command is never judged, and neither is any other command: normal rm runs without
 prompts.
 
 How it reads a command (hooks/bash_words.py, shared with practices_check.py): one quote-aware
 pre-pass joins backslash-newline continuations, drops `#` comments, skips heredoc bodies, and
 replaces each $(...), `...`, $((...)) and $'...' with a placeholder; then shlex splits the result
-into simple commands. Accepted limits (accidents, not
-an adversary, are the target): `xargs rm` (its paths come from stdin), a delete inside
-`bash -c`, `eval`, a function or a script, a single-quoted '$X' (read as a variable: it can only
-over-deny), a glob two levels down (`~/*/*`), an array assigned from an unset variable
-(`a=($X)`) or a command substitution, more than 64 brace or loop values, a `)` inside `$(case ...)`,
-and a value a loop gives a variable after the delete that uses it.
+into simple commands. Accepted limits (accidents, not an adversary, are the target): `xargs rm`
+(its paths come from stdin), a delete inside `bash -c`, `eval`, a function or a script, a
+single-quoted '$X' (read as a variable: it can only over-deny), a glob two levels down (`~/*/*`),
+an array assigned from an unset variable (`a=($X)`), holding a literal home tree (`a=(~/code)`)
+or filled by a command that prints nothing, an assignment a substitution later in the same simple
+command reads (`d=~/code x=$(...)`), `$_`, a default assigned in place (`${d:=...}`), a
+substitution inside arithmetic or an unquoted heredoc, a loop over a quoted variable that may be
+empty, a `$((a; b) | c)` that comes back empty, more than 64 brace or loop values, a `)` inside
+`$(case ...)`, a stray `)` in double quotes nested twice (it can only over-deny), and a value a
+loop gives a variable after the delete that uses it.
 
-Fails closed: on an error or an unparsable command this module exits 3, and the shim then denies a
-command that names a delete and passes any other. Errors, unparsable commands and denies are logged
-to $XDG_STATE_HOME/dotclaude/delete-guard.log. Of 1,672 sandbox-off commands naming a delete in this
-machine's transcripts (2026-12-21), none failed to parse.
+Fails closed: on an error, or a command or substitution it can't parse, this module exits 3, and
+the shim then denies a command that names a delete and passes any other. Errors, unparsable
+commands and denies are logged to $XDG_STATE_HOME/dotclaude/delete-guard.log. Of 1,818 sandbox-off
+commands naming a delete in this machine's transcripts (2026-12-25), none failed to parse.
 """
 import importlib.util
 import itertools
@@ -77,7 +94,7 @@ def load_bash_words():
 
 
 bash_words = load_bash_words()
-ASSIGN, SUBST = bash_words.ASSIGN, bash_words.SUBST
+ASSIGN, SUBST, ARITH = bash_words.ASSIGN, bash_words.SUBST, bash_words.ARITH
 OUTPUT = "%OUTPUT%"  # the placeholder of a substitution that runs anything but mktemp
 SUBSHELL = "%SUBSHELL%"  # the same for `$((a; b) | c)`, whose value is read as arithmetic's
 SUBSTITUTION = re.compile(f"{SUBST}|{OUTPUT}")
@@ -88,6 +105,9 @@ TAINT = object()      # a value built from something untrusted
 EMPTYABLE = object()  # a lone command substitution or a read, which can come back empty
 UNKNOWN = object()    # set by the command, value unknown (a for over a substitution)
 APPEND = re.compile(r"([A-Za-z_]\w*)\+=(.*)", re.S)
+ELEMENT = re.compile(r"([A-Za-z_]\w*)?\[.*?\]\+?=(.*)", re.S)  # `a[0]=x`, and `[0]=x` in a list
+ALL_OF = re.compile(r"\$\{([A-Za-z_]\w*)\[[@*]\]")
+ARRAY = re.compile(r"([A-Za-z_]\w*)\+?=")  # `a=(...)`, which the split ends at the parenthesis
 VAR = re.compile(r"\$(?:\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*)|([0-9@*#?!-]))")
 FIND_FILTERS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex",
                 "-iregex", "-newer", "-mtime", "-mmin", "-user", "-size", "-empty"}
@@ -111,8 +131,11 @@ def log(line):
 def mark(body, plain):
     """The placeholder of a substitution: plain (SUBST or ARITH) when it runs mktemp and nothing
     else, which names a path it has just made (or prints nothing); OUTPUT or SUBSHELL otherwise,
-    or when it won't parse."""
+    or when it won't parse. ARITH is left out of segments()' bodies, as arithmetic is, so a body
+    that holds a substitution of its own never gets it."""
     other = OUTPUT if plain == SUBST else SUBSHELL
+    if plain == ARITH and ("$(" in body or "`" in body):
+        return other
     try:
         names = [bash_words.command_words(words)[0] for words in bash_words.segments(body)]
     except ValueError:
@@ -120,8 +143,25 @@ def mark(body, plain):
     return plain if names and set(names) == {"mktemp"} else other
 
 
-def segments(command):
-    return bash_words.segments(command, mark)
+def segments(command, exact):
+    """(words, bodies) for each simple command, bodies being (text, in double quotes?) for each
+    substitution in its words and redirection targets; and ("(", ()) or (")", ()) for each
+    parenthesis. exact is prepass's."""
+    bodies, k = [], 0
+
+    def record(body, plain, quoted):
+        placeholder = mark(body, plain)
+        if placeholder != ARITH:
+            bodies.append((body, quoted))
+        return placeholder
+
+    text = bash_words.prepass(command, mark=record, exact=exact)
+    for kind, words, n, _ in bash_words._split(text, (SUBST, OUTPUT, SUBSHELL)):
+        if kind != "|":
+            yield (words if kind == "words" else kind), bodies[k:k + n]
+        k += n
+    if k != len(bodies):  # a body went to the wrong command
+        raise ValueError("the command holds a placeholder's own text, such as %SUBST%")
 
 
 def command_words(words):
@@ -158,17 +198,24 @@ def refs(text):
     return out
 
 
+OUTPUT_WHY = ("the output of a command other than plain mktemp, or a line `read` took in, which "
+              "can name any directory")
+
+
 def problem(text, state):
     """Why text can't be trusted as a path, or None."""
     why = untrusted(text, state)
     if why is None and starts_anywhere(text, state):
-        return "the output of a command other than plain mktemp, which can name any directory"
+        return OUTPUT_WHY
     return why
 
 
 def starts_anywhere(text, state):
     """Whether text's first part that can't be empty is output other than mktemp's, in any of
-    its brace expansions."""
+    its brace expansions. A folder in front of "${a[@]}" holds only the first of its paths, so
+    such an array counts anywhere in text."""
+    if state["output"].intersection(ALL_OF.findall(text)):
+        return True
     for t in itertools.islice(braces(text), MAX_CANDIDATES):
         while t:
             m = VAR.match(t)
@@ -357,11 +404,60 @@ def is_catastrophic(target, platform=sys.platform):
 # --- The walk ---------------------------------------------------------------------------------
 
 def judge(command):
-    """None to allow, or (reason, note) to deny."""
-    # cwd: None (unchanged or unknown), TAINT, or a known path. $_ (the last argument) is set.
+    """None to allow, or (reason, note) to deny. The command is walked twice, and either walk can
+    deny. The first is flat: it reads the words as bash_words' other callers do, and what a
+    ( ... ) sets outlives it. The second is exact (prepass), and goes back to the cwd and values
+    from before a ( ... ) when it closes. So a delete the flat walk denies stays denied, whatever
+    the exact one learns to read. Raises ValueError when the command or a substitution's body
+    can't be parsed, or bodies are nested too deep."""
+    return walk(command, new_state(), False) or walk(command, new_state(), True)
+
+
+def new_state():
+    # cwd: None (unchanged or unknown), a known path, or TAINT. $_ (the last argument) is set.
     # output: the variables that ever held a path from a command other than mktemp (store).
-    state = {"vars": {"_": UNKNOWN}, "cwd": None, "output": set()}
-    for words in segments(command):
+    return {"vars": {"_": UNKNOWN}, "cwd": None, "output": set()}
+
+
+def copy_of(state):
+    return {"vars": dict(state["vars"]), "cwd": state["cwd"], "output": set(state["output"])}
+
+
+def walk(command, state, exact, depth=0):
+    """judge()'s verdict from one walk, state being the one in force before the command. The body
+    of a substitution is judged by the state where it sits, and what it sets ends with it."""
+    if depth > bash_words.NEST_MAX:
+        raise ValueError(f"substitutions nested over {bash_words.NEST_MAX} deep")
+    outer = []  # exact: the state before each open ( ... ), None for an open case
+    # For each open parenthesis, the array it lists or None (`a=(/b/!(c) d)`), and the variable
+    # a `NAME=` just named. `a=; (x)` reads as an array too, which can only over-deny.
+    arrays, last = [], None
+    for words, bodies in segments(command, exact):
+        for body, _ in bodies:
+            verdict = walk(body, copy_of(state), exact, depth + 1)
+            if verdict:
+                return verdict
+        if words in ("(", ")"):
+            if words == "(":
+                arrays.append(last)
+            elif arrays:
+                arrays.pop()
+            last = None
+            if exact and words == "(":
+                outer.append(copy_of(state))
+            elif outer and outer[-1]:  # the marks stay: an array's ( ... ) set some
+                state = {**outer.pop(), "output": state["output"]}
+            continue
+        if not words:
+            continue
+        array = arrays[-1] if arrays else None
+        for w in words:
+            m = ELEMENT.fullmatch(w)
+            filled, value = (m.group(1) or array, m.group(2)) if m else (array, w)
+            if filled and starts_anywhere(value, state):
+                state["output"].add(filled)
+        m = ARRAY.fullmatch(words[-1])
+        last = m and m.group(1)
         # An append may not run, so it only marks its variable and leaves its values alone.
         for m in filter(None, map(APPEND.fullmatch, words)):
             if starts_anywhere(f"${{{m.group(1)}}}{m.group(2)}", state):
@@ -370,6 +466,13 @@ def judge(command):
         if name is None:  # a pure assignment persists; a prefix one doesn't reach its command
             for var, val in prefix:
                 store(state, var, value_of(val, state), [val])
+            continue
+        if name == "case":
+            outer.append(None)  # until its esac, a ) with no ( closes a pattern
+            continue
+        if name == "esac":
+            while outer and outer.pop():
+                pass
             continue
         vals = state["vars"]
         if name in ("export", "local", "declare", "readonly", "typeset"):
@@ -380,7 +483,10 @@ def judge(command):
             continue
         if name == "for" and args:
             items = args[2:] if len(args) > 1 and args[1] == "in" else ["$@"]
-            store(state, args[0], loop_value(items, state), items)
+            value = loop_value(items, state)
+            if value is UNKNOWN and empty_item(items, bodies):
+                value = EMPTYABLE  # `for e in "$(cmd)"` runs once with an empty item
+            store(state, args[0], value, items)
             continue
         if name == "set" and args and (args[0] == "--" or not args[0].startswith(("-", "+"))):
             items = args[1:] if args[0] == "--" else args
@@ -394,19 +500,21 @@ def judge(command):
             for a in args:
                 if re.fullmatch(r"[A-Za-z_]\w*", a):
                     vals[a] = EMPTYABLE  # a blank line reads as empty
+                    state["output"].add(a)
             continue
         if name in ("cd", "pushd"):
-            state["cwd"] = cd_target(args, state)
+            if not (exact and state["cwd"] is TAINT):  # a later cd may not run
+                state["cwd"] = cd_target(args, state)
             continue
         filtered = False
         if name in DELETERS:
             paths = [a for a in args if not a.startswith("-") or a == "-"]
-        elif name == "find" and deletes(args):
+        elif name == "find" and (end := deletes(args)) is not None:
             paths = find_roots(args)
-            filtered = any(a in FIND_FILTERS for a in args)
+            filtered = any(a in FIND_FILTERS for a in args[:end])
         else:
             continue
-        verdict = check(name, paths, state, filtered)
+        verdict = check(name, paths, state, filtered, exact)
         if verdict:
             return verdict
     return None
@@ -422,6 +530,18 @@ def cd_target(args, state):
                 any(state["vars"].get(k) is EMPTYABLE for k in keys):
             return TAINT
     return bash_words.cd_target(args, state["cwd"], lambda w: candidates(w, state))
+
+
+def empty_item(items, bodies):
+    """Whether one of a for's items is only substitutions in double quotes: the item stays, empty,
+    when they print nothing. bodies are segments()', in the order the items hold them."""
+    k = 0
+    for w in items:
+        n = len(re.findall(f"{SUBSTITUTION.pattern}|{SUBSHELL}", w))
+        if n and not SUBSTITUTION.sub("", w) and any(quoted for _, quoted in bodies[k:k + n]):
+            return True
+        k += n
+    return False
 
 
 def loop_value(items, state):
@@ -443,38 +563,41 @@ def find_roots(args):
             (k < len(args) and re.fullmatch(r"-O\d", args[k])):
         k += 2 if args[k] == "-D" else 1
     for a in args[k:]:
-        if a.startswith(("-", "(", "!")):
+        if a.startswith(("-", "(", "!", bash_words.OPERAND)):
             break
         roots.append(a)
     return roots or ["."]
 
 
 def deletes(find_args):
+    """The index of find's first deleting action, or None. A test after it filters nothing: find
+    runs its expression from left to right."""
     for k, a in enumerate(find_args):
         if a == "-delete":
-            return True
+            return k
         if a in ("-exec", "-execdir", "-ok", "-okdir") and k + 1 < len(find_args) \
                 and os.path.basename(find_args[k + 1]) in DELETERS:
-            return True
-    return False
+            return k
+    return None
 
 
-def check(name, paths, state, filtered=False):
-    """A deny for the first untrusted or catastrophic path. A find that filters what it deletes
-    (`-name`, `-path`, ...) is only held to the untrusted rule: `find ~/code -name __pycache__
-    -exec rm -rf {} +` is ordinary cleanup."""
+def check(name, paths, state, filtered, exact):
+    """A deny for the first untrusted or catastrophic path. A filtered find (the module docstring
+    says which) is only held to the untrusted rules, the cwd's included in the exact walk."""
     for p in paths:
         shown = SUBSTITUTION.sub("$(...)", p).replace(SUBSHELL, "$(...)")
         why = problem(p, state)
         if why:
+            keep = (" put a literal folder in front of each path (`\"/a/b/${p:?}\"`, "
+                    "`\"./${p:?}\"`),") if why is OUTPUT_WHY else ""
             return (f"delete-guard: this sandbox-off {name} deletes {shown}, built from {why}. "
-                    "Spell out the absolute path, or run the delete sandboxed.",
+                    f"Spell out the absolute path,{keep} or run the delete sandboxed.",
                     f"deny untrusted {name} {shown}")
-        if filtered:
+        if filtered and not exact:
             continue
         cands = candidates(p, state)
         for target in cands:
-            if is_catastrophic(target):
+            if not filtered and is_catastrophic(target):
                 return (f"delete-guard: this sandbox-off {name} would delete {p} ({target}), a "
                         "top-level or home tree. Name the specific path inside it.",
                         f"deny catastrophic {name} {target}")
@@ -487,7 +610,7 @@ def check(name, paths, state, filtered=False):
                     "a path this command doesn't set, or one that can come back empty or name "
                     "any directory. Spell out the absolute path.",
                     f"deny untrusted-cwd {name} {shown}")
-        for rel in relative if isinstance(cwd, str) else []:
+        for rel in relative if isinstance(cwd, str) and not filtered else []:
             if is_catastrophic(os.path.join(cwd, rel)):
                 return (f"delete-guard: this sandbox-off {name} would delete {p} inside {cwd}, a "
                         "top-level or home tree. Name the specific path inside it.",
