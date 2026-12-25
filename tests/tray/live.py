@@ -591,10 +591,10 @@ def two_in_one_folder(world, check):
     check("his answer goes to the first only",
           len(s.requests) == before + 1 and "OK-hello" in s.requests[-1].text)
     world.tmux("kill-pane", "-t", first)
-    time.sleep(7)
-    s.play("now you")
+    at = s.hears('"OLD-Q", answered "yes"', 15)  # by itself: nobody types
     check("once the first has ended, the second takes over, with the open items",
-          'answered "yes"' in s.requests[-1].text, s.requests[-1].text[-400:])
+          "Open on the Tray" in s.requests[at - 1].text and s.count('"OLD-Q": Hayden') == 1,
+          s.requests[at - 1].text[-400:])
 
 
 # ---- lead and lanes --------------------------------------------------------------------------------------------

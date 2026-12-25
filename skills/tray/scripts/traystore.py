@@ -27,6 +27,7 @@ import json
 import os
 import re
 import select
+import signal
 import sqlite3
 import sys
 import time
@@ -333,8 +334,8 @@ def how_to_tell(d: sqlite3.Connection, row: sqlite3.Row, need: int, news: list[s
     """wake, soon or quiet. unheard: no session has ended a turn on any of the news."""
     acts = {e["what"] for e in news}
     if unheard and acts <= {"tick", "untick"} and news[0]["what"] == "tick" \
-            and row["state"] == "open":
-        return "quiet"  # a wrong tick, taken back before the lane heard of it
+            and row["state"] == "open" and "closed" not in {e["was"] for e in news}:
+        return "quiet"  # a wrong tick, taken back before the lane heard of it or acted on it
     if acts & {"answer", "value", "problem", "question", "untick"}:
         return "wake"
     if row["state"] == "answered" and "handed over" in acts:
@@ -857,15 +858,29 @@ class Switch:
         return self.last
 
 
+class Ended(Exception):
+    """The bell was told to end."""
+
+
 def follow(d: sqlite3.Connection, at: At, session: str) -> None:
-    """The bell, until the switch goes off or stdin closes: Claude has exited then, however it
-    died."""
-    bell, switch = Bell(d, at.scope, session), Switch(at.config)
-    while switch.on():
-        if select.select([0], [], [], bell.step())[0] and not os.read(0, 65536):
-            return leave(d, at.scope, session)
+    """The bell, until the switch goes off or Claude exits. Then stdin closes, however Claude died,
+    or Claude Code ends this process first. Either way it gives up its place, or the lane's next
+    session would hear nothing for LEASE seconds."""
+    def end(*_):
+        raise Ended
+
+    bell, switch, is_off = Bell(d, at.scope, session), Switch(at.config), False
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, end)
+    with contextlib.suppress(Ended):
+        while not (is_off := not switch.on()):
+            if select.select([0], [], [], bell.step())[0] and not os.read(0, 65536):
+                break
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, signal.SIG_IGN)
     leave(d, at.scope, session)
-    say({"off": True})
+    if is_off:
+        say({"off": True})
 
 
 # ---- the commands ---------------------------------------------------------------------------

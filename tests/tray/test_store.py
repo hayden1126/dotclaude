@@ -7,6 +7,7 @@ import multiprocessing
 import os
 import select
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -294,6 +295,14 @@ class WhatIsTold(Store):
         item = self.file()
         self.him("tick", item)
         self.confirm()
+        self.op("withdraw", id=item, rev=2, reason="done")
+        self.him("untick", item)
+        self.assertEqual(self.pending()["how"], "wake")
+
+    def test_the_undo_of_a_tick_it_saw_only_by_showing_the_item_wakes_once_it_closed_it(self):
+        item = self.file(waits=True)
+        self.him("tick", item)
+        self.op("show", id=item)  # never told: it looked for itself
         self.op("withdraw", id=item, rev=2, reason="done")
         self.him("untick", item)
         self.assertEqual(self.pending()["how"], "wake")
@@ -650,8 +659,8 @@ class Commands(unittest.TestCase):
         self.assertEqual(len(self.op("list", "main")["items"]), 80)
 
     # ---- the bell
-    def bell(self, session="s"):
-        p = subprocess.Popen([TRAY_STORE, "follow", self.at("x"), session], env=self.env,
+    def bell(self, session="s", lane="x"):
+        p = subprocess.Popen([TRAY_STORE, "follow", self.at(lane), session], env=self.env,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         for pipe in (p.stdin, p.stdout, p.stderr):
             self.addCleanup(pipe.close)
@@ -681,6 +690,16 @@ class Commands(unittest.TestCase):
         self.assertEqual(bell.stdout.read(), b"")  # three ticks at once rang once
         self.assertEqual(self.op("turn", session="next")["pending"]["how"], "wake")
         self.hears(second, {"holder": True})
+
+    def test_a_bell_that_is_told_to_end_gives_up_its_place(self):
+        # Claude Code ends its helpers itself as it exits, often before their stdin closes.
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number.name):
+                bell = self.bell(lane=number.name)
+                self.hears(bell, {"holder": True})
+                bell.send_signal(number)
+                self.assertEqual((bell.wait(20), bell.stderr.read()), (0, b""))
+                self.assertTrue(self.op("turn", number.name, session="next")["reader"])
 
     def test_the_bell_ends_when_the_switch_goes_off(self):
         bell = self.bell()
