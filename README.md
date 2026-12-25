@@ -358,7 +358,7 @@ sees it.
 | `hooks/long-runs-check.sh` | PreToolUse(Bash) hook: denies a heavy gate once per session and compaction window until the `long-runs` skill is loaded. Heavy gates are `lane trial`, `lane lock suite` or `gate`, a repo's `[long_runs] gates` in `.claude/practices/config.toml`, and a second different whole test suite (`tests/run_suites.py` with `all` or several suites counts at once). A shim over `hooks/long_runs_check.py`, behind a shell prefilter; fails open | symlink `~/.claude/hooks/long-runs-check.sh` and `long_runs_check.py` |
 | `hooks/lane-identity.sh` | SessionStart/Stop/SessionEnd hook: tells a lane session its identity and registers it, puts the heavy-run guard on PATH in a lane of a repo that opts in, prints one board line in a lanes repo's main checkout and relinks the lead record on a proven resume, /clear or /pass of the lead, mirrors a lane's record; a shim over `hooks/lane_identity.py`; fails open | symlink `~/.claude/hooks/lane-identity.sh` and `lane_identity.py` |
 | `hooks/lane-guard.sh` | PreToolUse(Edit/Write/MultiEdit) hook: denies writes to another lane's record or the lanes CLI's data, and relative identity in status files; a shim over `hooks/lane_guard.py`; fails closed for those files | symlink `~/.claude/hooks/lane-guard.sh` and `lane_guard.py` |
-| `hooks/delete-guard.sh` | PreToolUse(Bash) hook, sandbox-off commands only: denies a delete whose path uses a variable the command didn't set, a command substitution that would widen it if empty, or a top-level or home tree; a shim over `hooks/delete_guard.py`, which reads commands with `hooks/bash_words.py`; fails closed for a command that names a delete | symlink `~/.claude/hooks/delete-guard.sh`, `delete_guard.py` and `bash_words.py` |
+| `hooks/delete-guard.sh` | PreToolUse(Bash) hook, sandbox-off commands only: denies a delete whose path uses a variable the command didn't set, a command substitution that would widen it if empty, the output of a command other than plain `mktemp` at its start, or a top-level or home tree; a shim over `hooks/delete_guard.py`, which reads commands with `hooks/bash_words.py`; fails closed for a command that names a delete | symlink `~/.claude/hooks/delete-guard.sh`, `delete_guard.py` and `bash_words.py` |
 | `hooks/excluded-guard.sh` | PreToolUse(Bash) hook, excluded commands only: refuses one whose cwd resolves to another repo or to a broken git dir git would look past, or sits below its repo top, whose git config, legacy remote files, local remote URLs, local repository words (a remote group's members too) or PATH a sandboxed session could write, a default remote (or `lane`'s own `origin`) the config doesn't define, a `url.<base>` rewrite base that isn't a network URL with a host, a fetch, pull or push with submodule recursion on, a `gh` flag before a `pr` or `issue` subcommand, git's dir location variables set, a force push other than the one pinned lease form, or a `claude` or `codex` call outside the project root; a shim over `hooks/excluded_guard.py`; fails closed for excluded heads | symlink `~/.claude/hooks/excluded-guard.sh` and `excluded_guard.py` |
 | `hooks/git-protected-guard.sh` | PreToolUse(Bash) hook on sandboxed git that rewrites the tree (switch, checkout, reset, merge, rebase, cherry-pick, revert, am, stash, restore, bisect, pull): refuses one that would write a path the sandbox keeps read-only, since git would half-apply it; a shim over `hooks/git_protected_guard.py`; fails closed for those subcommands | symlink `~/.claude/hooks/git-protected-guard.sh` and `git_protected_guard.py` |
 | `hooks/outward-guard.sh` | PreToolUse(Bash) hook on commands whose effect leaves the machine: asks before a deploy or a write to a remote database, refuses publishing a package, and passes dry runs and local forms; a shim over `hooks/outward_guard.py`; fails closed to an ask | symlink `~/.claude/hooks/outward-guard.sh` and `outward_guard.py` |
@@ -991,7 +991,11 @@ need nothing extra.
   - uses a variable the command didn't set before it (other than `HOME` and `USER`), a
     positional parameter nothing set, or a variable built from one (`D="$TMPDIR/x"`);
   - uses an operator expansion (`${X:-/tmp}`), or a command substitution that would widen the
-    path if it came back empty (`"$(mktemp -d)"/*` becomes `/*`; a lone `"$dir"` is fine);
+    path if it came back empty (`"$(mktemp -d)"/*` becomes `/*`);
+  - starts with the output of a command other than plain `mktemp`, directly or through a variable,
+    a loop or `set --` (`rm -rf "$(pwd)"`, `d=$(cd "$x" && pwd); rm -rf "$d"`): it can name any
+    directory, the checkout included. `d=$(mktemp -d); rm -rf "$d"` is fine, and so is output
+    after a literal start (`/tmp/x-$(date +%s)`);
   - is a top-level or home tree, or a glob directly inside one (`/`, `/tmp/*`, `~`, `~/.*`,
     `~/{code,vault}`, `~/.claude`, ...), following the command's own values, `for` loops and
     `set --`;
@@ -1000,8 +1004,8 @@ need nothing extra.
   Ordinary cleanup passes: a narrower glob (`rm -rf /tmp/pytest-*`), `"${dir:?}"/*`, and a
   `find` that filters what it deletes (`find ~/code -name __pycache__ -exec rm -rf {} +`).
 
-  Replayed over a month of transcripts (4367 sandbox-off calls), it would have denied 6, every one
-  a path built from `$TMPDIR` where it was `/tmp`. Normal `rm` never asks. Not covered:
+  Replayed over three months of transcripts (42,092 sandbox-off calls, 1,613 with a delete), it
+  denies 50, none of them the cleanup of a plain `d=$(mktemp -d)`. Normal `rm` never asks. Not covered:
   `xargs rm`, a delete inside `bash -c`, `eval`, a function or a script, and a glob two levels
   down (`~/*/*`). Fails closed: when the guard is missing, crashes, runs past 4 s or can't parse the
   command, a sandbox-off command naming `rm`, `rmdir`, `shred`, `unlink` or `-delete` (a `git rm`
