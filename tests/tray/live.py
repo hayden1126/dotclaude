@@ -469,24 +469,26 @@ def store_hangs(world, check):
 
 @case
 def store_locked(world, check):
-    """Somebody else keeps the store locked: six tool calls at once don't each hold his prompt up."""
+    """Somebody else keeps the store locked: the tool calls that start meanwhile don't each hold up
+    what he types next."""
     s = world.session()
     item = s.file(kind="step", title="LOCKED")
-    s.start().reads().play("hello")
+    s.start().reads().settled()
+    s.begin("work", [say("one two three four five six", 4), *[bash(0.5)] * 6],
+            *[[bash(0.5)]] * 25, [say("done")])  # so that it can enter at any moment
     s.he("tick", item)
-    time.sleep(1)
+    time.sleep(1.2)  # the bell rings, and with no tool running the tick has to wait
+    looks = len(s.calls("op", "turn"))
     with s.store() as d:
         d.execute("begin immediate")
-        s.begin("work", [bash(8)] * 6, [say("done")])
-        before, start = len(s.requests), time.monotonic()
-        s.press("Escape")
-        time.sleep(0.5)
-        s.press("C-u")
+        s.wait(lambda: len(s.calls("op", "turn")) > looks, 8, "the first tool call's look")
+        time.sleep(1.3)  # more tool calls start behind it
+        start = time.monotonic()
         s.type("typed now")
-        s.wait(lambda: len(s.requests) > before, 40, "the request")
+        s.wait(lambda: s.seen("typed now"), 40, "the request")
         took = time.monotonic() - start
         d.execute("rollback")
-    check("the prompt waits for one call at most", took < 4.5, took)
+    check("the prompt waits for one call at most", took < 4, took)
     s.wait(lambda: s.seen('"LOCKED": Hayden ticked it') or (s.settle(), s.play("next")) and False, 25,
            "the tick")
     check("and once the store answers, a prompt brings the news", True)
@@ -516,6 +518,26 @@ def esc_as_it_confirms(world, check):
     check("it is told to the conversation that goes on", True)
     s.settle()
     check("and then finished", s.finished(item), s.sql("select * from follow"))
+
+
+@case
+def esc_after_a_hang(world, check):
+    """The wait after a call that hung isn't cut short for good by an Esc in the turn that made it."""
+    s = world.session()
+    item = s.file(kind="step", title="BACK")
+    s.start().reads().settled()
+    s.begin("work", [bash(20)], [say("never")])
+    s.he("tick", item)
+    (s.ctl / "hang").touch()
+    s.wait(lambda: s.calls("op", "turn")[-1]["t"] > time.monotonic() - 1, 8, "the call that hangs")
+    time.sleep(3.3)  # given up on: from here no call is made for STORE_AGAIN
+    s.press("Escape")
+    time.sleep(0.5)
+    s.press("C-u")
+    (s.ctl / "hang").unlink()
+    time.sleep(3.5)
+    s.play("next")
+    check("the next prompt brings the news", '"BACK": Hayden ticked it' in s.requests[-1].text)
 
 
 @case
@@ -560,14 +582,16 @@ def cleared_as_it_fails(world, check):
 @case
 def cleared_as_it_hangs(world, check):
     """He clears a dead turn's conversation while the store is being asked to tell its news again,
-    and that call fails after the clear: the next conversation's first answer doesn't finish it."""
+    and that call fails after the clear. What is looked up at the clear has to wait for it, or the
+    next conversation's first answer finishes the news."""
     s = world.session()
     item = s.file(kind="step", title="HALF", waits=True)
-    s.start().reads().play("hello")
+    s.start().reads().settled()
     s.script.replies = [REFUSE] * 4
     before = len(s.requests)
     s.he("tick", item)
     s.wait(lambda: len(s.requests) >= before + 4 and s.requests[-1].done, 12, "the dead turn")
+    time.sleep(0.5)  # the look that follows a confirm is over, and TELL_AGAIN isn't
     (s.ctl / "hang").touch()
     s.wait(lambda: s.calls("op", "again"), 8, "the call that hangs")
     s.type("/clear")
@@ -967,10 +991,12 @@ def after_a_clear(world, check):
     check("control: shown before the /clear", NOBODY in lead.requests[-1].text)
     lead.type("/clear")
     time.sleep(3)
-    for asked, title in ((first, "FIRST"), (second, "SECOND")):
-        lead.he("answer", asked, "yes")
-        lead.hears(f'"{title}": Hayden answered')
-    check("shown with the first wake after /clear, and not with the second",
+    lead.he("answer", first, "yes")
+    lead.hears('"FIRST": Hayden answered')
+    check("shown with the first wake after /clear", NOBODY in lead.requests[-1].text)
+    lead.he("answer", second, "yes")
+    lead.hears('"SECOND": Hayden answered')
+    check("and not with the second",
           lead.count(NOBODY) == 1 and "OK-one" not in lead.requests[-1].text and "LONELY" in lead.requests[-1].text, lead.requests[-1].text[-900:])
 
 

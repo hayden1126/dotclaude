@@ -69,11 +69,12 @@ if (ctl / "fail").exists() and command == "op" or (ctl / "noack").exists() and a
     sys.exit("the test made this call fail")
 if (ctl / "hang").exists() and command == "op":
     time.sleep(60)
-if (ctl / "slow").exists() and action == "confirm":
-    time.sleep(2)
 if (ctl / "again").exists():
     traystore.AGAIN = float((ctl / "again").read_text())
-sys.exit(traystore.main(sys.argv[1:]))
+code = traystore.main(sys.argv[1:])
+if (ctl / "slow").exists() and action == "confirm":
+    time.sleep(2)  # the store has taken it, and the plugin doesn't know yet
+sys.exit(code)
 """
 
 
@@ -533,6 +534,14 @@ class Session:
         """Wait until this session reads for its lane."""
         self.wait(lambda: self.sql("select 1 from reader where scope=?", self.scope), 15,
                   "the lane's reader")
+        return self
+
+    def settled(self) -> "Session":
+        """Started, a first turn over, and the look past too that the plugin takes SETTLE after its
+        start: from here every store call has a cause in the case."""
+        end = time.monotonic()  # reads() is over, so the plugin has started
+        self.play("hello")
+        time.sleep(max(0, end + 6.5 - time.monotonic()))
         return self
 
     @property

@@ -223,6 +223,54 @@ test('an Esc that ends the call after the store took it: the news still comes ag
   expect(seen.entered[1]!.context[0]).toContain(NEWS.text)
 })
 
+/** After an Esc took his prompt back out, the store fails as it is asked to tell the news again. */
+async function escThenFails($: Engine, on: On, again: () => Answer) {
+  const store = newsStore()
+  let calls = 0
+  const seen = engine(on, { store: { ...store, again: () => calls++ ? store.again() : again() } as any })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  await request($, seen, `hello ${seen.entered[0]!.context[0]}`)
+  await complete($, 'aborted')
+  seen.request = ''
+  return seen
+}
+
+test('an Esc, then a store that hangs once: the news comes by itself', async ($, on) => {
+  const seen = await escThenFails($, on, () => new Error('still running'))
+  await $.prompt.submit({ text: 'next', ...TYPED })
+  await complete($, 'answer')
+  expect(seen.entered.length).toBe(2)
+  await seen.clock.advance(30_000)
+  await seen.clock.settle()
+  expect(seen.entered[2]!.text).toContain(NEWS.text)
+  expect(asked(seen, 'finished')).toEqual([])
+})
+
+test('after an Esc nothing comes until he types', async ($, on) => {
+  const seen = await escThenFails($, on, () => new Error('still running'))
+  seen.ring({ ring: 'wake' })
+  await seen.clock.advance(120_000)
+  expect(seen.entered.length).toBe(1)
+  expect(asked(seen, 'again')).toEqual([])
+})
+
+test('a turn that ends while the store is being asked finishes nothing unchecked', async ($, on) => {
+  let fail = () => {}
+  const failed = new Promise<Error>(resolve => { fail = () => resolve(new Error('still running')) })
+  const seen = await escThenFails($, on, () => failed)
+  const next = $.prompt.submit({ text: 'next', ...TYPED })
+  await seen.clock.settle()
+  const ended = complete($, 'answer')
+  await seen.clock.settle()
+  fail()
+  await Promise.all([next, ended])
+  expect(asked(seen, 'finished')).toEqual([])
+  await seen.clock.advance(30_000)
+  await seen.clock.settle()
+  expect(seen.entered.at(-1)!.text).toContain(NEWS.text)
+})
+
 test('after a call that hangs, the store is left alone for 30 seconds', async ($, on) => {
   let hangs = true
   const seen = engine(on, { store: { turn: () => hangs ? new Error('still running') : NOTHING } })

@@ -48,6 +48,8 @@ const session = {
   /** A turn broke off or the conversation was replaced: what was heard may be gone from it. */
   doubt: false,
   breaks: 0,  // how often that happened
+  /** He broke the turn off, so nothing comes by itself until the next prompt. */
+  hushed: false,
   unsure: [] as string[],  // a confirm of these failed, and may have been taken all the same
   tellings: 0,  // turns in a row that died with something of his in them
   queue: Promise.resolve() as Promise<unknown>,
@@ -171,24 +173,33 @@ export async function withPrompt($: EngineInterface): Promise<Text | null> {
   return mine
 }
 
+/** Whatever takes back, reads or finishes his acts in the store goes one at a time: a prompt and a wake
+ *  can't both take one, and no turn's end finishes what is just being checked. */
+function inLine<T>(job: () => Promise<T>): Promise<T> {
+  const mine = session.queue.then(job)
+  session.queue = mine.catch(() => {})
+  return mine
+}
+
 /** Everything the session should be told now, if `wanted` says so of what waits; it counts as on
- *  its way from here. One at a time, so that a prompt and a wake can't both take one act. */
+ *  its way from here. */
 function take(
   $: EngineInterface,
   typed: boolean,
   wanted: (waits: Pending | null) => boolean,
 ): Promise<Text | null> {
-  const mine = session.queue.then(async () => {
-    if (typed) await recheck($)
-    await unconfirm($)
+  return inLine(async () => {
+    if (typed) session.hushed = false
+    if (!session.hushed) {
+      await recheck($)
+      await unconfirm($)
+    }
     const skip = [...session.sent.values()].flatMap(x => x.seqs)
     const now: TurnStart = await call($,
       { action: 'turn', skip, list: session.fresh, lead: !session.turn })
     if (!now.reader || !wanted(now.pending)) return null
     return compose(now, typed)
   })
-  session.queue = mine.catch(() => {})
-  return mine
 }
 
 function compose(now: TurnStart & { reader: true }, typed: boolean): Text | null {
@@ -322,6 +333,7 @@ export async function turnEnded($: EngineInterface, reason: string, isAborted: b
     return
   }
   broke()
+  session.hushed = isAborted
   if (!seqsOf(session.heard).length) return
   if (reason === 'error' && !isAborted && session.tellings < timing.TELL_AGAIN.length) {
     // Nothing else would start a turn: he sees a ticked item, and the session has stopped.
@@ -330,16 +342,19 @@ export async function turnEnded($: EngineInterface, reason: string, isAborted: b
 }
 
 /** A turn ended with an answer: what Claude had heard by then is dealt with. */
-async function finish($: EngineInterface) {
-  while (session.doubt) if (await recheck($)) look($)
-  const done = session.heard
-  session.heard = []
-  try {
-    if (seqsOf(done).length) await call($, { action: 'finished', seqs: seqsOf(done) })
-  } catch (err) {
-    session.heard.unshift(...done)
-    throw err
-  }
+function finish($: EngineInterface): Promise<void> {
+  const marks = new Set(session.heard.map(x => x.mark))  // the next turn may hear more meanwhile
+  return inLine(async () => {
+    while (session.doubt) if (await recheck($)) look($)
+    const done = session.heard.filter(x => marks.has(x.mark))
+    session.heard = session.heard.filter(x => !marks.has(x.mark))
+    try {
+      if (seqsOf(done).length) await call($, { action: 'finished', seqs: seqsOf(done) })
+    } catch (err) {
+      session.heard.unshift(...done)
+      throw err
+    }
+  })
 }
 
 async function tellAgain($: EngineInterface) {
@@ -349,18 +364,19 @@ async function tellAgain($: EngineInterface) {
 }
 
 /** What was heard and never finished waits again. False: the store failed. */
-async function unhear($: EngineInterface): Promise<boolean> {
-  const heard = session.heard
-  session.heard = []
-  try {
-    await call($, { action: 'again', seqs: seqsOf(heard) })
-    return true
-  } catch (err) {
-    debug($, 'again', err)
-    session.heard.unshift(...heard)
-    session.doubt = true  // the conversation may have been replaced meanwhile
-    return false
-  }
+function unhear($: EngineInterface): Promise<boolean> {
+  return inLine(async () => {
+    const heard = session.heard
+    session.heard = []
+    try {
+      await call($, { action: 'again', seqs: seqsOf(heard) })
+      return true
+    } catch (err) {
+      debug($, 'again', err)
+      session.heard.unshift(...heard)
+      return false
+    }
+  })
 }
 
 export function idle($: EngineInterface) {
@@ -388,7 +404,7 @@ export async function replaced($: EngineInterface) {
   // compacted() has the list and the lead's text said again: only the news is still to check.
   session.heard = session.heard.map(({ mark, seqs, typed }) => ({ mark, seqs, typed, listed: false }))
   broke()
-  await recheck($).catch(err => debug($, 'recheck', err))
+  await inLine(() => recheck($)).catch(err => debug($, 'recheck', err))
 }
 
 export function toolStarted($: EngineInterface) {
