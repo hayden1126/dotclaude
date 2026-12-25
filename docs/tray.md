@@ -63,7 +63,8 @@ The bell is the `follow` process the plugin keeps open: it prints a line when so
 carries no news itself, so if it dies he waits longer and nothing is lost. The plugin starts it again.
 
 When a lane is parked, or has had no session for 10 minutes, the lead is shown what he did there that
-nobody finished. The lead can read those items and message the lane, but can't change them.
+nobody finished. After a restart of the machine the 10 minutes start again. The lead can read those
+items and message the lane, but can't change them.
 
 ## The end of a reply
 

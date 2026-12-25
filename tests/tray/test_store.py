@@ -548,6 +548,24 @@ class LeadAndLanes(Store):
         self.assertEqual(self.pending("x")["how"], "wake")  # the lane still gets it all
         self.assertEqual(alone(), "")
 
+    def test_after_a_restart_of_the_machine_lanes_get_time_to_come_back(self):
+        item = self.file("LONELY")
+        self.him("tick", item)
+        self.op("turn")  # its last sign of life, on a clock that then starts again
+        alone = lambda: self.op("turn", "main", lead=True)["alone"]
+        for forget in (False, True):  # a lane no session was ever seen in is treated the same
+            with self.subTest(forget=forget):
+                if forget:
+                    self.d.execute("delete from reader where scope=?", (f"{ONE}/x",))
+                    self.d.commit()
+                self.clock = traystore.GONE - 1
+                self.assertEqual(alone(), "")
+                self.parked.add(f"{ONE}/x")
+                self.assertIn("LONELY", alone())
+                self.parked.clear()
+                self.clock = traystore.GONE + 1
+                self.assertIn("LONELY", alone())
+
     def test_a_closing_lane_leaves_everything_to_the_lead(self):
         handed, unread, shut = self.file("HANDED"), self.file("UNREAD"), self.file("SHUT")
         self.him("tick", shut)
