@@ -154,6 +154,7 @@ class TrayItems(test_handover.HandoverBase):
         self.assertIn("rerun `lane handover chart-fix`", p.stderr)
         self.assertNotIn("--abandon", p.stderr)
         self.assertTrue(os.path.isdir(self.path))
+        self.assertNotIn("handoverBranch", self.lane_json("chart-fix"))  # the lane may leave it
         self.mend_store()
         self.lane("handover", "chart-fix")
         self.assertEqual(self.owners(), {"One": f"{self.key}/main"})
@@ -210,6 +211,18 @@ class TrayItems(test_handover.HandoverBase):
             self.assertIn("1 open Tray item an earlier lane chart-fix left behind went to the "
                           "lead\n", self.lane(*make))
             self.assertEqual(self.owners(), {"One": f"{self.key}/main"})
+
+    def test_a_lane_whose_setup_failed_gives_up_old_items_at_once_and_keeps_its_own(self):
+        self.switch_on()
+        self.lane("init", "--setup", "test -f ready.flag")
+        self.file("Old", lane="docs")
+        p = self.run_lane("new", "docs")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("1 open Tray item an earlier lane docs left behind went to the lead\n", p.stdout)
+        self.file("Own", lane="docs")  # by a session started there by hand
+        self.write(os.path.join(self.lane_path("docs"), "ready.flag"), "")
+        self.assertNotIn("Tray", self.lane("adopt", self.lane_path("docs")))
+        self.assertEqual(self.owners(), {"Old": f"{self.key}/main", "Own": f"{self.key}/docs"})
 
     def test_the_items_move_only_once_the_lanes_session_has_ended(self):
         # A live session could file one more after the move, and it would stay behind.

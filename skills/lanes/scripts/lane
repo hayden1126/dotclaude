@@ -1985,6 +1985,9 @@ def cmd_new(args) -> None:
                 # whatever its record says: no session starts in the tree while the marker vouches
                 # for it (finished_lane).
                 lane = pinned_update(repo, lane, lambda x: x.update(setup_failed="setup"))
+        # Before the setup, which may fail: whatever is filed from then on is this lane's own, and
+        # an `adopt` that finishes the lane must leave it.
+        tray_leftovers(repo, args.id)
         say(f"lane {args.id}: branch {branch} from {label}, {lanelib.ports_text(lane)}")
         if stale:
             say(stale)
@@ -2048,7 +2051,6 @@ def finished_lane(repo: Repo, lane: dict) -> dict:
     dropped refuses, leaving the lane setup-failed at 'setup' (which `open` refuses): the kept
     marker then still tells the truth, so `adopt` may finish it once the drop works. lane is the
     pin (pinned_update): a lane.json that names another lane refuses before the drop."""
-    tray_leftovers(repo, lane["id"])  # here, where both end up, and before any session
     with lock(repo):
         still_pinned(repo, lane)
     try:
