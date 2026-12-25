@@ -82,8 +82,8 @@ export const news = (text: string) => `${text}\n${WITHDRAW}`
 export const LEFT_ALONE = 'Nobody is in these lanes now, and this isn\'t finished there. You can '
   + 'read an item and check it, but only its lane can change or close it: message the lane, or '
   + 'tell the user.\n'
-export const NO_LONGER_ALONE = 'What you were told about lanes with nobody there no longer waits: '
-  + 'it was handled, or somebody is there again.'
+export const NO_LONGER_ALONE = 'What you were told about lanes with nobody there no longer waits '
+  + 'there: it was handled, somebody is there again, or the lane closed and its items are yours now.'
 
 /** One text for the session, ending in the mark that shows in a request that it got in. */
 export const message = (parts: string[], mark: string) =>

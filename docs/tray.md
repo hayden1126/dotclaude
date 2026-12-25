@@ -85,8 +85,8 @@ state dir, which sandboxed Bash can't write.
   every call, and the bell stops within a second.
 - Headless and background sessions have nobody watching, so they get no Tray and skip the check.
 - When the store fails, the tool says the Tray isn't working and the session lists what waits in its
-  reply, as it would without the Tray. A store that hangs holds a session up for 3 seconds at most, and
-  then no call is made for 30.
+  reply, as it would without the Tray. A store that hangs or stays locked holds a session up for 3
+  seconds at most, and then no call is made for 30.
 
 ## When a lane closes
 

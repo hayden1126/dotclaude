@@ -191,6 +191,38 @@ test('after an Esc that left the prompt there, nothing is told again', async ($,
   expect(asked(seen, 'finished')).toEqual([['finished', NEWS.seqs]])
 })
 
+test('an Esc while the store is being told: what Claude no longer has isn\'t finished', async ($, on) => {
+  let land = () => {}
+  const landed = new Promise<void>(resolve => { land = resolve })
+  const store = newsStore()
+  const seen = engine(on, { store: { ...store,
+    confirm: () => { store.confirm(); return landed.then(() => ({ ok: 1 })) } } as any })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  const going = request($, seen, `hello ${seen.entered[0]!.context[0]}`)
+  await seen.clock.settle()
+  await complete($, 'aborted')
+  seen.request = ''  // Claude Code removed the prompt
+  const next = $.prompt.submit({ text: 'next', ...TYPED })
+  land()
+  await Promise.all([going, next])
+  await complete($, 'answer')
+  expect(asked(seen, 'again', 'finished')).toEqual([['again', NEWS.seqs]])
+})
+
+test('an Esc that ends the call after the store took it: the news still comes again', async ($, on) => {
+  const store = newsStore()
+  const seen = engine(on, { store: { ...store,
+    confirm: () => { store.confirm(); return new Error('$.process.run(tray-store) aborted') } } as any })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  await request($, seen, `hello ${seen.entered[0]!.context[0]}`)
+  await complete($, 'aborted')
+  seen.request = ''
+  await $.prompt.submit({ text: 'next', ...TYPED })
+  expect(seen.entered[1]!.context[0]).toContain(NEWS.text)
+})
+
 test('after a call that hangs, the store is left alone for 30 seconds', async ($, on) => {
   let hangs = true
   const seen = engine(on, { store: { turn: () => hangs ? new Error('still running') : NOTHING } })

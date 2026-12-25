@@ -468,6 +468,57 @@ def store_hangs(world, check):
 
 
 @case
+def store_locked(world, check):
+    """Somebody else keeps the store locked: six tool calls at once don't each hold his prompt up."""
+    s = world.session()
+    item = s.file(kind="step", title="LOCKED")
+    s.start().reads().play("hello")
+    s.he("tick", item)
+    time.sleep(1)
+    with s.store() as d:
+        d.execute("begin immediate")
+        s.begin("work", [bash(8)] * 6, [say("done")])
+        before, start = len(s.requests), time.monotonic()
+        s.press("Escape")
+        time.sleep(0.5)
+        s.press("C-u")
+        s.type("typed now")
+        s.wait(lambda: len(s.requests) > before, 40, "the request")
+        took = time.monotonic() - start
+        d.execute("rollback")
+    check("the prompt waits for one call at most", took < 4.5, took)
+    s.wait(lambda: s.seen('"LOCKED": Hayden ticked it') or (s.settle(), s.play("next")) and False, 25,
+           "the tick")
+    check("and once the store answers, a prompt brings the news", True)
+
+
+@case
+def esc_as_it_confirms(world, check):
+    """An Esc while the store is told that Claude has the news: Claude Code takes the prompt back out,
+    so the news comes again, at once, and the store isn't taken for one that hangs."""
+    s = world.session()
+    item = s.file(kind="step", title="TAKEN", waits=False)
+    s.start().reads().play("hello")
+    s.he("tick", item)
+    (s.ctl / "slow").touch()
+    s.type("first")
+    s.wait(lambda: s.calls("op", "confirm"), 8, "the call under way")
+    time.sleep(0.4)
+    s.press("Escape")
+    time.sleep(0.3)
+    s.press("C-u")
+    (s.ctl / "slow").unlink()
+    before, turns = len(s.requests), len(s.calls("op", "turn"))
+    s.play("second")
+    check("the next prompt asks the store", len(s.calls("op", "turn")) > turns)
+    s.wait(lambda: any('"TAKEN": Hayden ticked it' in r.text for r in s.requests[before:])
+           or (s.play("third"), False)[1], 20, "the tick")
+    check("it is told to the conversation that goes on", True)
+    s.settle()
+    check("and then finished", s.finished(item), s.sql("select * from follow"))
+
+
+@case
 def asks_once(world, check):
     """With nothing left to tell, the tool calls of a turn don't ask the store again."""
     s = world.session()
@@ -520,11 +571,13 @@ def cleared_as_it_hangs(world, check):
     (s.ctl / "hang").touch()
     s.wait(lambda: s.calls("op", "again"), 8, "the call that hangs")
     s.type("/clear")
+    s.wait(lambda: "OK-hello" not in s.screen(), 5, "the cleared screen")
+    waited = time.monotonic() - s.calls("op", "again")[-1]["t"]
+    check("the clear came while the call hung", waited < 2.7, waited)
     time.sleep(3.3)  # that call is given up on, after CALL_LIMIT
     (s.ctl / "hang").unlink()
     before = len(s.requests)
     s.play("new", [say("OK-new", 4.5)])  # its end finds the store in use again, after STORE_AGAIN
-    check("the clear came first", "OK-hello" not in s.requests[before].text)
     s.wait(lambda: any('"HALF": Hayden ticked it' in r.text for r in s.requests[before:]), 12,
            "the tick in the new conversation")
     check("it is told in the new conversation too", True)
@@ -909,15 +962,16 @@ def after_a_clear(world, check):
     item = lane.file(kind="step", title="LONELY")
     first, second = (lead.file(kind="question", title=t) for t in ("FIRST", "SECOND"))
     leave(lane)
-    lead.start().reads().play("one")
     lead.he("tick", item)
+    lead.start().reads().play("one")
+    check("control: shown before the /clear", NOBODY in lead.requests[-1].text)
     lead.type("/clear")
     time.sleep(3)
     for asked, title in ((first, "FIRST"), (second, "SECOND")):
         lead.he("answer", asked, "yes")
         lead.hears(f'"{title}": Hayden answered')
     check("shown with the first wake after /clear, and not with the second",
-          lead.count(NOBODY) == 1 and "LONELY" in lead.requests[-1].text, lead.requests[-1].text[-900:])
+          lead.count(NOBODY) == 1 and "OK-one" not in lead.requests[-1].text and "LONELY" in lead.requests[-1].text, lead.requests[-1].text[-900:])
 
 
 def leave(s: Session, parked: bool = True):

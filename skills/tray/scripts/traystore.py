@@ -46,6 +46,7 @@ BUSY = 2.0       # seconds a call waits for a different writer
 LEASE = 15.0     # seconds without a beat before the lane's next session may take over
 BEAT = 5.0       # seconds between the bell's beats
 GONE = 600.0     # seconds with no session after which nobody is in a lane: longer than a restart
+LOCKED = 75      # exit code of a call that found the store locked for BUSY seconds
 AGAIN = 30.0     # seconds after which the bell rings again for something that should wake
 TOGETHER = 0.5   # seconds the bell waits, so that changes made close together ring once
 
@@ -969,7 +970,13 @@ def main(argv: list[str]) -> int:
         say({"on": True, "at": found.text()} if isinstance(found, At)
             else {"on": False, "why": found})
     elif args.command == "op":
-        say(run_op(args.at, args.session, sys.stdin.buffer.read()))
+        try:
+            say(run_op(args.at, args.session, sys.stdin.buffer.read()))
+        except sqlite3.OperationalError as e:
+            if e.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                raise
+            print(f"the store is locked: {e}", file=sys.stderr)
+            return LOCKED
     else:
         with contextlib.closing(connect(store_path())) as d:
             follow(d, args.at, args.session)

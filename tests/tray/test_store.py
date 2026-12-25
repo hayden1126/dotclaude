@@ -770,6 +770,17 @@ class Commands(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout), (1, b""))
         self.assertIn(b"Traceback", p.stderr)
 
+    def test_a_locked_store_has_an_exit_code_of_its_own(self):
+        self.op("add", kind="step", title="x")  # makes the store
+        with contextlib.closing(traystore.connect(
+                os.path.join(self.tmp, "dotclaude", "tray", "tray.db"))) as d:
+            d.execute("begin immediate")
+            p = self.raw(b'{"action": "turn"}')
+        self.assertEqual((p.returncode, p.stdout), (traystore.LOCKED, b""))
+        self.assertIn(b"the store is locked", p.stderr)
+        with open(os.path.join(REPO, "skills", "tray", "hooks", "store.ts")) as f:
+            self.assertIn(f"const LOCKED = {traystore.LOCKED} ", f.read())
+
     def test_switched_off_in_mid_session(self):
         item = self.op("add", kind="step", title="x")["id"]
         self.switch(False)

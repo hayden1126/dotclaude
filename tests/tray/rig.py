@@ -69,6 +69,8 @@ if (ctl / "fail").exists() and command == "op" or (ctl / "noack").exists() and a
     sys.exit("the test made this call fail")
 if (ctl / "hang").exists() and command == "op":
     time.sleep(60)
+if (ctl / "slow").exists() and action == "confirm":
+    time.sleep(2)
 if (ctl / "again").exists():
     traystore.AGAIN = float((ctl / "again").read_text())
 sys.exit(traystore.main(sys.argv[1:]))

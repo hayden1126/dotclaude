@@ -18,9 +18,12 @@ export type Verdict = {
   stale: number[]; foreign: number[]
 }
 
+const LOCKED = 75  // traystore.py's exit code of that name
+
 /** The repo's Tray was switched off while the session ran. */
 export class SwitchedOff extends Error {}
-/** The store program didn't answer in time, or couldn't start: the next call would wait as long. */
+/** The store program didn't answer in time, found the store locked for as long as it waits, or
+ *  couldn't start: the next call would wait as long. */
 export class Stuck extends Error {}
 
 function program($: EngineInterface): string {
@@ -43,7 +46,11 @@ export type Me = { at: string; session: string }
 
 export async function callStore($: EngineInterface, me: Me, input: object): Promise<any> {
   const run = await $.process.run([program($), 'op', me.at, me.session],
-    { stdin: JSON.stringify(input), timeoutMs: CALL_LIMIT }).catch(err => { throw new Stuck(`${err}`) })
+    { stdin: JSON.stringify(input), timeoutMs: CALL_LIMIT }).catch(err => {
+    // An Esc ends the call of a turn too, and then the engine gives no reason after the word.
+    throw / aborted$/.test(`${err}`) ? err : new Stuck(`${err}`)
+  })
+  if (run.exitCode === LOCKED) throw new Stuck(`tray-store: ${run.stderr.slice(-300)}`)
   if (run.exitCode !== 0) throw new Error(`tray-store: ${run.stderr.slice(-300)}`)
   const answer = JSON.parse(run.stdout)
   if (answer.off) throw new SwitchedOff()

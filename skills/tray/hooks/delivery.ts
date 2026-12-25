@@ -47,6 +47,8 @@ const session = {
   heard: [] as Heard[],  // seen by Claude, and no turn has ended with an answer since
   /** A turn broke off or the conversation was replaced: what was heard may be gone from it. */
   doubt: false,
+  breaks: 0,  // how often that happened
+  unsure: [] as string[],  // a confirm of these failed, and may have been taken all the same
   tellings: 0,  // turns in a row that died with something of his in them
   queue: Promise.resolve() as Promise<unknown>,
 }
@@ -178,6 +180,7 @@ function take(
 ): Promise<Text | null> {
   const mine = session.queue.then(async () => {
     if (typed) await recheck($)
+    await unconfirm($)
     const skip = [...session.sent.values()].flatMap(x => x.seqs)
     const now: TurnStart = await call($,
       { action: 'turn', skip, list: session.fresh, lead: !session.turn })
@@ -234,15 +237,18 @@ const seqsOf = (texts: Sent[]) => texts.flatMap(x => x.seqs)
 /** As a request goes out: what is in it has been told. */
 export async function seen($: EngineInterface) {
   if (!session.sent.size && !session.loose.size) return
+  const { breaks } = session
   const request = JSON.stringify(await $.session.messages({ as: 'api', last: 30 }))
   const got = [...session.sent, ...session.loose]
     .filter(([mark]) => request.includes(`(${mark})`)).map(([mark, x]) => ({ mark, ...x }))
   const seqs = seqsOf(got)
   let isTold = true
   if (seqs.length) {
+    session.unsure = session.unsure.filter(x => !seqs.includes(x))
     await call($, { action: 'confirm', seqs }).catch(err => {
       debug($, 'confirm', err)
       isTold = false
+      session.unsure.push(...seqs)
     })
   }
   for (const x of got) {
@@ -258,7 +264,27 @@ export async function seen($: EngineInterface) {
     session.loose.delete(x.mark)
     session.heard.push(x)
   }
+  if (session.breaks !== breaks) session.doubt = true  // that was looked into without these
   if (seqs.length && isTold) look($)  // he may have done more on the same items meanwhile
+}
+
+/** An Esc can end a confirm that the store had taken: without this it would never offer the news
+ *  again, and here it counts as not told. */
+async function unconfirm($: EngineInterface) {
+  const seqs = session.unsure
+  if (!seqs.length) return
+  session.unsure = []
+  try {
+    await call($, { action: 'again', seqs })
+  } catch (err) {
+    session.unsure.unshift(...seqs)
+    throw err
+  }
+}
+
+function broke() {
+  session.doubt = true
+  session.breaks++
 }
 
 /** After a turn that broke off: Claude Code takes a prompt it had no answer to back out of the
@@ -295,7 +321,7 @@ export async function turnEnded($: EngineInterface, reason: string, isAborted: b
     await finish($).catch(err => debug($, 'finished', err))
     return
   }
-  session.doubt = true
+  broke()
   if (!seqsOf(session.heard).length) return
   if (reason === 'error' && !isAborted && session.tellings < timing.TELL_AGAIN.length) {
     // Nothing else would start a turn: he sees a ticked item, and the session has stopped.
@@ -305,7 +331,7 @@ export async function turnEnded($: EngineInterface, reason: string, isAborted: b
 
 /** A turn ended with an answer: what Claude had heard by then is dealt with. */
 async function finish($: EngineInterface) {
-  if (await recheck($)) look($)
+  while (session.doubt) if (await recheck($)) look($)
   const done = session.heard
   session.heard = []
   try {
@@ -361,7 +387,7 @@ export async function replaced($: EngineInterface) {
   session.loose.clear()
   // compacted() has the list and the lead's text said again: only the news is still to check.
   session.heard = session.heard.map(({ mark, seqs, typed }) => ({ mark, seqs, typed, listed: false }))
-  session.doubt = true
+  broke()
   await recheck($).catch(err => debug($, 'recheck', err))
 }
 
