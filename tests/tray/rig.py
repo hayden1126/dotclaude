@@ -535,6 +535,24 @@ class Session:
             return []
         return [c for c in map(json.loads, lines) if (c["command"], c["action"]) == (command, action)]
 
+    @property
+    def tray(self) -> str | None:
+        """The pane of the Tray beside it."""
+        rows = self.world.tmux("list-panes", "-a", "-F", "#{pane_id} #{@tray_of}").splitlines()
+        return next((r.split()[0] for r in rows if r.split()[1:] == [self.pane]), None)
+
+    def shows(self, shown: str, seconds: float = 15) -> str:
+        """Wait until he can see that much of its Tray (traystore.SHOWN). Returns the Tray's pane."""
+        self.wait(lambda: self.tray and self.sql("select shown from pane where scope=?", self.scope)
+                  == [(shown,)], seconds, f"a Tray that is {shown}")
+        time.sleep(0.6)  # the bell has told the plugin too
+        return self.tray
+
+    @property
+    def stopped(self) -> str:
+        """What the store has of how the session stopped (traystore.STOPPED)."""
+        return self.sql("select stopped from reader where scope=?", self.scope)[0][0]
+
     def reads(self) -> "Session":
         """Wait until this session reads for its lane."""
         self.wait(lambda: self.sql("select 1 from reader where scope=?", self.scope), 15,
