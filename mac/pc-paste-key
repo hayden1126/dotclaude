@@ -1,0 +1,86 @@
+#!/bin/zsh -f
+# pc-paste-key: Ctrl+V in the iTerm2 tab that shows the PC's tmux (install-pc-paste sets it up).
+#
+#   pc-paste-key                 what iTerm2 runs, as a coprocess: it types what this prints
+#   pc-paste-key --check <host>  send a test file that the PC checks and doesn't keep; print the
+#                                path it would use, or why it failed
+#
+# With an image or one copied file on this Mac's clipboard (clipboard.js), it uploads that to the
+# PC's inbox and prints Option+V (ESC v), which the PC's tmux turns into a paste of the newest
+# upload (tmux/paste-inbox). With text or nothing it prints a plain Ctrl+V, as if no key were
+# bound. A failure is a macOS notification and types nothing. So only `type_key` writes to iTerm2,
+# and everything else a command here prints goes nowhere: iTerm2 warns about any stderr.
+# The ssh Host is in the file `host` beside this script. It must log in to the PC's own shell (for
+# WSL, WSL's sshd) without asking for anything.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export LC_ALL=en_US.UTF-8
+here=${0:A:h}
+max=$(( 50 * 1024 * 1024 ))    # paste-inbox's own limit
+check=
+if [[ $1 == --check ]]; then
+  check=--check host=$2
+else
+  host=$(<"$here/host")
+fi
+exec 3>&1 4>&2 >/dev/null 2>&1
+
+type_key() { print -rn -u3 -- "$1"; exit 0 }
+
+fail() {
+  if [[ -n $check ]]; then
+    print -r -u4 -- "$1"
+  else
+    # the fixed first words also keep a file name that starts with -e from being run as script
+    osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Paste to PC"' \
+      -e 'end run' "Not pasted: $1" </dev/null
+  fi
+  exit 1
+}
+
+# upload <file> [<name>]: a named file is kept whatever its type; without one it must be an image
+upload() {
+  local name device=${${(L)HOST%%.*}//[^a-z0-9-]/-} size=$(( $(wc -c < "$1") )) rc
+  # base64url: the characters every shell on the way leaves alone
+  name=$(print -rn -- "$2" | base64 | tr '+/' '-_' | tr -d '=\n')
+  # ControlPath=none: through a shared connection these timeouts wouldn't apply
+  ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+    -o ClearAllForwardings=yes -o RemoteCommand=none -o ControlPath=none "$host" \
+    ".local/bin/paste-inbox receive $check ${device:-mac} $size $name" \
+    < "$1" > "$tmp/out" 2> "$tmp/err"
+  rc=$?
+  (( rc == 0 )) && return
+  local why=$(tail -n 1 "$tmp/err")
+  fail "${why:-ssh ended with status $rc}"
+}
+
+tmp=$(mktemp -d) || fail "Can't make a temporary folder."
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT PIPE TERM    # iTerm2 sends TERM, or closes the pipe on a second press
+
+if [[ -n $check ]]; then
+  print -n '\x89PNG\r\n\x1a\n' > "$tmp/check.png"    # as much of a PNG as the PC looks at
+  upload "$tmp/check.png" check.png
+  cat "$tmp/out" >&3
+  exit 0
+fi
+
+found=$(osascript -l JavaScript "$here/clipboard.js" "$tmp/shot.png" </dev/null) \
+  || fail "Can't read the clipboard."
+case $found in
+  text|none) type_key $'\x16' ;;
+  files) fail "Copy one file at a time." ;;
+  image) upload "$tmp/shot.png" ;;
+  file\ *)
+    file=${found#file }
+    [[ -e $file ]] || fail "The copied file is no longer there."
+    [[ -d $file ]] && fail "Folders can't be sent. Copy one file."
+    [[ -f $file ]] || fail "${file:t} isn't a regular file."
+    # opened, not tested with -r: macOS can refuse iTerm2 a folder whose permissions allow it
+    : < "$file" || fail "Can't read ${file:t}. If it is in Desktop, Documents or Downloads, allow \
+iTerm2 in System Settings > Privacy & Security > Files and Folders."
+    [[ -s $file ]] || fail "${file:t} is empty."
+    (( $(wc -c < "$file") <= max )) || fail "${file:t} is over 50 MB."
+    upload "$file" "${file:t}" ;;
+  *) fail "Can't read the clipboard." ;;
+esac
+type_key $'\ev'

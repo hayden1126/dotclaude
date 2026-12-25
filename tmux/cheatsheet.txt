@@ -48,8 +48,8 @@
 
   SCREENSHOT OR FILE FROM ANOTHER DEVICE
     M-v          paste the newest image or file that reached this PC (10 min):
-                 the laptop's Ctrl+V upload, or a Taildropped image; Claude
-                 attaches an image and reads a file's path with Read
+                 a laptop's or Mac's Ctrl+V upload, or a Taildropped image;
+                 Claude attaches an image and reads a file's path with Read
 
   CTRL+Z
     C-z          off in a Claude pane (a message instead of suspending it);
