@@ -65,6 +65,7 @@ fi
 tmp=$(mktemp -d) || die "can't make a temporary folder"
 staged=()    # files written beside their place, not yet renamed into it
 clean_up() {
+  trap '' HUP INT PIPE TERM    # rm inherits this, so a second Ctrl+C can't stop it
   local to
   rm -rf "$tmp"
   for to in $staged; do rm -f "${to:h}/.${to:t}.new"; done

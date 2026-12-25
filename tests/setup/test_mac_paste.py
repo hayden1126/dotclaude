@@ -393,6 +393,15 @@ class Install(MacPaste):
         self.assertEqual(len(self.tree("home")), 4)
         self.assertEqual([n for n in self.tree("home") if n.endswith(".new")], [])
 
+    def test_a_signal_during_the_cleanup_leaves_nothing(self):
+        # Ctrl+C reaches the whole foreground group: the script and the rm it is running
+        with open(self.path("stubs", "rm"), "w") as f:
+            f.write('#!/bin/sh\n[ -e "$2/pc-paste.json" ] && kill -TERM $PPID $$\n'
+                    'exec /bin/rm "$@"\n')
+        os.chmod(self.path("stubs", "rm"), 0o755)
+        self.install(HOST)
+        self.assertEqual(os.listdir(self.path("scratch")), [])
+
     def test_output_nobody_reads_leaves_no_temp_folder(self):
         read, write = os.pipe()
         os.close(read)
