@@ -15,9 +15,10 @@ never arrives. Claude Code does attach an image whose path is pasted (bracketed,
 lands as text, which Claude reads with Read (settings.json allows that for the default inbox,
 since a Read outside the project asks first).
 
-`receive` is what a remote device runs over ssh on the Windows shell port, through `wsl.exe -d
-Ubuntu --cd ~ --exec .local/bin/paste-inbox receive <device> <bytes> [<name64>]` (laptop/ holds
-the Windows side). Without <name64> it keeps a PNG, JPEG, GIF or WebP, judged by its first
+`receive` is what a remote device runs over ssh: a Mac (mac/) on WSL's own sshd, a Windows laptop
+(laptop/) on the Windows shell port, through `wsl.exe -d Ubuntu --cd ~ --exec
+.local/bin/paste-inbox receive <device> <bytes> [<name64>]`.
+Without <name64> it keeps a PNG, JPEG, GIF or WebP, judged by its first
 bytes, which also pick the extension, as `<UTC time>-<device>-<random>.<ext>`. With <name64>,
 the copied file's name as base64url of its UTF-8 (padding optional; the one charset that crosses
 the laptop's PowerShell, the PC's cmd.exe and wsl.exe untouched), it keeps any file as `<UTC
@@ -35,9 +36,9 @@ which Claude Code reads at paste time, or 7 days for other files, which Claude r
 decides to. Anything else is refused on stderr, exit 1, and so is an upload that sends no bytes
 for 60 seconds (a link that died leaves no FIN, and this would otherwise wait for TCP to give
 up; a slow link that keeps moving is fine); --check prints the path it would use and keeps
-nothing (the laptop installer's self-test).
+nothing (both installers' self-test).
 
-`paste` takes a file the inbox received in the last 30 seconds (the laptop's Ctrl+V sends
+`paste` takes a file the inbox received in the last 30 seconds (a laptop's or Mac's Ctrl+V sends
 Alt+V right after its upload; inbox times and that check both use WSL's clock), else the newest
 non-empty file modified in the last 10 minutes, and no more than 10 minutes in the future
 (Downloads times come from Windows' clock, which WSL2's can fall behind after a sleep): in the
@@ -91,8 +92,8 @@ DOWNLOADS_B64 = ("[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("
                  "(New-Object -ComObject Shell.Application).NameSpace('shell:Downloads')"
                  ".Self.Path))")
 NONE_FRESH = ("No image or file arrived in the last 10 minutes. Ctrl+V a screenshot or a copied "
-              "file on a laptop with laptop/remote-paste, or Taildrop an image to this PC, then "
-              "Alt+V.")
+              "file on a laptop or Mac set up from laptop/ or mac/, or Taildrop an image to this "
+              "PC, then Alt+V.")
 
 
 def inbox_dir() -> str:
@@ -306,8 +307,8 @@ def fresh(folder: str | None, now: float, wanted) -> list:
 
 
 def newest() -> str | None:
-    """An inbox upload from the last RECENT seconds (the laptop's Ctrl+V sends Alt+V right
-    after one), else the newest upload in the inbox or image in Downloads."""
+    """An inbox upload from the last RECENT seconds (a laptop's or Mac's Ctrl+V sends Alt+V
+    right after one), else the newest upload in the inbox or image in Downloads."""
     now = time.time()
     inbox = fresh(inbox_dir(), now, is_upload)
     recent = [item for item in inbox if item[0] >= now - RECENT]
