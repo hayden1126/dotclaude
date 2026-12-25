@@ -420,6 +420,16 @@ class WhatIsTold(Store):
         self.op("confirm", seqs=got["pending"]["seqs"])
         self.assertEqual([i["rev"] for i in self.op("turn", list=True)["items"]], [3, 21, 1])
 
+    def test_the_list_leaves_out_the_rev_of_an_item_with_news_held_back(self):
+        item = self.file("A")
+        self.him("tick", item)
+        flying = self.pending()["seqs"]
+        self.assertEqual(self.op("turn", list=True, skip=flying)["items"][0]["rev"], 2)
+        self.him("untick", item)
+        got = self.op("turn", list=True, skip=flying)
+        self.assertIsNone(got["pending"])
+        self.assertIsNone(got["items"][0]["rev"])
+
     def test_a_long_history_is_listed_in_short(self):
         item = self.file()
         for n in range(40):

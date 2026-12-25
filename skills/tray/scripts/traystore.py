@@ -707,13 +707,15 @@ def turn(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
     seen no list yet, and for the lead what lies in lanes with nobody there."""
     if not take(d, at.scope, session):
         return {"reader": False}
-    waiting = waits_for(d, at.scope, request.get("skip", []))
-    pending = bundle(waiting)
+    skip = request.get("skip", [])
+    pending = bundle(waits_for(d, at.scope, skip))
     items = open_items(d, at, own=True) if request.get("list") else None
-    later = {w.item for w in waiting if w.mark not in pending["seqs"]}
-    for item in items or []:
-        if item["id"] in later:  # some of its news doesn't fit: see event_line
-            item["rev"] = None
+    if items:
+        told = {*skip, *(pending["seqs"] if pending else ())}
+        later = {w.item for w in waits_for(d, at.scope) if w.mark not in told}
+        for item in items:
+            if item["id"] in later:  # not all of its news is told with this: see event_line
+                item["rev"] = None
     return {"reader": True, "pending": pending, "items": items,
             "alone": left_alone(d, at) if request.get("lead") and at.is_lead else None}
 

@@ -48,7 +48,7 @@ const session = {
   /** A turn broke off or the conversation was replaced: what was heard may be gone from it. */
   doubt: false,
   breaks: 0,  // how often that happened
-  /** He broke the turn off, so nothing comes by itself until the next prompt. */
+  /** He broke the turn off, so nothing comes by itself until the next turn or prompt. */
   hushed: false,
   unsure: [] as string[],  // a confirm of these failed, and may have been taken all the same
   tellings: 0,  // turns in a row that died with something of his in them
@@ -321,7 +321,10 @@ async function recheck($: EngineInterface): Promise<boolean> {
 
 // ---- what the session is doing
 
-export function turnStarted() { session.turn = true }
+export function turnStarted() {
+  session.turn = true
+  session.hushed = false  // its prompt may have been typed before the Esc
+}
 
 export async function turnEnded($: EngineInterface, reason: string, isAborted: boolean) {
   session.turn = false
@@ -404,6 +407,7 @@ export async function replaced($: EngineInterface) {
   // compacted() has the list and the lead's text said again: only the news is still to check.
   session.heard = session.heard.map(({ mark, seqs, typed }) => ({ mark, seqs, typed, listed: false }))
   broke()
+  session.hushed = false
   await inLine(() => recheck($)).catch(err => debug($, 'recheck', err))
 }
 

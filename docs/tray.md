@@ -48,6 +48,7 @@ The rule: **a session may be told something twice, but nothing he did is ever le
 - After an Esc, an API error, `/clear` or a rewind, the plugin looks whether the texts are still in the
   conversation before it counts anything as finished. Claude Code takes a prompt back out of the
   conversation when he presses Esc before the reply starts, and what went along with it waits again.
+  After an Esc nothing comes by itself until the next turn or prompt.
 - One session per lane reads at a time. It renews its place every 5 seconds, and another session can
   take over 15 seconds after the last renewal, or at once when it exits.
 

@@ -247,6 +247,24 @@ test('an Esc, then a store that hangs once: the news comes by itself', async ($,
   expect(asked(seen, 'finished')).toEqual([])
 })
 
+test('the same with the next prompt typed before the Esc', async ($, on) => {
+  const store = newsStore()
+  let calls = 0
+  const seen = engine(on, { store: { ...store,
+    again: () => calls++ ? store.again() : new Error('still running') } as any })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  await request($, seen, `hello ${seen.entered[0]!.context[0]}`)
+  await $.prompt.submit({ text: 'next', ...TYPED })
+  await complete($, 'aborted')
+  seen.request = ''
+  await ($ as any).turn.start({ turnId: 'two', text: 'next' })
+  await complete($, 'answer')
+  await seen.clock.advance(30_000)
+  await seen.clock.settle()
+  expect(seen.entered[2]!.text).toContain(NEWS.text)
+})
+
 test('after an Esc nothing comes until he types', async ($, on) => {
   const seen = await escThenFails($, on, () => new Error('still running'))
   seen.ring({ ring: 'wake' })
