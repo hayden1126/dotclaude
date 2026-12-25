@@ -1,0 +1,26 @@
+#!/usr/bin/python3 -I
+"""tray-store: the Tray's store, for the Tray plugin (traystore.py has the rules). JSON lines.
+
+  tray-store who ROOT            {"on": true, "at": ...}, or {"on": false, "why": ...}
+  tray-store op AT SESSION       one request on stdin, one reply on stdout
+  tray-store follow AT SESSION   the bell: a line when something new waits, until stdin closes
+
+It runs outside the Bash sandbox, which can't write the store. No command here ticks or answers.
+"""
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+import os
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # -I leaves it out
+import traystore  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(traystore.main(sys.argv[1:]))

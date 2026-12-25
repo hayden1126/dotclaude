@@ -1,0 +1,108 @@
+"""The random-order checker (orders.py) notices a broken store: each way below breaks traystore's
+source in memory, and some story must then break a rule. A breakage that no longer applies fails
+too, or a rewrite of the store would quietly leave its rule untested."""
+import multiprocessing
+import os
+import types
+import unittest
+
+import orders
+
+SOURCE = os.path.join(orders.REPO, "skills", "tray", "scripts", "traystore.py")
+SEEDS = 400  # stories a breakage gets
+CLEAN = 60   # stories the unbroken store passes as the control
+
+# name: (the text it replaces, what with)
+BREAKAGES = {
+    "only the newest event is told": (
+        '        if not news or f["item"] in busy:',
+        '        news = news[-1:]\n        if not news or f["item"] in busy:'),
+    "a confirmation settles everything since": (
+        "set {column}=max({column},?) where", "set {column}=max({column},?+99) where"),
+    "a confirmation is ignored": (
+        "set {column}=max({column},?) where", "set {column}=max({column},?*0) where"),
+    "a new session isn't told again of a ticked item": (
+        "('tick','answer','handed over'))-1) ", "('tick','answer','handed over'))) "),
+    "a needed tick doesn't wake": ("        if need or guide and", "        if guide and"),
+    "an answer doesn't wake": ('acts & {"answer", "value",', 'acts & {"value",'),
+    "an undo drops the tick before it": (
+        "\"and (actor='Hayden' or what=", "\"and (actor='Hayden' and what<>'untick' or what="),
+    "a closed lane keeps its closed items": (
+        'set scope=? where scope=?", (lead, lane))\n        d.execute("update follow',
+        "set scope=? where scope=? and state<>'closed'\", (lead, lane))\n"
+        '        d.execute("update follow'),
+    "a closing lane's unread news is dropped": (
+        "set scope=?, told=min(told,done) where", "set scope=?, told=99999 where"),
+    "a different lane can change an item": (
+        '    if row["scope"] != at.scope:\n        raise Refused(f"that item belongs to lane',
+        '    if False:\n        raise Refused(f"that item belongs to lane'),
+    "an edit over his act is taken": ('    if request.get("rev") != row["rev"]:', "    if False:"),
+    "a tick wipes an answer": (
+        'do == "tick" and row["state"] != "open":', 'do == "tick" and row["state"] == "ticked":'),
+    "the lead's line leaves out parked lanes": (
+        "(ago > GONE or is_parked(", "(ago > GONE or 0 and ("),
+    "the lead's line names lanes that are only restarting": (
+        "ago > LEASE and (ago > GONE or", "ago > LEASE and (True or"),
+    "the lead's line repeats what the lane has handled": (
+        "\"and actor<>'Hayden'\"", "\"and what='added'\""),
+    "a new session isn't told what the last one left halfway": (
+        '        d.execute("update follow set told=min(told,done) where scope=?", (scope,))\n', ""),
+    "a finished turn isn't noted": ('"finished": "done"', '"finished": "told"'),
+    "the undo of a tick it had heard doesn't wake": (
+        "    if unheard and acts <=", "    if acts <="),
+    "an undo never wakes": ('"question", "untick"}:', '"question"}:'),
+    "the lead's text repeats what a session finished": (
+        '        if row["state"] == "open":\n            handled',
+        "        if False:\n            handled"),
+    # and what two repos add
+    "a lead hears of a different repo's lanes": (
+        'by scope, id", (f"{at.key}/%", at.scope)', 'by scope, id", ("%", at.scope)'),
+    "a lead lists a different repo's items": (
+        '(at.scope, whole_repo, f"{at.key}/%", at.scope)', '(at.scope, whole_repo, "%", at.scope)'),
+    "an id from a different repo is found": (
+        '(item, f"{key}/%")).fetchone()', '(item, "%")).fetchone()'),
+}
+
+
+def broken_store(name):
+    """traystore with the breakage applied, as a module of its own."""
+    with open(SOURCE, encoding="utf-8") as f:
+        source = f.read()
+    old, new = BREAKAGES[name]
+    if source.count(old) != 1:
+        raise LookupError(f"applies {source.count(old)} times, not once: {name}")
+    store = types.ModuleType("broken_traystore")
+    store.__file__ = SOURCE
+    exec(compile(source.replace(old, new), "broken_traystore", "exec"), store.__dict__)
+    return store
+
+
+def caught(name):
+    """(name, the first seed whose story breaks a rule or None, what it said)."""
+    try:
+        store = broken_store(name)
+    except LookupError as e:
+        return name, None, str(e)
+    for seed in range(SEEDS):
+        try:
+            orders.run(seed, store)
+        except orders.Broken as e:
+            return name, seed, str(e)
+    return name, None, f"not caught in {SEEDS} stories"
+
+
+class Breakages(unittest.TestCase):
+    def test_each_breakage_is_caught(self):
+        context = multiprocessing.get_context("spawn")
+        with context.Pool(min(4, os.cpu_count() or 1)) as pool:
+            for name, seed, said in pool.imap_unordered(caught, BREAKAGES):
+                with self.subTest(name):
+                    self.assertIsNotNone(seed, said)
+
+    def test_the_unbroken_store_passes(self):
+        for seed in range(CLEAN):
+            orders.run(seed)
+
+
+if __name__ == "__main__":
+    unittest.main()
