@@ -2,8 +2,9 @@
 
 For a command run with dangerouslyDisableSandbox, a delete (rm, rmdir, shred, unlink, find
 -delete) is denied when a path uses a variable the command didn't set (or one built from such), a
-command substitution that would widen the path if it came back empty, a top-level or home tree,
-or a relative path after a cd into one of those. A sandboxed command and every non-delete pass
+command substitution that would widen the path if it came back empty, starts with the output of
+a command other than plain mktemp, is a top-level or home tree, or is relative after a cd into
+one of those. A sandboxed command and every non-delete pass
 untouched; delete_guard.py's docstring has the full rules. The first case
 is the slip that prompted it: `rm -rf "$TMPDIR"/...` outside the sandbox, where $TMPDIR is /tmp."""
 import importlib.util
@@ -83,9 +84,110 @@ class DeleteGuard(unittest.TestCase):
         # Empty, these only empty the argument or stay in the working directory.
         for command in ("rm -rf \"$(mktemp -d)\"", "rm -rf $(mktemp -d)",
                         "dir=$(mktemp -d \"$TMPDIR/x-XXXX\"); rm -rf \"$dir\"",
-                        "dir=$(mktemp -d); rm -rf \"$dir\".txt", "f=$(ls x); rm -f \"${f}_old\""):
+                        "dir=$(mktemp -d); rm -rf \"$dir\".txt"):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
+
+    def test_a_path_that_starts_with_a_commands_output_must_come_from_mktemp(self):
+        for command in ("d=$(cd \"$(mktemp -d)\" && pwd -P); rm -rf \"$d\"",
+                        "d=$(cd \"$X\" && pwd -P); rm -rf \"$d\"", "d=$(pwd); rm -rf \"$d\"",
+                        "rm -rf \"$(cd \"$X\" && pwd)\"", "d=`cd \"$X\" && pwd`; rm -rf \"$d\"",
+                        "rm -rf `pwd`", "rm -rf \"$(git rev-parse --show-toplevel)\"",
+                        "d=$(dirname \"$f\"); rm -rf \"$d\"", "d=$(realpath .); rm -rf \"$d\"",
+                        "d=$(echo $PWD); rm -rf \"$d\"", "find \"$(pwd)\" -name x -delete",
+                        # The value is followed: a copy, export, a loop, $1, a suffix.
+                        "d=$(pwd); e=\"$d\"; rm -rf \"$e\"", "export d=$(pwd); rm -rf \"$d\"",
+                        "for d in $(pwd); do rm -rf \"$d\"; done",
+                        "for d in $(pwd); do e=$d; rm -rf \"$e\"; done",
+                        "d=$(pwd); for e in $d; do rm -rf \"$e\"; done",
+                        "set -- $(cmd); rm -rf \"$1\"", "f=$(ls x); rm -f \"${f}_old\"",
+                        "f=\"$(ls x)_old\"; rm -f \"$f\"",
+                        # ${d:?} stops on an empty value only.
+                        "d=$(pwd); rm -rf \"${d:?}\"", "d=$(pwd); rm -rf \"${d:?}\"/*",
+                        "d=$(pwd); rm -rf \"${d:?}/build\"",
+                        # A later assignment may not run, or ends with its subshell.
+                        "d=$(pwd); [ -n \"$d\" ] || d=$(mktemp -d); rm -rf \"$d\"",
+                        "if a; then d=$(pwd); else d=/a/b; fi; rm -rf \"$d\"",
+                        "d=$(pwd); (d=/tmp/claude-1000/x); rm -rf \"$d\"",
+                        "d=; d+=$(pwd); rm -rf \"$d\"", "d=$(pwd); d+=/a; rm -rf \"$d\"",
+                        "d=~/code; [ -d x ] && d+=/x; rm -rf \"$d\"",
+                        "d=${D:-$(pwd)}; [ -d \"$d\" ] || d=/a/b; rm -rf \"$d\"",
+                        "set -- $(pwd); for d; do rm -rf \"$d\"; done",
+                        "for d; do rm -rf \"$d\"; done",             # $@, which nothing set
+                        # $( and a subshell, not arithmetic.
+                        "d=$((git rev-parse --show-toplevel || pwd) 2>/dev/null); rm -rf \"$d\"",
+                        "rm -rf \"$((cd \"$X\"; pwd) | head -1)\"",
+                        "d=$((mktemp -d 2>/dev/null) || pwd); rm -rf \"$d\"",
+                        "cd \"$X\" && d=$((mktemp -d) || pwd); rm -rf \"$d\"",
+                        # Under an untrusted cd, a relative path is denied, this form's too.
+                        "cd \"$X\"; a=x$((b) | c); rm -rf \"$a\"",
+                        "out=$((cd /a && make) && rm -rf ~/code 2>&1)",
+                        "d=\"${D:-$((a || b) 2>&1)}\"; [ -d \"$d\" ] || d=/a/b; rm -rf \"$d\"",
+                        # What comes before the output can be empty, or is a brace list.
+                        "d=\"$X$(pwd)/a\"; [ -d \"$d\" ] || d=/a/b; rm -rf \"$d\"",
+                        "e=$X; d=\"$e$(pwd)/a\"; [ -d \"$d\" ] || d=/a/b; rm -rf \"$d\"",
+                        "e=; rm -rf \"$e$(pwd)\"", "e=$(mktemp); rm -rf \"$e$(pwd)\"",
+                        # ${e?} stops on an unset value only.
+                        "e=; rm -rf \"${e?}$(pwd)/x\"", "d=$(mktemp -d); rm -rf \"${d?}$(pwd)\"",
+                        "d=$(mktemp -d); rm -rf \"${d?}/x\"", "d=$(mktemp -d); rm -rf \"${d?no}/x\"",
+                        "rm -rf \"$(mktemp)$(pwd)\"", "rm -rf {/a/b,$(pwd)}",
+                        "e=; for d in $(ls); do rm -rf \"$e$d\"; done",
+                        "for d in $(ls); do rm -rf {/a/b,$d}; done",
+                        # It can still come back empty and widen a path it ends.
+                        "d=$(cmd); e=$d; rm -rf \"$HOME/$e\"", "set -- $(cmd); rm -rf \"$HOME/$1\"",
+                        "set -- $(mktemp -d); rm -rf \"$HOME/$1\"",
+                        "d=$(cmd); set -- \"$d\"; rm -rf \"$HOME/$1\"",
+                        "set -- x$(cmd); rm -rf \"$HOME/$2\"",   # split at its blanks
+                        "X=$(cmd)/a; rm -rf \"/b/$X\"",
+                        # Every command of the substitution has to be mktemp.
+                        "d=$(mktemp -d; pwd); rm -rf \"$d\"", "d=$(mktemp -d || pwd); rm -rf \"$d\"",
+                        "d=$(TMPDIR=/x); rm -rf \"$d\"", "d=$(); rm -rf \"$d\"",
+                        "d=$(echo mktemp -d); rm -rf \"$d\"",
+                        "d=$(pwd # don't\n); rm -rf \"$d\"",
+                        "d=`mktemp -d \"x`; rm -rf \"$d\"",         # it won't parse
+                        # A cd into one moves the relative deletes after it.
+                        "for d in $(ls); do cd \"$d\" && rm -rf *; done",
+                        "d=$(pwd); cd \"${d:?}\" && rm -rf build",
+                        "d=$(cmd); cd \"x$d\" && rm -rf build"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("d=$(mktemp -d); rm -rf \"$d\"", "d=`mktemp -d`; rm -rf \"$d\"",
+                        "d=$(mktemp -d /tmp/x.XXXX 2>/dev/null || mktemp -d); rm -rf \"$d\"",
+                        "d=$(TMPDIR=/x /usr/bin/mktemp -d); rm -rf \"$d\"",
+                        "d=$(mktemp -d \"$(pwd)/x.XXXX\"); e=$d; rm -rf \"$e\"",
+                        "d=$(mktemp -d) && node \"$(cd \"$d\" && pwd -P)/a.mjs\"; rm -rf \"$d\"",
+                        "for d in $(mktemp -d); do rm -rf \"$d\"; done",
+                        "d=$(pwd); echo \"$d\"; rm -rf /tmp/claude-1000/x",
+                        "d=/tmp/claude-1000; d+=/x; rm -rf \"$d\"",
+                        "d=/tmp/claude-1000/x; d+=$(date +%s); rm -rf \"$d\"",
+                        "set -- /a/b /a/c; for d; do rm -rf \"$d\"; done",
+                        "d=$((mktemp -d) 2>/dev/null); rm -rf \"$d\"",
+                        "n=$(((1 + 2) * 3)); rm -rf \"/tmp/claude-1000/x$n\"",
+                        # Brace lists are expanded only as far as they are judged.
+                        "for i in $(seq 3); do J=\"$i " + "{a,b}" * 40 + "\"; done; "
+                        "rm -rf /tmp/claude-1000/x",
+                        "J='" + '{"a":1,"b":2},' * 1200 + "'; rm -rf /tmp/claude-1000/x",
+                        "J='{\"d\":\"$X\",\"i\":[" + '{"a":1,"b":2},' * 1200 + "]}'; "
+                        "rm -rf /tmp/claude-1000/x",
+                        # A literal start keeps the output inside it.
+                        "rm -rf /tmp/claude-1000/x-$(date +%s)",
+                        "f=/tmp/claude-1000/x-$(date +%s); rm -rf \"$f\"",
+                        "p=/tmp/claude-1000/x-$(date +%s); rm -rf \"$p$(cmd)\"",
+                        "f=$(ls x); rm -f \"/a/b/$f.txt\"",
+                        "f=\"$HOME$(cmd).txt\"; f=/a/b; rm -f \"$f\"",
+                        "d=$(mktemp -d); rm -rf \"${d?}\"", "d=/a/b; rm -rf \"${d?}/x\"",
+                        "d=$(mktemp -d); s=$(date +%s); rm -rf \"${d:?}$s\"",
+                        "for f in $(ls /a/b); do rm -f \"/a/b/$f\"; done"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
+    def test_an_output_deny_names_the_rule_and_shows_the_path_as_written(self):
+        out = self.fire('rm -rf "$(git rev-parse --show-toplevel)"')
+        self.assertIn("deletes $(...), built from the output of a command other than plain mktemp",
+                      out["permissionDecisionReason"])
+        self.assertIn("deny untrusted rm $(...)", self.log())
+        self.fire("rm -rf $((a; b) | c)")
+        self.assertNotIn("%", self.log())
 
     def test_the_parse_survives_shell_layout(self):
         for command in ("rm -rf \\\n  \"$TMPDIR\"/replay",            # a line continuation
@@ -142,7 +244,7 @@ class DeleteGuard(unittest.TestCase):
                 self.assertTrue(self.denied(command))
         for command in ("sudo git rm -r --cached $X",                 # git rm, not rm
                         "p=/tmp/claude-1000/run; rm -rf \"$p$(date +%s)\"",
-                        "X=/a; rm -f \"$X$((1))\"", "set -- $(cmd); rm -rf \"$1\"",
+                        "X=/a; rm -f \"$X$((1))\"", "set -- $(mktemp -d); rm -rf \"$1\"",
                         "cd /tmp/claude-1000/x && rm -rf ./*"):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
