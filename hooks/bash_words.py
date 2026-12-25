@@ -137,14 +137,17 @@ def _body(s, start, end, close):
     return s[start:end - 1] if end - 1 >= start and s[end - 1:end] == close else s[start:end]
 
 
-def prepass(command, bodies=None, heredocs=None):
+def prepass(command, bodies=None, heredocs=None, mark=None):
     """The command with continuations joined, comments dropped, heredoc bodies skipped, and each
     $(...), `...`, $((...)) and $'...' replaced by a placeholder, all outside single quotes.
     With bodies (a list), the text inside each $(...), `...`, <(...) and >(...) is appended to
     it in order, one per SUBST placeholder, and a process substitution is replaced too; without,
     a process substitution stays in the text, where its parentheses split the segments
     (delete_guard reads its body that way). With heredocs (a list), each heredoc operator
-    becomes a DOC placeholder and each skipped body is appended to it, in the same order."""
+    becomes a DOC placeholder and each skipped body is appended to it, in the same order. With
+    mark (a function), the placeholder of a $(...) or `...` is mark(the text inside it, the
+    placeholder it gets without mark): SUBST, or ARITH for `$((a; b) | c)`, a subshell in a
+    $(...). _split counts only SUBST."""
     s, out, i, quote, pending = command, [], 0, None, []
     while i < len(s):
         c = s[i]
@@ -198,22 +201,30 @@ def prepass(command, bodies=None, heredocs=None):
             i, pending = skip_bodies(s, i + 1, pending, heredocs), []
             continue
         if s.startswith("$((", i):
-            i = closing(s, i + 3)
-            i += s[i:i + 1] == ")"
-            out.append(ARITH)
+            end = closing(s, i + 3)
+            if s[end:end + 1] == ")":
+                out.append(ARITH)
+                i = end + 1
+            else:  # $( and a subshell, `$((a; b) | c)`: what follows it stays in the text
+                body = _body(s, i + 2, closing(s, i + 2), ")")
+                out.append(mark(body, ARITH) if mark else ARITH)
+                i = end
             continue
         if s.startswith("$(", i):
             end = closing(s, i + 2)
+            body = _body(s, i + 2, end, ")")
             if bodies is not None:
-                bodies.append(_body(s, i + 2, end, ")"))
-            out.append(SUBST)
+                bodies.append(body)
+            out.append(mark(body, SUBST) if mark else SUBST)
             i = end
             continue
         if c == "`":
             end = skip_quoted(s, i + 1, "`")
-            if bodies is not None:  # inside backticks, \\, \` and \$ stand for the character
-                bodies.append(re.sub(r"\\([\\`$])", r"\1", _body(s, i + 1, end, "`")))
-            out.append(SUBST)
+            # Inside backticks, \\, \` and \$ stand for the character.
+            body = re.sub(r"\\([\\`$])", r"\1", _body(s, i + 1, end, "`"))
+            if bodies is not None:
+                bodies.append(body)
+            out.append(mark(body, SUBST) if mark else SUBST)
             i = end
             continue
         out.append(c)
@@ -257,10 +268,11 @@ def _split(text):
         yield "words", seg, n, feeds
 
 
-def segments(command):
+def segments(command, mark=None):
     """Simple commands as word lists, split at ; && || | & ( ) and newlines, each redirection
-    and its target word left out. Raises ValueError (from shlex) on an unbalanced quote."""
-    for kind, words, *_ in _split(prepass(command)):
+    and its target word left out. mark picks each substitution's placeholder (prepass). Raises
+    ValueError (from shlex) on an unbalanced quote."""
+    for kind, words, *_ in _split(prepass(command, mark=mark)):
         if kind == "words" and words:
             yield words
 

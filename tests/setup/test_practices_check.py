@@ -5063,6 +5063,17 @@ class BashWords(unittest.TestCase):
         self.assertEqual(list(BW.segments("diff <(rm -rf x) y")), [["diff", "<"], ["rm", "-rf", "x"],
                                                                   ["y"]])
 
+    def test_mark_picks_each_substitutions_placeholder(self):
+        command = 'a $(b "$(c)") x`d \\`e\\``; f $((1)) <(g $(h)); i $((j; k) | l)'
+        S, A = BW.SUBST, BW.ARITH
+        self.assertEqual(list(BW.segments(command)),
+                         [["a", S, "x" + S], ["f", A, "<"], ["g", S], ["i", A], ["l"]])
+        seen = []
+        self.assertEqual(list(BW.segments(command, lambda *a: seen.append(a) or "%M%")),
+                         [["a", "%M%", "x%M%"], ["f", A, "<"], ["g", "%M%"],
+                          ["i", "%M%"], ["l"]])
+        self.assertEqual(seen, [('b "$(c)"', S), ("d `e`", S), ("h", S), ("(j; k) | l", A)])  # outermost ones, as the shell runs them
+
     def test_a_literal_shell_script_and_time_options(self):
         # Review round 2, low 2: `bash -c` was a documented limit, and `time -p` made -p the
         # command name.
