@@ -306,8 +306,9 @@ def news_since(d: sqlite3.Connection, item: int, seq: int) -> list[sqlite3.Row]:
                      (item, seq)).fetchall()
 
 
-def event_line(row: sqlite3.Row, event: sqlite3.Row) -> str:
-    """One act on one line, told as he saw the item then, and saying so if its text has changed."""
+def event_line(row: sqlite3.Row, event: sqlite3.Row, more: bool = False) -> str:
+    """One act on one line, told as he saw the item then, and saying so if its text has changed.
+    more: newer acts on the item aren't told yet, so its rev, which a change needs, is left out."""
     his = event["actor"] == "Hayden"
     did = SAID[event["what"]] if his else f"{lane_name(event['actor'])} handed it over"
     data = event["data"] or ""
@@ -315,10 +316,11 @@ def event_line(row: sqlite3.Row, event: sqlite3.Row) -> str:
     if len(data) > WORDS_SHOWN:
         words += f" (cut here: show T{row['id']} has all {len(data)} characters)"
     since = ""
+    rev = "more about it follows" if more else f"rev {row['rev']}"
     if his and event["words"] != row["words"]:
-        since = (f" (that was about an older text; now rev {row['rev']}, {row['state']}, "
+        since = (f" (that was about an older text; now {'' if more else rev + ', '}{row['state']}, "
                  f"{quoted(row['title'])})")
-    return (f"- T{row['id']} (rev {row['rev']}, {lane_name(row['scope'])}) "
+    return (f"- T{row['id']} ({rev}, {lane_name(row['scope'])}) "
             f"{quoted(event['title'])}: {did}{words}{since}")
 
 
@@ -326,15 +328,19 @@ def event_line(row: sqlite3.Row, event: sqlite3.Row) -> str:
 class Waiting(NamedTuple):
     """What an item's lane hasn't been told yet."""
 
-    item: int
+    row: sqlite3.Row  # the item
     after: int  # the last event the lane was told
     how: str
-    lines: list[tuple[int, str]]  # (event, its line)
+    news: list[sqlite3.Row]  # its events
+
+    @property
+    def item(self) -> int:
+        return self.row["id"]
 
     @property
     def mark(self) -> str:
         """<item>/<after>/<last>, what a caller confirms: the news from after one event to one."""
-        return f"{self.item}/{self.after}/{self.lines[-1][0]}"
+        return f"{self.item}/{self.after}/{self.news[-1]['seq']}"
 
 
 def guide_finished(d: sqlite3.Connection, guide: int) -> bool:
@@ -379,7 +385,7 @@ def waits_for(d: sqlite3.Connection, scope: str, skip: list[str] | tuple = ()) -
             continue
         row = d.execute("select * from item where id=?", (f["item"],)).fetchone()
         how = how_to_tell(d, row, f["need"], news, news[0]["seq"] > f["heard"])
-        out.append(Waiting(row["id"], f["told"], how, [(e["seq"], event_line(row, e)) for e in news]))
+        out.append(Waiting(row, f["told"], how, news))
     return out
 
 
@@ -392,25 +398,33 @@ def bundle(waiting: list[Waiting]) -> dict | None:
     first when it is too long for one, and the rest waits on, as urgent as before."""
     if not waiting:
         return None
-    lines, size = [], 0
-    for line in sorted(line for w in waiting for line in w.lines):
-        size += len(line[1]) + 1
-        if lines and size > AT_ONCE:
+    last, size = 0, 0
+    for event, row in sorted(((e, w.row) for w in waiting for e in w.news),
+                             key=lambda pair: pair[0]["seq"]):
+        size += len(event_line(row, event)) + 1
+        if last and size > AT_ONCE:
             break
-        lines.append(line)
-    last = lines[-1][0]
-    parts = [w._replace(lines=[line for line in w.lines if line[0] <= last]) for w in waiting]
-    return {"seqs": [w.mark for w in parts if w.lines], "how": strongest(waiting),
-            "text": "\n".join(text for _, text in lines)}
+        last = event["seq"]
+    parts, lines = [], []
+    for w in waiting:
+        if now := [e for e in w.news if e["seq"] <= last]:
+            parts.append(w._replace(news=now))
+            more = len(now) < len(w.news)
+            lines += [(e["seq"], event_line(w.row, e, more)) for e in now]
+    return {"seqs": [w.mark for w in parts], "how": strongest(waiting),
+            "text": "\n".join(text for _, text in sorted(lines))}
 
 
 def take(d: sqlite3.Connection, scope: str, session: str) -> bool:
     """Whether session reads for the lane, taking the place if it is free. One at a time: with
     two, each would hear half. A new one is told again what the last one heard and didn't end its
     turn on, and any item still ticked or answered."""
+    # From before the machine started again. Gone at the first look of any session, or the lane
+    # would seem to be attended once the clock gets back to there.
+    d.execute("delete from reader where beat>?", (now(),))
     reader = d.execute("select * from reader where scope=?", (scope,)).fetchone()
     new = reader is None or reader["session"] != session
-    if reader and new and 0 <= now() - reader["beat"] <= LEASE:
+    if reader and new and now() - reader["beat"] <= LEASE:
         return False
     if new:
         d.execute("update follow set told=min(told,done) where scope=?", (scope,))
@@ -436,8 +450,7 @@ def nobody_in(d: sqlite3.Connection, at: At, scope: str) -> bool:
     """No live session is in the lane, and it is parked or has had none for longer than a restart
     takes."""
     row = d.execute("select beat from reader where scope=?", (scope,)).fetchone()
-    beat = row["beat"] if row and row["beat"] <= now() else 0  # a later one: before a restart
-    ago = now() - beat
+    ago = now() - (row["beat"] if row else 0)  # none: as long as the machine has been up
     return ago > LEASE and (ago > GONE or is_parked(at, scope.split("/", 1)[1]))
 
 
@@ -862,8 +875,7 @@ class Bell:
 
     def look(self) -> None:
         if now() - self.rung > AGAIN:  # a wake that is still waiting got lost on its way
-            self.offered = {(w.mark, w.how) for w in waits_for(self.d, self.scope)
-                            if w.how != "wake"}
+            self.offered = {(mark, how) for mark, how in self.offered if how != "wake"}
             self.seen, self.rung = None, now()
         stamp = self.d.execute("PRAGMA data_version").fetchone()[0]
         if stamp == self.seen:

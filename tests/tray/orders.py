@@ -35,6 +35,7 @@ ONE, TWO = "a" * 12, "b" * 12
 LANES = [f"{ONE}/main", f"{ONE}/x", f"{ONE}/y", f"{ONE}/z", f"{TWO}/main", f"{TWO}/x"]
 STEPS = 70
 ITEMS = 4  # few, so that much happens to each
+AT_ONCE = traystore.AT_ONCE  # as it ships: half the stories have a shorter one
 NOW = 100_000.0  # the stories' clock stands still, and the readers' beats are moved instead
 RESTARTING, LONG_GONE = 60, 700  # seconds without a session: under and over traystore.GONE
 
@@ -61,6 +62,7 @@ class Act:
     number: int
     kind: str
     words: str  # what his line has to say
+    event: int  # the store's number for it
 
 
 @dataclass
@@ -147,7 +149,8 @@ class Story:
             return
         item.state = {"tick": "ticked", "answer": "answered", "untick": "open"}.get(do, item.state)
         self.acts += 1
-        made = Act(self.acts, do, act["text"] or WORDLESS[do])
+        event = self.d.execute("select max(seq) from event").fetchone()[0]
+        made = Act(self.acts, do, act["text"] or WORDLESS[do], event)
         item.acts.append(made)
         item.since.append(made)
         if item.lane not in self.away:
@@ -194,24 +197,32 @@ class Story:
         if not message:
             return
         self.op(lane, action="confirm", seqs=message["seqs"])
-        new = {}
+        new, last = {}, {}
+        for mark in message["seqs"]:  # two ticks read the same, and a cut can fall between them
+            i, _, end = map(int, mark.split("/"))
+            last[i] = end
         for i, line in ids_and_lines(message["text"]):
             rule(i in self.items and self.items[i].lane == lane,
                  "told of a different lane's item", lane, line)  # rule 2
             item = self.items[i]
             item.told.append(line)
-            hit = {act.number for act in self.meant_by(item, line) if act.number <= message["at"]}
+            told = [act for act in item.acts if act.event <= last[i]]
+            hit = {act.number for act in self.meant_by(told, line) if act.number <= message["at"]}
             item.heard |= hit
             item.ever |= hit
             new[i] = new.get(i, set()) | hit
+        for i, line in ids_and_lines(message["text"]):
+            unseen = [act for act in self.items[i].acts
+                      if act.number <= message["at"] and act.number not in self.items[i].ever]
+            rule("(rev " not in line or not unseen, "a rev, though he did more", line)  # rule 6
         self.unended[lane].append((message["seqs"], new))
 
-    def meant_by(self, item, line):
+    def meant_by(self, acts, line):
         """His acts a line tells of. A hand-over names the item's state, so the act behind it."""
         if "handed it over" not in line:
-            return [act for act in item.acts if act.words in line]
+            return [act for act in acts if act.words in line]
         kind = "tick" if ': "ticked' in line else "answer" if ': "answered' in line else ""
-        return [act for act in item.acts if act.kind == kind][-1:]
+        return [act for act in acts if act.kind == kind][-1:]
 
     def drop(self, lane, *_):
         self.flying[lane] = None
@@ -299,7 +310,7 @@ class Story:
     def check_waiting(self, i, item):
         """Rules 3 and 4."""
         waiting = [w for w in self.store.waits_for(self.d, item.lane) if w.item == i]
-        text = "\n".join(line for w in waiting for _, line in w.lines)
+        text = "\n".join(self.store.event_line(w.row, e) for w in waiting for e in w.news)
         wakes = any(w.how == "wake" for w in waiting)
         for act in item.acts:
             if act.number in item.heard | item.ended:
@@ -331,7 +342,9 @@ class Story:
     def check_left_alone(self, lead):
         """Rule 5."""
         said = {}
-        for i, line in ids_and_lines(self.op(lead, action="turn", lead=True)["alone"]):
+        with mock.patch.object(self.store, "AT_ONCE", AT_ONCE):  # it all: a count ends it
+            alone = self.op(lead, action="turn", lead=True)["alone"]
+        for i, line in ids_and_lines(alone):
             said.setdefault(i, []).append(line)
         want = {}
         for i, item in self.items.items():
@@ -350,7 +363,7 @@ class Story:
         for lane in list(self.away):
             self.back(lane, None, "end")
         for lane in self.lanes:
-            for _ in range(4):
+            for _ in range(STEPS):
                 self.turn(lane)
             rule(self.op(lane, action="turn")["pending"] is None, "never settles", lane)
         for i, item in self.items.items():
@@ -380,7 +393,8 @@ def run(seed, store=traystore):
     def parked(at, lane_id):
         return f"{at.key}/{lane_id}" in story.parked
 
-    with mock.patch.multiple(store, now=lambda: NOW, is_parked=parked):
+    at_once = AT_ONCE if seed % 2 else 200  # every other story: two or three lines a message
+    with mock.patch.multiple(store, now=lambda: NOW, is_parked=parked, AT_ONCE=at_once):
         try:
             story.run()
         finally:

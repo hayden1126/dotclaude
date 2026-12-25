@@ -397,6 +397,18 @@ class WhatIsTold(Store):
         self.assertGreater(len(hows), 3)
         self.assertEqual(set(hows), {"wake"})
 
+    def test_an_item_whose_news_is_cut_comes_without_its_rev(self):
+        # Its state now is news that comes later: with the rev, the lane could close what he reopened.
+        a, b = self.file("A"), self.file("B")
+        self.him("tick", a)
+        for _ in range(20):
+            self.him("note", b, "x" * 1900)
+        self.him("untick", a)
+        first, rest = self.confirm()["text"], self.confirm()["text"]
+        self.assertIn(f'- T{a} (more about it follows, x) "A": Hayden ticked it', first)
+        self.assertNotIn("(rev", first)
+        self.assertIn(f'- T{a} (rev 3, x) "A": Hayden took that back', rest)
+
     def test_a_long_history_is_listed_in_short(self):
         item = self.file()
         for n in range(40):
@@ -565,6 +577,17 @@ class LeadAndLanes(Store):
                 self.parked.clear()
                 self.clock = traystore.GONE + 1
                 self.assertIn("LONELY", alone())
+
+    def test_a_beat_from_before_a_restart_never_counts_again(self):
+        item = self.file("LONELY")
+        self.him("tick", item)
+        self.op("turn")
+        beat, alone = self.clock, lambda: self.op("turn", "main", lead=True)["alone"]
+        self.clock = beat / 2  # the machine started again since
+        self.assertIn("LONELY", alone())
+        self.clock = beat + 1
+        self.assertIn("LONELY", alone())
+        self.assertTrue(self.op("turn", session="next")["reader"])
 
     def test_a_closing_lane_leaves_everything_to_the_lead(self):
         handed, unread, shut = self.file("HANDED"), self.file("UNREAD"), self.file("SHUT")
@@ -859,6 +882,11 @@ class TheBell(Store):
     def test_it_does_not_ring_again_for_a_note(self):
         self.act("note", "x")
         self.assertEqual(self.said(2 * traystore.AGAIN), [{"holder": True}, {"ring": "soon"}])
+
+    def test_a_note_just_before_it_looks_again_rings_too(self):
+        self.said(traystore.AGAIN - 0.1)
+        self.act("note", "x")
+        self.assertEqual(self.said(5), [{"ring": "soon"}])
 
     def test_it_keeps_the_place_and_says_when_it_lost_it(self):
         self.said(4 * traystore.LEASE)

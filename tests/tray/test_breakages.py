@@ -61,6 +61,9 @@ BREAKAGES = {
     "the lead's text repeats what a session finished": (
         '        if row["state"] == "open":\n            handled',
         "        if False:\n            handled"),
+    "a message that is cut gives the rev": ("more = len(now) < len(w.news)", "more = False"),
+    "a message that is cut counts as all of it": (
+        "parts.append(w._replace(news=now))", "parts.append(w)"),
     # and what two repos add
     "a lead hears of a different repo's lanes": (
         'by scope, id", (f"{at.key}/%", at.scope)', 'by scope, id", ("%", at.scope)'),
