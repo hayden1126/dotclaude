@@ -289,6 +289,36 @@ class NotForTheTray(Store):
         self.him("remove", self.file("Needed", waits=True))
         self.assertEqual(self.pending()["how"], "wake")
 
+    def test_taking_back_one_it_never_heard_of_wakes_nobody(self):
+        for waits in (False, True):
+            for acts in (["remove"], ["tick", "remove"], ["remove", "untick", "remove"]):
+                with self.subTest(waits=waits, acts=acts):
+                    item = self.file(waits=waits)
+                    for do in [*acts, "untick"]:
+                        self.him(do, item)
+                    self.assertEqual(self.pending()["how"], "quiet")
+                    self.confirm()
+
+    def test_taking_back_one_it_heard_of_or_closed_itself_wakes_it(self):
+        heard, shut = self.file("HEARD"), self.file("SHUT")
+        self.him("remove", heard)
+        self.confirm()
+        self.him("untick", heard)
+        self.assertEqual(self.pending()["how"], "wake")
+        self.confirm()
+        ticked = self.file("TICKED")
+        self.him("tick", ticked)
+        self.confirm()
+        self.him("remove", ticked)
+        self.him("untick", ticked)
+        self.assertEqual(self.pending()["how"], "wake")  # it knows the tick
+        self.confirm()
+        self.him("remove", shut)
+        self.him("untick", shut)
+        self.op("withdraw", id=shut, rev=self.rev(shut), reason="done")
+        self.him("untick", shut)
+        self.assertEqual(self.pending()["how"], "wake")
+
     def test_a_claude_cannot_give_that_reason(self):
         self.assertIn("reason", self.op("withdraw", id=self.file(), rev=1,
                                         reason="not for the Tray")["error"])
@@ -738,8 +768,8 @@ class Sessions(Store):
                          {"reader": True, "pending": None, "items": None, "alone": None})
         got = self.op("turn", "main", list=True, lead=True)
         self.assertEqual(got["alone"], "")
-        self.assertEqual([(i["id"], i["scope"], i["waits"], i["wakes"]) for i in got["items"]],
-                         [(item, "lead", True, False)])  # its own, not its lanes'
+        self.assertEqual([(i["id"], i["scope"], i["waits"]) for i in got["items"]],
+                         [(item, "lead", True)])  # its own, not its lanes'
         self.assertIsNone(self.op("turn", "x", lead=True)["alone"])
 
 
@@ -805,6 +835,21 @@ class LeadAndLanes(Store):
         self.assertEqual(len(alone().splitlines()), 2)
         traystore.take(self.d, f"{ONE}/x", f"{ONE} x", is_bell=True)
         self.assertEqual(self.pending("x")["how"], "wake")  # the lane still gets it all
+        self.assertEqual(alone(), "")
+
+    def test_what_he_took_off_in_a_lane_with_nobody_there(self):
+        item, shut = self.file("LONELY"), self.file("SHUT")
+        self.op("withdraw", id=shut, rev=1, reason="done")
+        alone = lambda: self.op("turn", "main", lead=True)["alone"]
+        self.him("note", item, "half ran")
+        self.clock += traystore.GONE + 1
+        self.assertIn("half ran", alone())
+        self.him("remove", item)
+        self.assertEqual(len(alone().splitlines()), 2)
+        self.assertIn("took it off the Tray", alone())
+        self.assertNotIn("SHUT", alone())
+        self.op("finished", seqs=self.confirm()["seqs"])
+        self.clock += traystore.GONE + 1
         self.assertEqual(alone(), "")
 
     def test_after_a_restart_of_the_machine_lanes_get_time_to_come_back(self):
@@ -894,6 +939,14 @@ class Replies(Store):
         self.assertJudged(f"Waiting on you: T{self.waits}", stale=[self.waits])
         self.him("note", self.waits, "by the way")  # which wouldn't wake it
         self.assertJudged(f"Waiting on you: T{self.waits}", stale=[self.waits])
+
+    def test_one_he_takes_off_while_the_reply_is_written(self):
+        self.him("remove", self.waits)
+        self.assertJudged(f"Waiting on you: T{self.waits}")  # the wake is on its way
+        self.confirm()
+        self.assertJudged(f"Waiting on you: T{self.waits}", foreign=[self.waits])
+        self.him("remove", self.plain)  # which doesn't wake it
+        self.assertJudged(f"Waiting on you: T{self.plain}", foreign=[self.plain])
 
     def test_items_nothing_reaches_it_from(self):
         theirs, shut = self.file(lane="y"), self.file()

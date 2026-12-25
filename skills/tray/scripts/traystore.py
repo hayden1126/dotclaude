@@ -375,9 +375,10 @@ def how_to_tell(d: sqlite3.Connection, row: sqlite3.Row, need: int, news: list[s
 ) -> str:
     """wake, soon or quiet. unheard: no session was ever told any of the news."""
     acts = {e["what"] for e in news}
-    if unheard and acts <= {"tick", "untick"} and news[0]["what"] == "tick" \
-            and row["state"] == "open" and "closed" not in {e["was"] for e in news}:
-        return "quiet"  # a wrong tick, taken back before the lane heard of it or acted on it
+    if unheard and acts <= {"tick", "untick", "remove"} and row["state"] == "open" \
+            and news[0]["was"] == "open" \
+            and all(a["what"] == "remove" for a, b in zip(news, news[1:]) if b["was"] == "closed"):
+        return "quiet"  # a slip, taken back before the lane heard of it or closed the item itself
     if acts & {"answer", "value", "problem", "question", "untick"}:
         return "wake"
     if row["state"] == "answered" and "handed over" in acts or need and "remove" in acts:
@@ -486,13 +487,18 @@ def left_alone(d: sqlite3.Connection, at: At) -> str:
     """For the lead, as it starts a turn: what isn't finished on items of lanes with nobody there.
     That is what he did since the lane last changed the item, less what it heard and ended a turn
     on, unless the item is still ticked or answered. Read from the items as they are now, and
-    nothing is marked as told, so a restart or an undo can't put it out of step."""
+    nothing is marked as told, so a restart or an undo can't put it out of step. One he took off the
+    Tray is closed, and named until its lane has dealt with that."""
     out, empty = [], {}  # empty: whether nobody is in a lane, looked up once
-    for row in d.execute("select * from item where scope like ? and scope<>? and state<>'closed' "
-                         "order by scope, id", (f"{at.key}/%", at.scope)).fetchall():
+    for row in d.execute("select * from item where scope like ? and scope<>? and (state<>'closed' "
+                         "or reason=? and exists(select 1 from follow where item=id "
+                         "and follow.scope=item.scope and "
+                         "done<(select max(seq) from event where event.item=id))) "
+                         "order by scope, id",
+                         (f"{at.key}/%", at.scope, NOT_FOR_THE_TRAY)).fetchall():
         handled = d.execute("select coalesce(max(seq),0) from event where item=? "
                             "and actor<>'Hayden'", (row["id"],)).fetchone()[0]
-        if row["state"] == "open":
+        if row["state"] in ("open", "closed"):
             handled = max(handled, d.execute("select done from follow where item=? and scope=?",
                                              (row["id"], row["scope"])).fetchone()[0])
         news = news_since(d, row["id"], handled)
@@ -638,7 +644,6 @@ def in_short(said: list[str]) -> list[str]:
 def open_items(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
     """The lane's open items; the lead's are all of its repo's, unless own. His words in short."""
     whole_repo = at.is_lead and not own
-    wakes = {w.item for w in waits_for(d, at.scope) if w.how == "wake"}
     rows = d.execute("select id, item.scope, kind, title, state, rev, answer, words, need as waits "
                      "from item join follow on item=id and follow.scope=item.scope "
                      "where state<>'closed' and (item.scope=? or ? and item.scope like ?) "
@@ -646,7 +651,6 @@ def open_items(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
                      (at.scope, whole_repo, f"{at.key}/%", at.scope)).fetchall()
     return [{**dict(row), "scope": lane_name(row["scope"]), "waits": bool(row["waits"]),
              "answer": row["answer"] and in_short([row["answer"]])[0],
-             "wakes": row["id"] in wakes,
              "he_said": in_short(his_words(d, row["id"], row["words"]))}
             for row in rows]
 
@@ -796,23 +800,25 @@ def judge(d: sqlite3.Connection, at: At, session: str, entries: list[str]) -> di
     """What is wrong with a reply's list. unfiled: entries with no item. deaf: items it stops for
     whose tick wouldn't wake it. stale: ones he has ticked or answered already, with nothing on its
     way that would wake it. foreign: ones that are no open item of this lane, so nothing he does
-    there reaches it."""
+    there reaches it. One he has just taken off the Tray is neither while that is on its way."""
     out = {"reader": True, "unfiled": [], "deaf": [], "stale": [], "foreign": []}
     if not entries:  # reader says nothing here: the store wasn't asked
         return out
     if not take(d, at.scope, session):
         return {**out, "reader": False}
     mine = {item["id"]: item for item in open_items(d, at, own=True)}
+    waking = {w.item for w in waits_for(d, at.scope) if w.how == "wake"}
     out["unfiled"] = [entry for entry in entries if not re.search(r"\bT[0-9]+\b", entry)]
     for number in dict.fromkeys(int(n) for entry in entries
                                 for n in re.findall(r"\bT([0-9]{1,18})\b", entry)):
         item = mine.get(number)
         if item is None:
-            out["foreign"].append(number)
+            if number not in waking:
+                out["foreign"].append(number)
             continue
         if not item["waits"]:
             out["deaf"].append({"id": number, "rev": item["rev"]})
-        if item["state"] != "open" and not item["wakes"]:
+        if item["state"] != "open" and number not in waking:
             out["stale"].append(number)
     return out
 

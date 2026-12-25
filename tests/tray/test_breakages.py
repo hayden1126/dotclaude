@@ -60,16 +60,20 @@ BREAKAGES = {
         'news[0]["seq"] > f["heard"]', 'news[0]["seq"] > f["done"]'),
     "a turn that died isn't told again": (
         "told=min(told,done,:after)", "told=told"),
+    "taking back a removal of what it had heard ticked doesn't wake": (
+        'and news[0]["was"] == "open"', "and True"),
+    "the lead's text leaves out what he took off the Tray": (
+        '"or reason=? and', '"or reason=? and 0 and'),
     "an undo never wakes": ('"question", "untick"}:', '"question"}:'),
     "the lead's text repeats what a session finished": (
-        '        if row["state"] == "open":\n            handled',
+        '        if row["state"] in ("open", "closed"):\n            handled',
         "        if False:\n            handled"),
     "a message that is cut gives the rev": ("more = len(now) < len(w.news)", "more = False"),
     "a message that is cut counts as all of it": (
         "parts.append(w._replace(news=now))", "parts.append(w)"),
     # and what two repos add
     "a lead hears of a different repo's lanes": (
-        'by scope, id", (f"{at.key}/%", at.scope)', 'by scope, id", ("%", at.scope)'),
+        '(f"{at.key}/%", at.scope, NOT_FOR_THE_TRAY)', '("%", at.scope, NOT_FOR_THE_TRAY)'),
     "a lead lists a different repo's items": (
         '(at.scope, whole_repo, f"{at.key}/%", at.scope)', '(at.scope, whole_repo, "%", at.scope)'),
     "an id from a different repo is found": (
