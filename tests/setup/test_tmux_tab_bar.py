@@ -3156,7 +3156,8 @@ class RealTmux(unittest.TestCase):
             with open(path, "w") as f:
                 f.write(f'#!/bin/sh\necho "${{0##*/}} $1 $2" >> {calls}\n')
             os.chmod(path, 0o755)
-        claude = self.ti("display", "-p", "-t", "t:0", "#{pane_id}").stdout.strip()
+        claude, plain = (self.ti("display", "-p", "-t", window, "#{pane_id}").stdout.strip()
+                         for window in ("t:0", "t:2"))
         tray = self.ti("split-window", "-h", "-t", "t:0", "-c", "/", "-P", "-F", "#{pane_id}",
                        "sleep 600").stdout.strip()
         for name, value in (("@tray_of", claude), ("@tray_cwd", self.lead), ("@claude_star", "1")):
@@ -3205,13 +3206,20 @@ class RealTmux(unittest.TestCase):
                     if button:
                         self.to("send-keys", "-t", "o", "-l", f"\x1b[<{button};{x};{y}m")
                     time.sleep(0.4)             # or the next press makes a double click
-        for keys in (("C-b", "c"), ("C-b", "Enter", "n")):
-            with self.subTest(keys=keys):
-                self.ti("select-window", "-t", "t:0")
-                key(*keys)
-                self.wait(lambda: self.current() != "0", "no new window")
-                self.assertEqual(self.ti("display", "-p", "-t", "t:", "#{pane_current_path}")
-                                 .stdout.strip(), self.lead)
+        # What it opens is in Claude's folder from the Tray, and in the pane's own elsewhere.
+        for pane, folder in ((tray, self.lead), (plain, self.plain)):
+            for keys in (("C-b", "c"), ("C-b", "|"), ("C-b", "-"), ("C-b", "Enter", "n"),
+                         ("C-b", "Enter", "|"), ("C-b", "Enter", "-")):
+                with self.subTest(folder=folder, keys=keys):
+                    self.ti("select-window", "-t", pane)
+                    self.ti("select-pane", "-t", pane)
+                    here = lambda: self.ti("display", "-p", "-t", "t:", "#{pane_id}").stdout.strip()
+                    key(*keys)
+                    self.wait(lambda: here() != pane, "nothing opened")
+                    new = here()
+                    self.wait(lambda: self.ti("display", "-p", "-t", new, "#{pane_current_path}")
+                              .stdout.strip() == folder, "in a different folder")
+                    self.ti("kill-pane", "-t", new)
 
     def test_the_backstop_reads_no_star_on_a_tray(self):
         """It takes the ★ off a pane that runs no Claude, and the Tray's is a copy."""
