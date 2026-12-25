@@ -10,8 +10,8 @@ lanes parked, left and closed. After each event the store has to agree with the 
     items: its repo's lead.
  2. No other lane is told anything about it, nor lists it, a different repo's lead least of all.
  3. What he did that no session heard and ended its turn on, and the lane's present session hasn't
-    heard, waits for it. An answer, value, problem or question waits as a wake. So does a tick the
-    lane needs, and the undo of a tick any session was told of.
+    heard, waits for it. An answer, value, problem or question waits as a wake. So does a tick or a
+    removal of an item the lane needs, and the undo of a tick any session was told of.
  4. An item still ticked or answered is told to each new session, whatever the last one heard.
  5. The lead's text names, in lanes of its repo with nobody there, exactly what he did since the
     lane last changed the item: all of it while the item is ticked or answered, else what no
@@ -39,9 +39,9 @@ AT_ONCE = traystore.AT_ONCE  # as it ships: half the stories have a shorter one
 NOW = 100_000.0  # the stories' clock stands still, and the readers' beats are moved instead
 RESTARTING, LONG_GONE = 60, 700  # seconds without a session: under and over traystore.GONE
 
-HIS = ["tick", "tick", "answer", "answer", "untick", "value", "problem", "question", "note"]
+HIS = ["tick", "tick", "answer", "answer", "untick", "value", "problem", "question", "note", "remove"]
 WAKES = ("answer", "value", "problem", "question")
-WORDLESS = {"tick": "ticked it", "untick": "took that back"}
+WORDLESS = {"tick": "ticked it", "untick": "took that back", "remove": "took it off the Tray"}
 EVENTS = {"add": 2, "him": 9, "edit": 1, "close": 1, "need": 1, "steal": 1, "read": 3, "land": 3,
           "drop": 1, "finish": 2, "die": 2, "turn": 6, "restart": 3, "gone": 1, "back": 1, "park": 1,
           "unpark": 1, "shut": 1}
@@ -147,7 +147,8 @@ class Story:
             rule(done == allowed, "his act", do, item.state, key, done)
         if not may:
             return
-        item.state = {"tick": "ticked", "answer": "answered", "untick": "open"}.get(do, item.state)
+        item.state = {"tick": "ticked", "answer": "answered", "untick": "open",
+                      "remove": "closed"}.get(do, item.state)
         self.acts += 1
         event = self.d.execute("select max(seq) from event").fetchone()[0]
         made = Act(self.acts, do, act["text"] or WORDLESS[do], event)
@@ -319,6 +320,8 @@ class Story:
             rule(act.words in text or handed, "not waiting", i, act, text)
             if act.kind in WAKES:
                 rule(wakes, "doesn't wake", i, act, waiting)
+            if act.kind == "remove":
+                rule(wakes or not item.need, "it stops for an item he took off", i, act, waiting)
             if act.kind == "untick":
                 before = [a for a in item.acts
                           if a.number < act.number and a.kind in ("tick", "answer")][-1:]

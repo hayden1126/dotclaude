@@ -9,7 +9,7 @@ import unittest
 import orders
 
 SOURCE = os.path.join(orders.REPO, "skills", "tray", "scripts", "traystore.py")
-SEEDS = 400  # stories a breakage gets
+SEEDS = 1000  # stories a breakage gets: the rarest is caught in about 1 of 280
 CLEAN = 60   # stories the unbroken store passes as the control
 
 # name: (the text it replaces, what with)
@@ -25,6 +25,8 @@ BREAKAGES = {
     "a new session isn't told again of a ticked item": (
         "('tick','answer','handed over'))-1) ", "('tick','answer','handed over'))) "),
     "a needed tick doesn't wake": ("        if need or guide and", "        if guide and"),
+    "a needed item he took off doesn't wake": (' or need and "remove" in acts:', ":"),
+    "an item he took off stays open": ('"remove": "closed"}', '"remove": "open"}'),
     "an answer doesn't wake": ('acts & {"answer", "value",', 'acts & {"value",'),
     "an undo drops the tick before it": (
         "\"and (actor='Hayden' or what=", "\"and (actor='Hayden' and what<>'untick' or what="),
