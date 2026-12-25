@@ -55,7 +55,7 @@ upload() {
 
 tmp=$(mktemp -d) || fail "Can't make a temporary folder."
 trap 'rm -rf "$tmp"' EXIT
-trap 'exit 1' HUP INT TERM
+trap 'exit 1' HUP INT PIPE TERM    # iTerm2 sends TERM, or closes the pipe on a second press
 
 if [[ -n $check ]]; then
   print -n '\x89PNG\r\n\x1a\n' > "$tmp/check.png"    # as much of a PNG as the PC looks at

@@ -226,16 +226,27 @@ class Key(MacPaste):
     def test_an_upload_the_pc_refuses_types_nothing(self):
         self.refused(self.copied("fake.png", b"not a picture"), "Not pasted: .*named .png but not")
 
-    def test_closing_the_tab_mid_upload_cleans_up(self):
+    def test_an_upload_iterm2_stops_listening_to_cleans_up(self):
+        # closing the tab sends TERM; a second Ctrl+V only closes the first one's pipe
+        for stop in (lambda p: p.terminate(), lambda p: p.stdout.close()):
+            with self.subTest(stop=stop):
+                self.stopped_mid_upload(stop)
+
+    def stopped_mid_upload(self, stop):
         mac = {"clipboard": {"types": {"public.png": PNG}}}
+        uploads = len(self.lines("ssh.log"))
         p = subprocess.Popen([self.path("mac", "pc-paste-key")], stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              env={**self.env, "FAKE_MAC": json.dumps(mac), "SSH_SLOW": "1"})
         deadline = time.monotonic() + 30
-        while not self.lines("ssh.log") and time.monotonic() < deadline:
+        while len(self.lines("ssh.log")) == uploads and time.monotonic() < deadline:
             time.sleep(0.02)
-        p.terminate()                             # what iTerm2 sends a coprocess
-        self.assertEqual(p.communicate(timeout=30), (b"", b""))
+        stop(p)
+        p.wait(timeout=30)
+        self.assertEqual(b"" if p.stdout.closed else p.stdout.read(), b"")
+        self.assertEqual(p.stderr.read(), b"")
+        p.stdout.close()
+        p.stderr.close()
         self.assertEqual(os.listdir(self.path("scratch")), [])
 
     def test_ssh_never_waits_for_a_person_or_a_dead_link(self):
@@ -349,6 +360,28 @@ class Install(MacPaste):
         os.chmod(self.path("stubs", "mv"), 0o755)
         self.installed(HOST, MV_LOG=self.path("mv.log"))
         self.assertIn(self.path(self.PROFILES, ".pc-paste.json.new"), self.lines("mv.log"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes anywhere")
+    def test_a_write_that_fails_changes_nothing(self):
+        os.makedirs(self.path(self.PROFILES))
+        os.chmod(self.path(self.PROFILES), 0o555)
+        self.refused("can't write", HOST)
+        os.chmod(self.path(self.PROFILES), 0o755)
+        self.installed(HOST)
+        before = self.tree("home")
+        os.chmod(self.path(self.PROFILES), 0o555)
+        p = self.install("other")
+        os.chmod(self.path(self.PROFILES), 0o755)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertEqual(self.tree("home"), before)
+        with open(self.path(self.DEST, "host")) as f:
+            self.assertEqual(f.read(), HOST + "\n")
+
+    def test_changing_the_host_says_to_close_open_tabs(self):
+        # an open tab's key reads the new Host at once, while the tab still shows the old PC
+        self.assertNotIn("Close", self.installed(HOST)[0].stdout)
+        self.assertNotIn("Close", self.installed(HOST)[0].stdout)
+        self.assertIn("Close", self.installed("other")[0].stdout)
 
     def test_bad_arguments(self):
         for args in ([], ["-oProxyCommand=x"], ["a b"], ["a;b"], [HOST, "extra"], [HOST, "--open"],
