@@ -407,7 +407,7 @@ sees it.
 | `tests/pass/` | Unit tests for `pass-respawn` on fakes for tmux, the session file and the transcript (`test_pass_respawn.py`), plus its guards and checks on the pass docs (`test_pass_guards.py`); nothing reaches the live tmux server | `python3 -m unittest discover -s tests/pass -t tests/pass` |
 | `skills/autopass/tests/` | The `/autopass` mod's tests: registration, the args reaching the script, the reply as a notice mid-turn (from Enter) and as output when idle, a prompt that starts no turn (dropped, failed or a built-in), a subagent's or an interrupted turn's end, unreadable state, and a failing script (the test stands for the engine; nothing runs on the host) | `claude plugin test skills/autopass` |
 | `tests/tray/` | The Tray's store, its two commands and its delivery rules in random orders, with deliberate breakages the checker must catch; `live.py` runs the plugin in real Claude Code sessions with scripted replies (no usage; needs tmux and the sandbox off, so `test_live.py` skips in the sandbox) | `python3 -m unittest discover -s tests/tray -t tests/tray`; `python3 tests/tray/live.py` |
-| `skills/tray/tests/` | The Tray plugin alone, on a stand-in for `tray-store`: nothing attached while the switch is off, the tool, delivery and its marks, the bell, and the check of each reply (nothing runs on the host) | `claude plugin test skills/tray` |
+| `skills/tray/tests/` | The Tray plugin alone, on a stand-in for `tray-store`: nothing attached while the switch is off, the tool, delivery and its marks, a store that hangs, and the bell (nothing runs on the host; `tests/tray/live.py` covers the check of each reply) | `claude plugin test skills/tray` |
 | `docs/lanes.md` | Lanes: the incident, the five invariants, the communication model, the layout and the spike results | reference |
 | `docs/tray.md` | The Tray: its parts, items, the delivery rule, the switch, and what runs outside the sandbox | reference |
 | `docs/blind-overwrite-brief.md` | Why the overwrite guard and `memory-git.sh` exist: two incidents (a blind overwrite of a memory file, a job's state inferred instead of read), the experiments and the design calls | reference |
@@ -1329,9 +1329,9 @@ and status single-writer:
   past `origin/main`, so a merged lane can't take the install back.
 - `lane done chart-fix` closes a merged lane in one run. It ends the lane's own sessions and
   what runs under them, proven from /proc and Claude Code's session files and never chosen by
-  name or tmux window, and it refuses anything else by name. Then it gives the lane's Tray items
-  to the lead (docs/tray.md; nothing when there is no store), archives the record and
-  removes the worktree, with the registration of any tree an older `lane trial` left in it.
+  name or tmux window, and it refuses anything else by name. Then it archives the record, gives
+  the lane's Tray items to the lead (docs/tray.md; nothing when there is no store) and removes
+  the worktree, with the registration of any tree an older `lane trial` left in it.
   While the worktree exists, it refuses a lane whose record's Next has a
   `Keep open:` line (more PRs to come; one inside a comment counts too), or whose record has an
   unclosed `<!--` or a stray `-->`, unless given `--abandon`. It never cuts off a lane session

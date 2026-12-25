@@ -2080,9 +2080,8 @@ receiver's lane starts there; an open PR's head or a HEAD already in the base do
 count, and the refusal names the plain `git push origin <branch>`. Plus `done`'s tamper and worktreeConfig
 checks and its worktree checks (no `.lane-next`, not locked, no submodules), all before any
 signal. It holds the lane's finishing lock, as `done` does. Then it ends the lane's sessions as
-`park` does, gives the lane's Tray items to the lead (`docs/tray.md`), archives the record to
-`_closed/` with `state` handed-over and `outcome` handover,
-removes the worktree, and drops the lane's flags, marker and serve records. It never deletes the
+`park` does, archives the record to `_closed/` with `state` handed-over and `outcome` handover,
+gives the lane's Tray items to the lead (`docs/tray.md`), removes the worktree, and drops the lane's flags, marker and serve records. It never deletes the
 branch. As `park`, it sets no `closing` state: a refusal after the signals leaves the lane open,
 and a rerun finishes it. A lane whose worktree is gone (a handover that failed after the
 removal, or a worktree deleted by hand) hands over as `done` closes one: the gates that judge
@@ -2773,7 +2772,7 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   `closed`, "closed (nothing past origin/main)", unless a merged PR names that tip; `abandoned`
   means `--abandon`. While the worktree exists it refuses a lane whose record's Next has a
   `Keep open:` item, or whose record has an unclosed `<!--` or a stray `-->`, live session or not ("Who asks what"); `--abandon` closes it anyway, and a
-  merged lane keeps the state `merged`. Once the lane's sessions have ended, its Tray items go to
+  merged lane keeps the state `merged`. Just before the worktree is removed, the lane's Tray items go to
   the lead (`docs/tray.md`, "When a lane closes"); with the Tray on, a store that fails refuses the
   close there, for a rerun. The archive is built under a `.tmp` name and renamed into place only when
   complete. Sandboxed, `done` can't see

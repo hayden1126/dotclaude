@@ -1,5 +1,5 @@
 """What `lane done` and `lane handover` do with a lane's Tray items (skills/tray): they go to the
-lead before the record is archived. With no store both print and leave behind what they did before
+lead just before the worktree is removed. With no store both print and leave behind what they did before
 the Tray existed."""
 import contextlib
 import json
@@ -126,8 +126,8 @@ class TrayItems(test_handover.HandoverBase):
         self.break_store()
         p = self.run_lane("done", "chart-fix")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("its record was not archived and its worktree not removed: rerun "
-                      "`lane done chart-fix` (--abandon closes it anyway)", p.stderr)
+        self.assertIn("so nothing was archived or removed: rerun `lane done chart-fix` "
+                      "(--abandon closes it anyway)", p.stderr)
         self.assertTrue(os.path.isdir(self.path))
         self.assertIsNone(self.archived())
         self.mend_store()
@@ -141,7 +141,7 @@ class TrayItems(test_handover.HandoverBase):
         self.break_store()
         p = self.run_lane("done", "chart-fix", "--abandon")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("they stay in the store, under a lane that is gone", p.stderr)
+        self.assertIn("they stay in the store, and go to the lead when", p.stderr)
         self.assertFalse(os.path.exists(self.path))
 
     def test_handover_refuses_while_the_store_fails(self):
@@ -158,25 +158,71 @@ class TrayItems(test_handover.HandoverBase):
         self.lane("handover", "chart-fix")
         self.assertEqual(self.owners(), {"One": f"{self.key}/main"})
 
+    def in_process(self, command, **patches):
+        """cmd_done or cmd_handover from the main checkout, with parts of the script replaced."""
+        lane_mod = test_cli.load_lane_script()
+        cwd = os.getcwd()
+        os.chdir(self.main)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    contextlib.ExitStack() as stack:
+                for name, stand_in in patches.items():
+                    stack.enter_context(mock.patch.object(lane_mod, name, stand_in))
+                getattr(lane_mod, command)(mock.Mock(id="chart-fix", abandon=False))
+        except lane_mod.LaneError as e:
+            return str(e)
+        finally:
+            os.chdir(cwd)
+
+    def test_a_lane_whose_close_is_refused_late_keeps_its_items(self):
+        # close_record's own checks come after the sessions ended: a lane that stays open must
+        # still hear about its items.
+        self.switch_on()
+        self.merged()
+        self.file("One")
+        real = test_cli.load_lane_script().removable
+        for command in ("cmd_done", "cmd_handover"):
+            calls = []
+
+            def removable(*a):
+                calls.append(a)
+                if len(calls) == 2:  # close_record's look, the last before the removal
+                    raise test_cli.lanelib.CantTell("somebody wrote a file")
+                return real(*a)
+            with self.subTest(command), self.assertRaises(lanelib.CantTell):
+                self.in_process(command, removable=removable)
+            self.assertEqual(self.owners(), {"One": f"{self.key}/chart-fix"})
+            self.assertTrue(os.path.isdir(self.path))
+        self.lane("done", "chart-fix")
+        self.assertEqual(self.owners(), {"One": f"{self.key}/main"})
+
+    def test_what_a_failed_store_left_behind_never_shows_in_a_new_lane_of_that_id(self):
+        self.switch_on()
+        for make in (("new", "chart-fix", "--branch", "again"), None):
+            self.file("One")
+            self.break_store()
+            self.run_lane("done", "chart-fix", "--abandon")
+            self.mend_store()
+            self.assertEqual(self.owners()["One"], f"{self.key}/chart-fix")
+            if make is None:
+                self.git("worktree", "add", "-q", "-b", "third", self.path, "main")
+                make = ("adopt", self.path)
+            self.assertIn("1 open Tray item an earlier lane chart-fix left behind went to the "
+                          "lead\n", self.lane(*make))
+            self.assertEqual(self.owners(), {"One": f"{self.key}/main"})
+
     def test_the_items_move_only_once_the_lanes_session_has_ended(self):
         # A live session could file one more after the move, and it would stay behind.
         self.switch_on()
         self.merged()
         (claude,) = self.claude()
-        lane_mod = test_cli.load_lane_script()
         calls = []
 
         def hand_over(key, lane_id):
             calls.append((lane_id, self.popen[claude].poll() is not None))  # ended, and reaped
             return 0
 
-        cwd = os.getcwd()
-        os.chdir(self.main)
-        try:
-            with mock.patch.dict(os.environ, self.env, clear=True), \
-                    mock.patch.object(traystore, "hand_over", hand_over):
-                lane_mod.cmd_done(mock.Mock(id="chart-fix", abandon=False))
-        finally:
-            os.chdir(cwd)
+        with mock.patch.object(traystore, "hand_over", hand_over):
+            self.assertIsNone(self.in_process("cmd_done"))
         self.assertEqual(calls, [("chart-fix", True)])
         self.assertEqual(json.loads(self.lane("ls", "--json")), [])

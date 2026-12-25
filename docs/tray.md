@@ -5,8 +5,8 @@ a value. The reply scrolls away, and the request with it. The Tray keeps those r
 that outlive the reply, the session and a restart, and tells the session when he has dealt with one.
 
 This is the first part: the store, the `tray` tool, and delivery. **It is off in every repo until
-`lane init --tray` turns it on.** The pane that shows the items and lets him tick them comes next, so
-until then only tests tick anything.
+`lane init --tray` turns it on.** The pane that shows the items and lets him tick them comes next. Until
+then leave it off: only `tray` would show the items, and nothing could tick them.
 
 A tick, an answer or a note is information. None of it approves a push, merge, deploy, delete or
 spend: those are asked for in the chat, as before, and every message that brings a session his
@@ -45,6 +45,9 @@ The rule: **a session may be told something twice, but nothing he did is ever le
   taken back or dropped was never confirmed, so it waits again.
 - A session that ends before it finished its turn leaves the second number behind, and the lane's next
   session is told those events again.
+- After an Esc, an API error, `/clear` or a rewind, the plugin looks whether the texts are still in the
+  conversation before it counts anything as finished. Claude Code takes a prompt back out of the
+  conversation when he presses Esc before the reply starts, and what went along with it waits again.
 - One session per lane reads at a time. It renews its place every 5 seconds, and another session can
   take over 15 seconds after the last renewal, or at once when it exits.
 
@@ -81,14 +84,17 @@ state dir, which sandboxed Bash can't write.
   every call, and the bell stops within a second.
 - Headless and background sessions have nobody watching, so they get no Tray and skip the check.
 - When the store fails, the tool says the Tray isn't working and the session lists what waits in its
-  reply, as it would without the Tray.
+  reply, as it would without the Tray. A store that hangs holds a session up for 3 seconds at most, and
+  then no call is made for 30.
 
 ## When a lane closes
 
 `lane done` and `lane handover` give the lane's items to the lead, with whatever he did there that no
-session finished. This happens after the lane's sessions ended and before its record is archived. If
-the store fails while the Tray is on, the close is refused and can be rerun; `lane done --abandon`
-closes anyway. With the Tray off, a failure only warns. With no store file, nothing happens.
+session finished. This happens after the lane's sessions ended and every other check passed, just before its
+worktree is removed, so a lane whose close is refused keeps its items. If the store fails while the
+Tray is on, the close is refused and can be rerun; `lane done --abandon` closes anyway. With the Tray
+off, a failure only warns. What a failure leaves behind goes to the lead when a lane of the same id is
+made. With no store file, nothing happens.
 
 `lane park` changes nothing here: the store reads the flag that `lane park` already writes.
 
