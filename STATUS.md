@@ -12,11 +12,11 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): land tray-plumbing** (the Tray's PR 1, switched off; it runs every suite, since it changes lanelib.py, and has the suite slot). On its report: read the log, scan the range and PR body, clear the push ask; install go only after the push.
-  tray-spike closes once Hayden's checks there are settled (no commits, so `--abandon`, his yes). Then propose lanes: DG2 first.
+- **Next (lead): answer lanes test-fixes, guard-gaps and tray-pane as they report** (opened 2026-12-25). Merge order: test-fixes, guard-gaps, tray-pane, but the first one ready goes first. On a report: read the log, scan the range and PR body, clear the push ask; install go only after the push, one at a time. Slots are given on request; name another live lane's unfinished work out of a trial by listing only the lanes to merge.
+  guard-gaps is a private-fix lane (FINDINGS DG2): every push asks while it is open, and its text names the new rule only. tray-pane is the Tray's PR 2: real-model runs need his yes for the cost. Next after these: the image preview (research only).
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #263 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
-  off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
+- **Now:** #249 to #264 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix, #264 tray-plumbing; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+  off as a trial, due 2027-01-25.
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
   Both devices are opted in to `lane init --status-limit 120`: STATUS may not grow past main's.
@@ -68,7 +68,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
 - Lane plans that start without Hayden's accept: his yes to the idea; the deploy and database prompt is in (#253).
   Next: check the limits `hooks/outward_guard.py` names, then the ExitPlanMode hook test. Not picked 2026-12-23.
-- The Tray (the shared board; away work folded in): `~/scratch/session-panel/BOARD-2026-12-22.md`, private.
+- The Tray (the shared board; away work folded in): `~/scratch/session-panel/TRAY-PRS.md`, private. PR 1 is in (#264: store, plugin, switch; off everywhere, docs/tray.md). Before anyone turns it on: more real-model runs (one so far; his yes for the cost), a run on a Mac, a test for `session.hushed = false` in delivery.ts. A no-usage install smoke is in tray-plumbing's `_closed` record (`artifacts/build/smoke.py`).
 - Pasted images: Claude Code's corner thumbnail (seen on a Mac without tmux, 2.1.358) in the PC's tmux tab, his yes to a look (2026-12-25). First check that it is missing there, and whether Claude Code turns it off under tmux. Also from #262: a paste over mosh is untested.
 - Reposition the project: no spec. Click a file path in a tmux pane to show it in Explorer or Finder: not researched.
 - exam-prep hubs on Hayden's own domain: future; subdomain, access and migration are his calls.
@@ -106,7 +106,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 **Guards and security** (detail private: sandbox-audit FINDINGS)
 - Design-audit fixes still open: DA12 (rest), DA13, DA1, DA4, DA2, DA14, DA8, DA9, DA6, DA3, DA5.
-- DG2 (the delete guard, from guard-fix's reviews, 2026-12-25): its own `--private-fix` lane, with a replay. Sweep fixes still open: SW10, SW2, SW6, SW9, SW5; Hayden's own SW8, SW13, SW11.
+- Sweep fixes still open: SW10, SW2, SW6, SW9, SW5; Hayden's own SW8, SW13, SW11.
 - CJ1 (a read deny names one exact path); AWS gap check A1 to A10 (A1, A8, A9 as one lane).
 - MCP reads run only on general-purpose: give a read-only role the listed MCP read tools.
 - Secret-name follow-ups from lane env-names; the Codex exemption probe (no subscription).
