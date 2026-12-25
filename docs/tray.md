@@ -83,7 +83,8 @@ state dir, which sandboxed Bash can't write.
 
 - **Off:** the plugin runs one check as a session starts, and then adds no tool, hook, text or process.
 - **On** takes effect when a session starts. **Off** takes effect at once: the store reads the switch on
-  every call, and the bell stops within a second.
+  every call, and the bell stops within a second. A session that is running may still list the tool, and
+  a call to it is refused.
 - Headless and background sessions have nobody watching, so they get no Tray and skip the check.
 - When the store fails, the tool says the Tray isn't working and the session lists what waits in its
   reply, as it would without the Tray. A store that hangs or stays locked holds a session up for 3
