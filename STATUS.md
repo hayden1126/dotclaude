@@ -12,10 +12,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): answer lanes guard-fix, mac-paste and tray-plumbing as they report;** merge order as listed, but the first one ready goes first, and no new lanes until guard-fix merges (README.md rows overlap; clean by git merge-tree at 8fc2b1d and 49575a5). Slots given 2026-12-25, each once its review is minor-only: guard-fix a plain trial of setup, practices, delegation and `tests/lanes/test_merge_docs.py` naming tray-spike only, mac-paste one run of setup. On a report: read the log, scan the range and PR body, clear the push ask; install go only after the push, one at a time.
-  guard-fix is a private-fix lane (FINDINGS DG1; memory private-fix-squash-before-push): every push asks while it is open. mac-paste is draft #262 (pushed at 299f1ed, scanned) and waits on Hayden's steps on his Mac; then one minor fix with its review, the carry, install go, trial with every suite its PR body lists as skipped. tray-plumbing (the Tray's PR 1, switched off) runs every suite, since it changes lanelib.py. tray-spike closes once Hayden's checks there are settled. An open question to him: `~/scratch/session-panel/IDEAS-FROM-LEAD.md`.
+- **Next (lead): land mac-paste and tray-plumbing as they report;** the first one ready goes first (both change README.md). On a report: read the log, scan the range and PR body, clear the push ask; install go only after the push, one at a time.
+  mac-paste is draft #262 and waits on Hayden's steps on his Mac; then one minor fix with its review, main and the carry, install go, trial with every suite its PR body lists as skipped. tray-plumbing (the Tray's PR 1, switched off) runs every suite, since it changes lanelib.py. tray-spike closes once Hayden's checks there are settled (no commits, so `--abandon`, his yes). Then propose lanes: DG2 first.
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #261 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+- **Now:** #249 to #261 and #263 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #263 guard-fix; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -106,7 +106,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 **Guards and security** (detail private: sandbox-audit FINDINGS)
 - Design-audit fixes still open: DA12 (rest), DA13, DA1, DA4, DA2, DA14, DA8, DA9, DA6, DA3, DA5.
-- Sweep fixes still open: SW10, SW2, SW6, SW9, SW5; Hayden's own SW8, SW13, SW11.
+- DG2 (the delete guard, from guard-fix's reviews, 2026-12-25): its own `--private-fix` lane, with a replay. Sweep fixes still open: SW10, SW2, SW6, SW9, SW5; Hayden's own SW8, SW13, SW11.
 - CJ1 (a read deny names one exact path); AWS gap check A1 to A10 (A1, A8, A9 as one lane).
 - MCP reads run only on general-purpose: give a read-only role the listed MCP read tools.
 - Secret-name follow-ups from lane env-names; the Codex exemption probe (no subscription).

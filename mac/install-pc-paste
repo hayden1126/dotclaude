@@ -1,0 +1,113 @@
+#!/bin/zsh -f
+# install-pc-paste: set up the Mac side of Alt+V (opt-in: nothing else runs it).
+#
+#   install-pc-paste <ssh Host> [--open '<command>'] [--name <profile>]
+#   install-pc-paste --uninstall
+#
+# Adds an iTerm2 profile, "PC" unless --name says otherwise, that connects to the PC and has one
+# more key than your default profile: Ctrl+V of a screenshot, or of one file copied in Finder,
+# uploads it and pastes it there. Your other profiles keep their own Ctrl+V.
+#
+# <ssh Host> is user@host or a Host from ~/.ssh/config. It must reach the PC's own shell, where
+# setup-tmux.sh has run (for WSL: WSL's sshd, not Windows'), with a key that needs no typed
+# passphrase and a known host entry: connect once by hand first. --open is what you type to open
+# the PC's tmux, over ssh or mosh (default: ssh <ssh Host>). Rerun to change either, or after
+# changing your default profile's keys, which the profile copies.
+#
+# It first sends a test file that the PC checks and doesn't keep, and installs nothing if that
+# fails. Then it writes ~/.local/share/pc-paste (copies, so an edit in this checkout can't change
+# what iTerm2 runs; the Host stays there, out of the repo) and pc-paste.json in iTerm2's
+# DynamicProfiles folder. --uninstall removes both. Needs iTerm2 3.5 or later.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export LC_ALL=en_US.UTF-8
+umask 022
+src=${0:A:h}
+dest=$HOME/.local/share/pc-paste
+key=$dest/pc-paste-key
+profiles="$HOME/Library/Application Support/iTerm2/DynamicProfiles"
+
+die() { print -r -u2 -- "install-pc-paste: $1"; exit 1 }
+usage() {
+  die "$1
+usage: install-pc-paste <ssh Host> [--open '<command>'] [--name <profile>]
+       install-pc-paste --uninstall"
+}
+
+host= open= name=PC uninstall=
+while (( $# )); do
+  case $1 in
+    --uninstall) uninstall=1 ;;
+    --open|--name)
+      [[ -n $2 ]] || usage "$1 needs a value"
+      # iTerm2 expands \(...) in both, and a control character would be typed as a key
+      [[ $2 == *[\\[:cntrl:]]* ]] && usage "$1 can't hold a backslash or a control character"
+      if [[ $1 == --open ]]; then open=$2; else name=$2; fi
+      shift ;;
+    -*) usage "unknown option: $1" ;;
+    *) [[ -z $host ]] || usage "one ssh Host only"
+       [[ $1 =~ '^([A-Za-z0-9._-]+@)?[A-Za-z0-9._:-]+$' ]] || usage "not an ssh Host: $1"
+       host=$1 ;;
+  esac
+  shift
+done
+
+if [[ -n $uninstall ]]; then
+  [[ -z $host ]] || usage "--uninstall takes no ssh Host"
+  rm -rf "$dest" || die "can't remove $dest"
+  rm -f "$profiles/pc-paste.json" || die "can't remove $profiles/pc-paste.json"
+  print -r -- "Removed $dest and iTerm2's pc-paste.json."
+  print -r -- "Close any tab opened from that profile: it keeps the key until then."
+  print -r -- "iTerm2 may still list the script among its recent coprocess commands."
+  exit 0
+fi
+[[ -n $host ]] || usage "which ssh Host?"
+
+tmp=$(mktemp -d) || die "can't make a temporary folder"
+staged=()    # files written beside their place, not yet renamed into it
+clean_up() {
+  trap '' HUP INT PIPE TERM    # rm inherits this, so a second Ctrl+C can't stop it
+  local to
+  rm -rf "$tmp"
+  for to in $staged; do rm -f "${to:h}/.${to:t}.new"; done
+}
+trap clean_up EXIT
+trap 'exit 1' HUP INT PIPE TERM
+
+# iTerm2 runs the key's command through sh -c, so the path is quoted for that
+osascript -l JavaScript "$src/profile.js" "${(qq)key}" "$name" "${open:-ssh $host}" \
+  > "$tmp/pc-paste.json" || die "nothing installed (the reason is above)"
+# iTerm2 starts the key script with launchd's ssh agent, never one that only this shell set up
+kept=$(SSH_AUTH_SOCK=$(launchctl getenv SSH_AUTH_SOCK) "$src/pc-paste-key" --check "$host") \
+  || die "nothing installed. Check that ssh $host works by hand with no question asked and lands \
+in the PC's own shell, that setup-tmux.sh ran there, and that the key doesn't come from an ssh agent \
+only your shell starts (name it with IdentityAgent in ~/.ssh/config)."
+
+print -r -- "$host" > "$tmp/host"
+mkdir -p "$dest" "$profiles" || die "can't make $dest and $profiles"
+
+# Every new file is written beside its place first, then all are renamed, so a failed write leaves
+# the old install whole. iTerm2 skips dotfiles, and one malformed profile file stops it loading any.
+stage() {    # stage <mode> <from> <to>
+  local new=${3:h}/.${3:t}.new
+  staged+=("$3")
+  cp "$2" "$new" && chmod "$1" "$new" || die "can't write $3"
+}
+stage 755 "$src/pc-paste-key" "$key"
+stage 644 "$src/clipboard.js" "$dest/clipboard.js"
+stage 644 "$tmp/host" "$dest/host"
+stage 644 "$tmp/pc-paste.json" "$profiles/pc-paste.json"
+old=$host
+[[ -f $dest/host ]] && old=$(<"$dest/host")
+trap '' HUP INT PIPE TERM    # not between two renames
+for to in $staged; do mv -f "${to:h}/.${to:t}.new" "$to" || die "can't write $to"; done
+trap 'exit 1' HUP INT PIPE TERM
+
+print -r -- "Installed. The PC would keep an upload as $kept"
+print -r -- "Open the PC's tab from the menu bar: Profiles > $name (Settings > Profiles only edits it)."
+print -r -- "Ctrl+V sends only from that tab: an ssh typed in any other tab doesn't have the key."
+[[ $old == "$host" ]] || print -r -- "Close any tab opened from that profile before: its Ctrl+V \
+now sends to $host, not to the PC it shows."
+osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Paste to PC"' \
+  -e 'end run' "Installed. A failed Ctrl+V shows up like this." </dev/null >/dev/null
+print -r -- "A test notification was just sent. If none appeared, allow Script Editor in System"
+print -r -- "Settings > Notifications, or a failed Ctrl+V will say nothing."
