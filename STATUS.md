@@ -12,10 +12,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): answer lanes test-fixes, guard-gaps and tray-pane as they report** (opened 2026-12-25). Merge order: test-fixes, guard-gaps, tray-pane, but the first one ready goes first. On a report: read the log, scan the range and PR body, clear the push ask; install go only after the push, one at a time. Slots are given on request; name another live lane's unfinished work out of a trial by listing only the lanes to merge.
-  guard-gaps is a private-fix lane (FINDINGS DG2): every push asks while it is open, and its text names the new rule only. tray-pane is the Tray's PR 2: real-model runs need his yes for the cost. Next after these: the image preview (research only).
+- **Next (lead): answer lanes guard-gaps and tray-pane as they report** (opened 2026-12-25; guard-gaps merges first, unless tray-pane is ready sooner). On a report: read the log to its exit line, check the range is the lane's commits plus one STATUS carry, scan the range and PR body (`python3 -I ~/scratch/dotclaude-lead/scan.py`), clear the push ask; install go only after the push, one at a time; then the post-merge chain.
+  guard-gaps (private fix, FINDINGS DG2; its text names the new rule only) is draft #266, scanned at 47f0297, with one more fix to come; it has the slot for its trial and may reinstall after its second push. tray-pane is the Tray's PR 2: four files in skills/tray/scripts still need mode 100755 (test_setup_link fails on the merge), and real-model runs need Hayden's yes for the cost. Next after these: the image preview (research only).
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #264 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix, #264 tray-plumbing; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+- **Now:** #249 to #265 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix, #264 tray-plumbing, #265 test-fixes; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25.
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -120,9 +120,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   forge a line its judge reads (chrome-timing's review, 2026-12-19); fix: split on \n only.
 
 **Tests and flakes**
-- test_practices_check.GitHelper's safe-directory test fails under umask 002: chmod its .gitconfig (instr-fixes, 2026-12-22).
 - tests/deck_production fails 26 tests in the sandbox, on main too: full Chrome can't open its socket; set DECKKIT_ENV_CHROME to chrome-headless-shell.
-- tests/mocks storage flake under load; `test_chrome_bg` record race (`records()` lists the dir, then opens a record the supervisor just deleted: let it skip FileNotFoundError; hit mac-paste's run 2026-12-25); `tests/pass` timing under load.
+- tests/mocks storage flake under load; `tests/pass` timing under load.
 - setup.sh prints `SessionEnd ... Hook cancelled` after each `claude plugin install` (harmless).
 - bwrap can't start in the Bash sandbox: about 6 tests/practices tests skip (known).
 - ask-check held one AskUserQuestion twice on the Mac.
