@@ -181,7 +181,7 @@ async function deliver($: EngineInterface) {
 /** What goes along with a prompt, whoever sent it. */
 export async function withPrompt($: EngineInterface, isPhoned: boolean): Promise<Text | null> {
   // He may have taken an earlier message back out of the queue: this one brings it all again.
-  for (const [mark, x] of [...session.sent]) if (x.typed) back(mark)
+  back(...[...session.sent].filter(([, x]) => x.typed).map(([mark]) => mark))
   const mine = await take($, isPhoned ? 'phoned' : 'typed', () => true).catch(err => {
     debug($, 'prompt', err)
     return null
@@ -254,13 +254,18 @@ function leftAlone(alone: string): string {
   return session.shown ? words.NO_LONGER_ALONE : ''
 }
 
-/** It never got in: its news waits again, and so does what went along with it. */
-export function back(mark: string) {
-  const x = session.sent.get(mark)
-  if (!x) return
-  session.sent.delete(mark)
-  session.loose.set(mark, x)
-  unsaid(x)
+/** These, in the order they were sent, never got in: their news waits again, and so does what went
+ *  along with them. */
+export function back(...marks: string[]) {
+  const texts: Sent[] = []
+  for (const mark of marks) {
+    const x = session.sent.get(mark)
+    if (!x) continue
+    session.sent.delete(mark)
+    session.loose.set(mark, x)
+    texts.push(x)
+  }
+  texts.reverse().forEach(unsaid)  // so that what was so before the first of them holds again
 }
 
 /** What went along with the news isn't in the conversation. */
@@ -289,11 +294,10 @@ export async function seen($: EngineInterface) {
       session.unsure.push(...seqs)
     })
   }
+  const untold = isTold ? [] : got.filter(x => x.seqs.length)
+  back(...untold.map(x => x.mark))  // looked at again with the next request
   for (const x of got) {
-    if (x.seqs.length && !isTold) {  // looked at again with the next request
-      back(x.mark)
-      continue
-    }
+    if (untold.includes(x)) continue
     if (session.loose.has(x.mark)) {
       if (x.listed) session.fresh = false
       if (x.alone) session.shown = x.alone.after
@@ -436,7 +440,7 @@ export function idle($: EngineInterface) {
 }
 
 function allBack() {
-  for (const mark of [...session.sent.keys()]) back(mark)
+  back(...session.sent.keys())
 }
 
 /** The context holds a summary: list the open items again. */

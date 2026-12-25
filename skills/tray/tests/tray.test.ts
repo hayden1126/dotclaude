@@ -557,6 +557,24 @@ test('what a prompt he took back said about the pane is said again', async ($, o
   for (const { context } of seen.entered) expect(context[0]).toMatch(HIDDEN)
 })
 
+test('two texts that never got in: what Claude knew before the first counts', async ($, on) => {
+  let waits = false
+  const seen = engine(on, { store: {
+    turn: (i: any) => waits && !i.skip.length ? { ...NOTHING, pending: NEWS } : NOTHING } })
+  await start($)
+  await says(seen, { holder: true }, { pane: 'strip' })
+  await $.prompt.submit({ text: 'one', ...TYPED })
+  waits = true
+  await says(seen, { pane: 'open' }, { ring: 'wake' })
+  waits = false
+  expect(seen.entered.map(x => [x.text, ...x.context].join())).toEqual(
+    [expect.stringMatching(HIDDEN), expect.stringMatching(AGAIN)])
+  await complete($, 'aborted')
+  await says(seen, { pane: 'strip' })
+  await $.prompt.submit({ text: 'two', ...TYPED })
+  expect(seen.entered[2]!.context[0]).toMatch(HIDDEN)
+})
+
 test('from his phone: every prompt brings the open items and asks to list them', async ($, on) => {
   const item = { id: 7, scope: 'lane-a', kind: 'step', state: 'open', rev: 1, title: 'Run it',
     answer: null, he_said: [] }
