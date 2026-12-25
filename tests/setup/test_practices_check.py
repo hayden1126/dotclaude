@@ -2085,8 +2085,10 @@ class GitHelper(GitMixin, unittest.TestCase):
         with self.assertRaises(PC.GitError) as e:
             self.read(PRACTICES_TEST_DIFFERENT_OWNER="1")
         self.assertIn("ownership", str(e.exception))
-        with open(os.path.join(self.env["HOME"], ".gitconfig"), "w") as f:
+        path = os.path.join(self.env["HOME"], ".gitconfig")
+        with open(path, "w") as f:
             f.write(f"[user]\n\tname = x\n[safe]\n\tdirectory = {self.repo}\n")
+        os.chmod(path, 0o644)  # umask 002 leaves it group-writable, which the engine refuses
         _, changes, _ = self.read(PRACTICES_TEST_DIFFERENT_OWNER="1")
         self.assertEqual([c[5] for c in changes], ["a"])
         self.assertFalse(os.path.exists(self.canary_file))
