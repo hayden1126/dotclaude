@@ -9,7 +9,8 @@ the last event its lane was told, and what waits is everything he did after it. 
 together and are confirmed together, so none can be skipped. Whether they wake the lane is worked
 out when they are read, never stored. `follow.done` is the last event a session heard and then
 ended a turn on: what it only heard is told to the next session again. So a session may
-be told something twice, but nothing is ever left out.
+be told something twice, but nothing is ever left out. `follow.heard` is the last event any session
+was told, which telling it again doesn't take back: the undo of a tick somebody heard always wakes.
 
 `follow` has a row per item and lane, though today only the item's lane has one: sharing an item
 between lanes later adds rows and changes none.
@@ -77,7 +78,7 @@ TABLES = (
     "create index event_item on event(item, seq)",
     # need: the lane stops for this item, so his tick wakes it
     """create table follow(item int, scope text, need int not null default 0, told int not null,
-         done int not null default 0, primary key(item, scope)) without rowid""",
+         heard int not null, done int not null, primary key(item, scope)) without rowid""",
     """create table reader(scope text primary key, session text not null, beat real not null)
          without rowid""")
 
@@ -318,7 +319,7 @@ def event_line(row: sqlite3.Row, event: sqlite3.Row) -> str:
 class Waiting(NamedTuple):
     """What an item's lane hasn't been told yet."""
 
-    mark: str  # <item>/<event>: what a caller confirms
+    mark: str  # <item>/<after>/<last>, what a caller confirms: the news from after one event to one
     item: int
     how: str
     lines: list[tuple[int, str]]  # (event, its line)
@@ -331,7 +332,7 @@ def guide_finished(d: sqlite3.Connection, guide: int) -> bool:
 def how_to_tell(d: sqlite3.Connection, row: sqlite3.Row, need: int, news: list[sqlite3.Row],
     unheard: bool,
 ) -> str:
-    """wake, soon or quiet. unheard: no session has ended a turn on any of the news."""
+    """wake, soon or quiet. unheard: no session was ever told any of the news."""
     acts = {e["what"] for e in news}
     if unheard and acts <= {"tick", "untick"} and news[0]["what"] == "tick" \
             and row["state"] == "open" and "closed" not in {e["was"] for e in news}:
@@ -365,8 +366,8 @@ def waits_for(d: sqlite3.Connection, scope: str, skip: list[str] | tuple = ()) -
         if not news or f["item"] in busy:
             continue
         row = d.execute("select * from item where id=?", (f["item"],)).fetchone()
-        how = how_to_tell(d, row, f["need"], news, news[0]["seq"] > f["done"])
-        out.append(Waiting(f"{row['id']}/{news[-1]['seq']}", row["id"], how,
+        how = how_to_tell(d, row, f["need"], news, news[0]["seq"] > f["heard"])
+        out.append(Waiting(f"{row['id']}/{f['told']}/{news[-1]['seq']}", row["id"], how,
                            [(e["seq"], event_line(row, e)) for e in news]))
     return out
 
@@ -508,7 +509,7 @@ def details(value, name: str) -> dict:
 
 def marks(value, name: str) -> list[str]:
     if not (isinstance(value, list) and all(
-            isinstance(mark, str) and re.fullmatch(r"[0-9]{1,18}/[0-9]{1,18}", mark)
+            isinstance(mark, str) and re.fullmatch(r"[0-9]{1,18}(/[0-9]{1,18}){2}", mark)
             for mark in value)):
         raise Refused(f"{name} must be a list of marks, as `turn` gave them")
     return value
@@ -584,8 +585,8 @@ def add(d: sqlite3.Connection, at: At, request: dict) -> dict:
                      (at.scope, parent, kind, name, json.dumps(request.get("body", {})),
                       at.scope)).lastrowid
     seq = add_event(d, item_row(d, at.key, item), at.scope, "added")
-    d.execute("insert into follow(item,scope,need,told,done) values(?,?,?,?,?)",
-              (item, at.scope, request.get("waits", False), seq, seq))
+    d.execute("insert into follow(item,scope,need,told,heard,done) values(?,?,?,?,?,?)",
+              (item, at.scope, request.get("waits", False), seq, seq, seq))
     return {"id": item, "rev": 1}
 
 
@@ -657,18 +658,17 @@ def turn(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
 
 def mark_as(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
     """confirm: Claude has seen these. finished: and ended a turn with an answer. again: that turn
-    died, so they wait once more."""
+    died, so they wait once more. A mark counts only from where it starts: older news that was put
+    back while it was on its way in must not be skipped."""
     if not take(d, at.scope, session):
         return {"reader": False}
-    column = {"confirm": "told", "finished": "done"}.get(request["action"])
+    sets = {"confirm": "told=iif(told>=:after, max(told,:last), told), heard=max(heard,:last)",
+            "finished": "done=iif(done>=:after, max(done,:last), done)",
+            "again": "told=min(told,done)"}[request["action"]]
     for mark in needed(request, "seqs"):
-        item, seq = map(int, mark.split("/"))
-        if column:
-            d.execute(f"update follow set {column}=max({column},?) where item=? and scope=?",
-                      (seq, item, at.scope))
-        else:
-            d.execute("update follow set told=min(told,done) where item=? and scope=?",
-                      (item, at.scope))
+        item, after, last = map(int, mark.split("/"))
+        d.execute(f"update follow set {sets} where item=:item and scope=:scope",
+                  {"item": item, "after": after, "last": last, "scope": at.scope})
     return {"ok": 1}
 
 
@@ -858,28 +858,29 @@ class Switch:
         return self.last
 
 
-class Ended(Exception):
-    """The bell was told to end."""
+def told_to_end() -> int:
+    """A descriptor that can be read once this process is told to end (SIGTERM, SIGHUP), so that a
+    signal is one more thing to wait for and never cuts into a transaction."""
+    out, into = os.pipe()
+    os.set_blocking(into, False)
+    signal.set_wakeup_fd(into)
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda *_: None)
+    return out
 
 
 def follow(d: sqlite3.Connection, at: At, session: str) -> None:
     """The bell, until the switch goes off or Claude exits. Then stdin closes, however Claude died,
     or Claude Code ends this process first. Either way it gives up its place, or the lane's next
     session would hear nothing for LEASE seconds."""
-    def end(*_):
-        raise Ended
-
-    bell, switch, is_off = Bell(d, at.scope, session), Switch(at.config), False
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, end)
-    with contextlib.suppress(Ended):
-        while not (is_off := not switch.on()):
-            if select.select([0], [], [], bell.step())[0] and not os.read(0, 65536):
-                break
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, signal.SIG_IGN)
+    ended = told_to_end()
+    bell, switch = Bell(d, at.scope, session), Switch(at.config)
+    while is_on := switch.on():
+        ready = select.select([0, ended], [], [], bell.step())[0]
+        if ended in ready or ready and not os.read(0, 65536):
+            break
     leave(d, at.scope, session)
-    if is_off:
+    if not is_on:
         say({"off": True})
 
 

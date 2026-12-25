@@ -7,8 +7,8 @@ Messages API that plays queued replies and keeps every request, so a case reads 
 really sent. Nothing leaves the machine and nothing is billed.
 
 The plugin runs as it ships but for two files: hooks/timing.ts has shorter waits, and
-scripts/tray-store is a shim that calls the real store with shorter waits, logs each call and
-fails on demand. Needs tmux and a real `claude`, so the Bash sandbox turned off."""
+scripts/tray-store is a shim that calls the real store with shorter waits, logs each call, and
+fails or hangs on demand. Needs tmux and a real `claude`, so the Bash sandbox turned off."""
 import contextlib
 import json
 import os
@@ -40,7 +40,7 @@ export const TELL_AGAIN = [3_000, 3_000, 3_000]
 export const STORE_AGAIN = 3_000
 export const BELL_AGAIN = [1_000, 5_000, 30_000]
 export const BELL_STEADY = 60_000
-export const CALL_LIMIT = 5_000
+export const CALL_LIMIT = 3_000
 """
 
 SHIM = """#!/usr/bin/python3 -I
@@ -59,6 +59,8 @@ with open(ctl / "calls.log", "a") as f:
                         "action": action}}) + "\\n")
 if (ctl / "fail").exists() and command == "op" or (ctl / "noack").exists() and action == "confirm":
     sys.exit("the test made this call fail")
+if (ctl / "hang").exists() and command == "op":
+    time.sleep(60)
 if (ctl / "again").exists():
     traystore.AGAIN = float((ctl / "again").read_text())
 sys.exit(traystore.main(sys.argv[1:]))
@@ -94,6 +96,11 @@ def call(**fields) -> tuple:
 
 def bash(seconds: float) -> tuple:
     return "tool", "Bash", {"command": f"sleep {seconds}", "description": "wait"}
+
+
+def hold(seconds: float) -> tuple:
+    """First in a reply: nothing of it is sent for so long."""
+    return "hold", seconds
 
 
 REFUSE = "refuse"  # as a whole reply: an API error that no retry gets past
@@ -189,6 +196,9 @@ class Script:
         request.done = True
 
     def stream(self, handler, body: dict, reply: list, usage: dict):
+        if reply[0][0] == "hold":
+            time.sleep(reply[0][1])
+            reply = reply[1:]
         handler.send_response(200)
         handler.send_header("content-type", "text/event-stream")
         handler.send_header("connection", "close")

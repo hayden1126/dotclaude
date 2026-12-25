@@ -8,7 +8,7 @@
 // The module's state is this session's: one process loads it once. Plain functions, since Claude
 // Code follows `$` into nothing else.
 import type { EngineInterface } from 'claude-code'
-import { callStore, openBell, SwitchedOff } from './store.ts'
+import { callStore, openBell, Stuck, SwitchedOff } from './store.ts'
 import type { Me, Pending, TurnStart } from './store.ts'
 import * as timing from './timing.ts'
 import * as words from './words.ts'
@@ -22,6 +22,8 @@ type Sent = {
   typed: boolean  // it went along with a prompt, which he may take back out of the queue
 }
 type Text = { mark: string; text: string }
+/** One that Claude has seen. */
+type Heard = Sent & { mark: string }
 
 const session = {
   me: { at: '', session: `${Date.now()}-${Math.random().toString(36).slice(2)}` } as Me,
@@ -32,7 +34,8 @@ const session = {
   turn: false,
   settling: true,  // just started: a resume prompt is probably on its way
   tools: 0,  // tool calls under way: only then does a text enter the running turn
-  rang: false,  // something may wait that no call has looked at yet
+  rang: false,  // something may wait that wasn't urgent enough to send, or that no call has seen
+  stuck: false,  // a store call hung a moment ago, so none is made for now
 
   fresh: true,  // the session has no list of the open items in its context
   shown: null as string | null,  // what the lead was last shown of lanes with nobody there
@@ -41,7 +44,9 @@ const session = {
   sent: new Map<string, Sent>(),
   /** Given up on and offered again. One that turns up in a request after all still counts. */
   loose: new Map<string, Sent>(),
-  heard: [] as string[],  // seen by Claude, and no turn has ended with an answer since
+  heard: [] as Heard[],  // seen by Claude, and no turn has ended with an answer since
+  /** A turn broke off or the conversation was replaced: what was heard may be gone from it. */
+  doubt: false,
   tellings: 0,  // turns in a row that died with something of his in them
   queue: Promise.resolve() as Promise<unknown>,
 }
@@ -60,14 +65,23 @@ export async function start($: EngineInterface, at: string) {
   ring($, 0)
 }
 
-/** A store call that notices the switch. Everything here goes through it. */
+/** A store call that notices the switch, and a store that hangs. Everything here goes through it. */
 export async function call($: EngineInterface, input: object): Promise<any> {
+  if (session.stuck) throw new Stuck('left alone since a call hung')
   try {
     return await callStore($, session.me, input)
   } catch (err) {
     if (err instanceof SwitchedOff) switchOff($)
+    if (err instanceof Stuck) leaveAlone($)
     throw err
   }
+}
+
+/** Calls wait for each other, so without this a stuck store would hold up a prompt once for each. */
+function leaveAlone($: EngineInterface) {
+  if (session.stuck) return
+  session.stuck = true
+  $.clock.after(timing.STORE_AGAIN, () => { session.stuck = false; look($) })
 }
 
 function switchOff($: EngineInterface) {
@@ -117,16 +131,22 @@ async function ringing($: EngineInterface) {
 
 /** Send in what waits, if it is urgent enough for this moment. */
 export function look($: EngineInterface) {
-  deliver($).catch(err => debug($, 'delivery', err))
+  deliver($).catch(err => {
+    session.rang = true
+    debug($, 'delivery', err)
+  })
 }
 
 async function deliver($: EngineInterface) {
-  session.rang = true  // kept until something was sent: the next tool call looks again
+  session.rang = true  // so that the next tool call looks again, unless nothing is left to send
   if (!session.isOn || (session.settling && !session.turn)) return
-  const mine = await take($, false, w => w !== null
-    && (w.how === 'wake' || (w.how === 'soon' && session.tools > 0)))
+  let waits = false
+  const mine = await take($, false, w => {
+    waits = w !== null
+    return w !== null && (w.how === 'wake' || (w.how === 'soon' && session.tools > 0))
+  })
+  session.rang = waits && !mine
   if (!mine) return
-  session.rang = false
   try {
     const entered = await $.prompt.submit({ text: mine.text, wait: false })
     // After an Esc, Claude Code drops what a plugin sends until he types.
@@ -157,6 +177,7 @@ function take(
   wanted: (waits: Pending | null) => boolean,
 ): Promise<Text | null> {
   const mine = session.queue.then(async () => {
+    if (typed) await recheck($)
     const skip = [...session.sent.values()].flatMap(x => x.seqs)
     const now: TurnStart = await call($,
       { action: 'turn', skip, list: session.fresh, lead: !session.turn })
@@ -199,33 +220,65 @@ export function back(mark: string) {
   if (!x) return
   session.sent.delete(mark)
   session.loose.set(mark, x)
+  unsaid(x)
+}
+
+/** What went along with the news isn't in the conversation. */
+function unsaid(x: Sent) {
   if (x.listed) session.fresh = true
   if (x.alone) session.shown = x.alone.before
 }
+
+const seqsOf = (texts: Sent[]) => texts.flatMap(x => x.seqs)
 
 /** As a request goes out: what is in it has been told. */
 export async function seen($: EngineInterface) {
   if (!session.sent.size && !session.loose.size) return
   const request = JSON.stringify(await $.session.messages({ as: 'api', last: 30 }))
-  for (const [mark, x] of [...session.sent, ...session.loose]) {
-    if (!request.includes(`(${mark})`)) continue
-    if (x.seqs.length) {
-      try {
-        await call($, { action: 'confirm', seqs: x.seqs })
-      } catch (err) {  // the store failed: looked at again with the next request
-        debug($, 'confirm', err)
-        back(mark)
-        continue
-      }
-      session.heard.push(...x.seqs)
+  const got = [...session.sent, ...session.loose]
+    .filter(([mark]) => request.includes(`(${mark})`)).map(([mark, x]) => ({ mark, ...x }))
+  const seqs = seqsOf(got)
+  let isTold = true
+  if (seqs.length) {
+    await call($, { action: 'confirm', seqs }).catch(err => {
+      debug($, 'confirm', err)
+      isTold = false
+    })
+  }
+  for (const x of got) {
+    if (x.seqs.length && !isTold) {  // looked at again with the next request
+      back(x.mark)
+      continue
     }
-    if (session.loose.has(mark)) {
+    if (session.loose.has(x.mark)) {
       if (x.listed) session.fresh = false
       if (x.alone) session.shown = x.alone.after
     }
-    session.sent.delete(mark)
-    session.loose.delete(mark)
-    if (x.seqs.length) look($)  // he may have done more on the same items meanwhile
+    session.sent.delete(x.mark)
+    session.loose.delete(x.mark)
+    session.heard.push(x)
+  }
+  if (seqs.length && isTold) look($)  // he may have done more on the same items meanwhile
+}
+
+/** After a turn that broke off: Claude Code takes a prompt it had no answer to back out of the
+ *  conversation, with what went along. A clear or a rewind takes out more. What Claude no longer has
+ *  waits again. True: something does. */
+async function recheck($: EngineInterface): Promise<boolean> {
+  if (!session.doubt) return false
+  session.doubt = false
+  try {
+    if (!session.heard.length) return false
+    const talk = JSON.stringify(await $.session.messages({ as: 'api' }))
+    const gone = session.heard.filter(x => !talk.includes(`(${x.mark})`))
+    const seqs = seqsOf(gone)
+    if (seqs.length) await call($, { action: 'again', seqs })
+    session.heard = session.heard.filter(x => !gone.includes(x))
+    gone.reverse().forEach(unsaid)
+    return seqs.length > 0
+  } catch (err) {
+    session.doubt = true  // until it could be checked, nothing heard counts as finished
+    throw err
   }
 }
 
@@ -237,37 +290,48 @@ export async function turnEnded($: EngineInterface, reason: string, isAborted: b
   session.turn = false
   // Not left to the idle state, which a background agent can hold up for long.
   allBack()
-  if (reason === 'answer') session.tellings = 0
-  if (!session.heard.length) return
   if (reason === 'answer') {
-    const seqs = session.heard
-    session.heard = []
-    await call($, { action: 'finished', seqs }).catch(err => {
-      debug($, 'finished', err)
-      session.heard.push(...seqs)
-    })
-  } else if (reason === 'error' && !isAborted && session.tellings < timing.TELL_AGAIN.length) {
+    session.tellings = 0
+    await finish($).catch(err => debug($, 'finished', err))
+    return
+  }
+  session.doubt = true
+  if (!seqsOf(session.heard).length) return
+  if (reason === 'error' && !isAborted && session.tellings < timing.TELL_AGAIN.length) {
     // Nothing else would start a turn: he sees a ticked item, and the session has stopped.
     $.clock.after(timing.TELL_AGAIN[session.tellings++]!, () => void tellAgain($))
   }
 }
 
+/** A turn ended with an answer: what Claude had heard by then is dealt with. */
+async function finish($: EngineInterface) {
+  if (await recheck($)) look($)
+  const done = session.heard
+  session.heard = []
+  try {
+    if (seqsOf(done).length) await call($, { action: 'finished', seqs: seqsOf(done) })
+  } catch (err) {
+    session.heard.unshift(...done)
+    throw err
+  }
+}
+
 async function tellAgain($: EngineInterface) {
-  if (!session.isOn || session.turn || !session.heard.length) return
+  if (!session.isOn || session.turn || !seqsOf(session.heard).length) return
   if (await unhear($)) look($)
   else $.clock.after(timing.STORE_AGAIN, () => void tellAgain($))
 }
 
 /** What was heard and never finished waits again. False: the store failed. */
 async function unhear($: EngineInterface): Promise<boolean> {
-  const seqs = session.heard
+  const heard = session.heard
   session.heard = []
   try {
-    await call($, { action: 'again', seqs })
+    await call($, { action: 'again', seqs: seqsOf(heard) })
     return true
   } catch (err) {
     debug($, 'again', err)
-    session.heard = [...seqs, ...session.heard]
+    session.heard.unshift(...heard)
     return false
   }
 }
@@ -288,13 +352,16 @@ export function compacted() {
   session.shown = null
 }
 
-/** A clear, a resume or a rewind: nothing sent before is in this conversation, and a turn that
- *  ends in it says nothing about what the last one heard. */
+/** A clear, a resume or a rewind: a turn that ends in this conversation says nothing about what is
+ *  no longer in it. */
 export async function replaced($: EngineInterface) {
   compacted()
   session.sent.clear()
   session.loose.clear()
-  if (session.heard.length) await unhear($)
+  // compacted() has the list and the lead's text said again: only the news is still to check.
+  session.heard = session.heard.map(({ mark, seqs, typed }) => ({ mark, seqs, typed, listed: false }))
+  session.doubt = true
+  await recheck($).catch(err => debug($, 'recheck', err))
 }
 
 export function toolStarted($: EngineInterface) {

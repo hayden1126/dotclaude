@@ -108,7 +108,8 @@ class Fields(Store):
                  "parent": ["guide", True, [], 10 ** 30], "reason": ["I decided", "", 1, []],
                  "body": ["text", [], 1, {"sql": "x"}, {"text": 1}, {"text": None},
                           {"options": [1]}, {"options": [["a"]]}, {"copy": {"text": "x"}}],
-                 "seqs": ["1/2", ["1"], [1], ["1/2/3"], ["/"], {}], "skip": [["x"], "1/2"],
+                 "seqs": ["1/2/3", ["1"], [1], ["1/2"], ["1/2/3/4"], ["//"], {}],
+                 "skip": [["x"], "1/2/3"],
                  "list": [1, "yes"], "lead": ["no"], "text": [1, [], {}]}
         takes = {"id": ("edit", "withdraw", "show"), "rev": ("edit", "withdraw"), "kind": ("add",),
                  "title": ("add", "edit"), "waits": ("add", "edit"), "parent": ("add",),
@@ -307,6 +308,21 @@ class WhatIsTold(Store):
         self.him("untick", item)
         self.assertEqual(self.pending()["how"], "wake")
 
+    def test_the_undo_of_a_tick_it_heard_wakes_though_no_turn_ended_on_it(self):
+        def turn_died(heard):
+            self.op("again", seqs=heard["seqs"])
+
+        def next_session(_):
+            self.clock += 100
+            self.assertTrue(self.op("turn", session="next")["reader"])
+        for after, session in ((turn_died, None), (next_session, "next")):
+            with self.subTest(after.__name__):
+                item = self.file(waits=True)
+                self.him("tick", item)
+                after(self.confirm())
+                self.him("untick", item)
+                self.assertEqual(self.pending(session=session)["how"], "wake")
+
     def test_a_guide_is_quiet_until_a_problem_or_its_last_step(self):
         guide = self.file(kind="guide")
         steps = [self.file(f"g{n}", parent=guide) for n in range(3)]
@@ -316,6 +332,19 @@ class WhatIsTold(Store):
             hows.append(self.confirm()["how"])
         self.assertEqual(hows, ["quiet", "wake", "quiet", "wake"])
 
+    def test_a_confirmation_never_skips_news_that_was_put_back(self):
+        item = self.file(waits=True)
+        self.him("tick", item)
+        first = self.confirm()
+        self.him("note", item, "newer")
+        flying = self.pending()
+        self.op("again", seqs=first["seqs"])  # the turn that had heard the tick died
+        self.op("confirm", seqs=flying["seqs"])
+        self.op("finished", seqs=flying["seqs"])
+        self.assertIn("ticked it", self.pending()["text"])
+        self.clock += 100
+        self.assertIn("ticked it", self.pending(session="next")["text"])
+
     def test_what_is_on_its_way_is_not_offered_twice(self):
         a, b = self.file("A"), self.file("B")
         self.him("note", a, "one")
@@ -323,7 +352,7 @@ class WhatIsTold(Store):
         self.him("note", a, "two")  # must not overtake the first
         self.assertIsNone(self.op("turn", skip=flying)["pending"])
         self.him("note", b, "three")
-        self.assertEqual(self.op("turn", skip=flying)["pending"]["seqs"], [f"{b}/5"])
+        self.assertEqual(self.op("turn", skip=flying)["pending"]["seqs"], [f"{b}/{b}/5"])
         self.op("confirm", seqs=flying)
         self.assertEqual(self.pending()["text"].count("Hayden wrote"), 2)
         self.assertNotIn('"one"', self.pending()["text"])
@@ -335,7 +364,7 @@ class Sessions(Store):
         self.him("answer", item, "yes")
         self.assertEqual(self.op("turn", session="second", list=True), {"reader": False})
         for action in ("confirm", "finished", "again"):
-            self.assertEqual(self.op(action, session="second", seqs=[f"{item}/2"]),
+            self.assertEqual(self.op(action, session="second", seqs=[f"{item}/1/2"]),
                              {"reader": False})
         self.assertIn("List this in your reply",
                       self.op("add", session="second", kind="step", title="x")["error"])
@@ -371,7 +400,7 @@ class Sessions(Store):
         item = self.file()
         self.him("tick", item)
         self.confirm()
-        self.op("finished", seqs=[f"{item}/2"])
+        self.op("finished", seqs=[f"{item}/1/2"])
         self.clock += traystore.LEASE + 1
         self.assertIn("ticked it", self.pending(session="next")["text"])
 
@@ -817,9 +846,12 @@ class Identity(_fixture.LanesRepo):
     def test_only_the_boolean_true_counts(self):
         (config,) = self.config_files()
         text = self.read(config)
+        # A repo that is on, or the search over all configs would answer before this one is parsed.
+        self.write(os.path.join(os.path.dirname(config), "other-0.toml"), "tray = true\n")
         for value in ('"yes"', '"true"', "1", "[true]"):
             self.write(config, text.replace("tray = true", f"tray = {value}"))
-            self.assertOff(self.main, "no repo on this machine")
+            self.assertOff(self.main, "off in this repo")
+            self.assertFalse(traystore.switched_on(config))
         self.write(config, text + "broken")
         self.assertOff(self.main, "TOMLDecodeError")
         self.assertFalse(traystore.switched_on(config))

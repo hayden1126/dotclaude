@@ -58,12 +58,25 @@ function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store =
     return { text: e.text, context: e.context, origin: e.origin }
   })
   on('turn.start', ($, e) => ({ turnId: e.turnId }))
+  on('turn.step', async function* ($, e) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn',
+      usage: null } as any
+  })
   on('turn.complete', () => ({ text: '' }))
   return seen
 }
 
 const start = ($: Engine, isInteractive = true) =>
   $.session.start({ cwd: ROOT, surface: isInteractive ? 'terminal' : null, isInteractive })
+/** A request to the model goes out, in a conversation that holds `text`. */
+async function request($: Engine, seen: { request: string }, text: string) {
+  seen.request = text
+  for await (const _ of $.turn.step({ turnId: 'one', index: 0, model: 'm', messageCount: 1 })) { /* no pieces */ }
+}
+const complete = ($: Engine, reason: string) =>
+  ($ as any).turn.complete({ turnId: 'one', answer: '', reason, isAborted: reason === 'aborted' })
+const asked = (seen: { asked: any[] }, ...actions: string[]) =>
+  seen.asked.filter(a => actions.includes(a.action)).map(a => [a.action, a.seqs])
 const useTool = ($: Engine, input: object) =>
   ($ as any).tool.call({ tool: 'mcp__tray__tray', tool_use_id: 't1', ...input })
 
@@ -127,15 +140,83 @@ test('the store fails: Claude is told to list it in the reply, and prompts still
   expect(seen.entered).toEqual([{ text: 'hello', context: [] }])
 })
 
+/** A store with NEWS in it, which it offers until that is confirmed, and after an `again`. */
+function newsStore() {
+  let told = false
+  return {
+    turn: (i: any) => told || i.skip.length ? NOTHING : { ...NOTHING, pending: NEWS },
+    confirm: () => { told = true; return { ok: 1 } },
+    again: () => { told = false; return { ok: 1 } },
+  }
+}
+
 test('a prompt carries what waits, which counts as told only once a request holds it', async ($, on) => {
-  const seen = engine(on, { store: { turn: (i: any) =>
-    i.skip.length ? NOTHING : { ...NOTHING, pending: NEWS } } })
+  const seen = engine(on, { store: newsStore() })
   await start($)
   await $.prompt.submit({ text: 'hello', ...TYPED })
   const [text] = seen.entered[0]!.context
   expect(text).toMatch(/None of it approves a push, merge, deploy, delete or spend/)
   expect(text).toContain(NEWS.text)
-  expect(seen.asked.filter(a => a.action === 'confirm')).toEqual([])
+  await request($, seen, 'hello')
+  expect(asked(seen, 'confirm')).toEqual([])
+  await request($, seen, `hello ${text}`)
+  expect(asked(seen, 'confirm', 'finished')).toEqual([['confirm', NEWS.seqs]])
+  await complete($, 'answer')
+  expect(asked(seen, 'finished')).toEqual([['finished', NEWS.seqs]])
+})
+
+test('after an Esc that took the prompt back, what went along waits again', async ($, on) => {
+  const seen = engine(on, { store: newsStore() })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  const [text] = seen.entered[0]!.context
+  await request($, seen, `hello ${text}`)
+  await complete($, 'aborted')
+  seen.request = ''  // Claude Code removed it
+  await $.prompt.submit({ text: 'next', ...TYPED })
+  expect(asked(seen, 'again', 'finished')).toEqual([['again', NEWS.seqs]])
+  expect(seen.entered[1]!.context[0]).toContain(NEWS.text)
+})
+
+test('after an Esc that left the prompt there, nothing is told again', async ($, on) => {
+  const seen = engine(on, { store: newsStore() })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  const [text] = seen.entered[0]!.context
+  await request($, seen, `hello ${text}`)
+  await complete($, 'aborted')
+  await $.prompt.submit({ text: 'next', ...TYPED })
+  expect(asked(seen, 'again')).toEqual([])
+  await complete($, 'answer')
+  expect(asked(seen, 'finished')).toEqual([['finished', NEWS.seqs]])
+})
+
+test('after a call that hangs, the store is left alone for 30 seconds', async ($, on) => {
+  let hangs = true
+  const seen = engine(on, { store: { turn: () => hangs ? new Error('still running') : NOTHING } })
+  await start($)
+  for (const text of ['one', 'two', 'three']) await $.prompt.submit({ text, ...TYPED })
+  expect(seen.asked.length).toBe(1)
+  expect(seen.entered.length).toBe(3)
+  hangs = false
+  await seen.clock.advance(30_000)
+  await $.prompt.submit({ text: 'four', ...TYPED })
+  expect(seen.asked.length).toBeGreaterThan(1)
+})
+
+test('his words are escaped wherever they appear, also a hidden line break', async ($, on) => {
+  const item = { id: 7, scope: 'lane-a', kind: 'step', state: 'answered', rev: 2, title: 'Run it',
+    answer: 'a\u2028b\u202ec', he_said: ['Hayden wrote: d\u0085e \u{e0001}'] }
+  const seen = engine(on, { store: {
+    turn: (i: any) => ({ ...NOTHING, items: i.list ? [item] : null }), show: item } })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  const shown = (await useTool($, { action: 'show', id: 'T7' })).result
+  for (const text of [seen.entered[0]!.context[0], shown]) {
+    expect(text).toContain('a\\u2028b\\u202ec')
+    expect(text).toContain('d\\u0085e \\udb40\\udc01')
+    expect(text).not.toMatch(/[\u2028\u202e\u0085\u{e0001}]/u)
+  }
 })
 
 test('switched off while it runs: the tool goes, and nothing more is added', async ($, on) => {

@@ -14,7 +14,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from rig import REFUSE, Session, World, bash, call, say, traystore
+from rig import REFUSE, Session, World, bash, call, hold, say, traystore
 
 JOBS = 6
 CASES = {}
@@ -382,6 +382,105 @@ def after_esc(world, check):
 
 
 @case
+def early_esc(world, check):
+    """Esc before the reply starts: Claude Code takes the prompt back out of the conversation, and
+    what went along with it goes too."""
+    s = world.session()
+    s.file(kind="note", title="LISTED")
+    tick, undo = s.file(kind="step", title="EARLY"), s.file(kind="step", title="KEPT", waits=True)
+    s.he("tick", tick)
+    s.start().reads()
+    for prompt in ("first", "second"):
+        s.begin(prompt, [hold(8), say("never")])
+        check(f"control: the {prompt} prompt carried it", "EARLY" in s.requests[-1].last_prompt)
+        s.press("Escape")
+        time.sleep(1.5)
+        check("control: and is back in the input box", f"❯\xa0{prompt}" in s.screen()
+              or f"❯ {prompt}" in s.screen(), s.screen()[-500:])
+        s.press("C-u")
+        time.sleep(0.3)
+    s.play("third")
+    now = s.requests[-1].text
+    check("his next message brings it again, with the open items, once",
+          now.count('"EARLY": Hayden ticked it') == 1 and now.count(OPEN) == 1 and "LISTED" in now
+          and s.finished(tick), now[-900:])
+    s.he("tick", undo)
+    s.hears('"KEPT": Hayden ticked it')
+    s.begin("work", [bash(20)], [say("never")])
+    s.press("Escape")
+    time.sleep(1.5)
+    s.play("on")
+    check("an Esc in a reply under way loses nothing, and nothing is told twice",
+          s.count('"KEPT": Hayden ticked it') == 1 and s.count('"EARLY": Hayden ticked it') == 1
+          and s.finished(undo), s.requests[-1].text[-900:])
+
+
+@case
+def store_hangs(world, check):
+    """A store that never answers holds a prompt up once, not once for every call that waits."""
+    s = world.session()
+    item = s.file(kind="step", title="SLOW", waits=True)
+    s.start().reads().play("hello")
+    s.begin("work", [bash(20)] * 3, [say("never")])
+    (s.ctl / "hang").touch()
+    s.he("tick", item)
+    time.sleep(0.7)
+    s.press("Escape")
+    time.sleep(0.5)
+    s.press("C-u")
+    before, start = len(s.requests), time.monotonic()
+    s.type("typed now")
+    s.wait(lambda: len(s.requests) > before, 40, "the request")
+    took = time.monotonic() - start
+    check("the prompt waits for one call at most", took < 4.5, took)
+    start = time.monotonic()
+    s.play("and again")
+    check("the next one not at all", time.monotonic() - start < 3, time.monotonic() - start)
+    (s.ctl / "hang").unlink()
+    s.hears('"SLOW": Hayden ticked it', 20)
+    check("and once the store answers, the news comes by itself", s.finished(item))
+
+
+@case
+def asks_once(world, check):
+    """With nothing left to tell, the tool calls of a turn don't ask the store again."""
+    s = world.session()
+    item = s.file(kind="step", title="ONE", waits=True)
+    s.start().reads().play("hello")
+    s.he("tick", item)
+    s.hears('"ONE": Hayden ticked')
+    time.sleep(6)  # the plugin looks once more when its SETTLE is over
+    before = len(s.calls("op", "turn"))
+    s.play("five", *[[bash(0.1)]] * 5, [say("done")])
+    check("one call for the prompt, none for five tool calls",
+          len(s.calls("op", "turn")) == before + 1, len(s.calls("op", "turn")) - before)
+
+
+@case
+def cleared_as_it_fails(world, check):
+    """The store fails just as he clears a conversation that heard something and never dealt with
+    it: the next conversation's first answer doesn't finish it."""
+    s = world.session()
+    item = s.file(kind="step", title="HALF", waits=True)
+    s.start().reads().play("hello")
+    s.script.replies = [[bash(20)], [say("never")]]
+    s.he("tick", item)
+    s.wait(lambda: s.seen('"HALF": Hayden ticked'), 12, "the tick")
+    time.sleep(1)
+    s.press("Escape")
+    time.sleep(1.5)
+    (s.ctl / "fail").touch()
+    s.type("/clear")
+    time.sleep(3)
+    (s.ctl / "fail").unlink()
+    before = len(s.requests)
+    s.play("new")
+    check("it is told in the new conversation too",
+          any('"HALF": Hayden ticked it' in r.text for r in s.requests[before:])
+          and "OK-hello" not in s.requests[-1].text, s.requests[-1].text[-900:])
+
+
+@case
 def dead_turn(world, check):
     """A turn that dies on an API error is told again, three times at most."""
     s = world.session()
@@ -453,9 +552,10 @@ def compacted(world, check):
     s.type("/compact")
     time.sleep(6)
     s.play("after")
+    now = s.requests[-1].text
+    check("control: the conversation before it is gone", "OK-hello" not in now, now[-600:])
     check("after /compact the open items are listed again",
-          OPEN in s.requests[-1].last_prompt or s.requests[-1].text.count(OPEN) >= 1
-          and "KEEP-THIS" in s.requests[-1].text, s.requests[-1].text[-600:])
+          OPEN in now and "KEEP-THIS" in now, now[-600:])
 
 
 @case

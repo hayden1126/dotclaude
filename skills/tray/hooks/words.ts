@@ -1,6 +1,13 @@
-// Everything the plugin says to Claude. Titles and Hayden's words arrive from the store already
-// quoted, so text inside an item can't pass for a line of ours.
+// Everything the plugin says to Claude. The store's lines arrive with titles and Hayden's words
+// quoted. What this file puts together itself goes through quoted(), so text inside an item can't
+// pass for a line of ours.
 import type { Item, Verdict } from './store.ts'
+
+/** As JSON on one line. Whatever doesn't print is escaped too, as traystore.quoted does: a U+2028
+ *  would read as a new line. */
+export const quoted = (x: unknown) => JSON.stringify(x).replace(/(?! )[\p{C}\p{Z}]/gu,
+  c => [...Array(c.length).keys()]
+    .map(i => `\\u${c.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''))
 
 export const ACTIONS = ['add', 'edit', 'withdraw', 'list', 'show']
 /** The kinds the tool offers. The store knows two more, guide and question, which are offered once
@@ -20,9 +27,8 @@ const WITHDRAW = 'Once you have dealt with a ticked or answered item, withdraw i
 export const TOOL = {
   name: 'tray',
   isDeferred: false,  // in the prompt from the first turn: a tool Claude must look up goes unused
-  description: 'The Tray: a list beside the chat that the user always sees and that survives '
-    + 'restarts. A reply scrolls away; the Tray does not. As you learn it, before you write the '
-    + 'reply, put there what they must still see later: a step only they can do (with what to '
+  description: 'The Tray: a list for the user, kept outside the chat, that survives restarts. A '
+    + 'reply scrolls away; the Tray does not. As you learn it, before you write the reply, put there what they must still see later: a step only they can do (with what to '
     + 'paste or open), and what they will need again or that limits what they can do next (a '
     + 'path, link, command, value, deadline). Unsure: add it. One thing per item; edit the item '
     + 'you have rather than add a second. Then name it by id in the reply and do not repeat it. '
@@ -48,9 +54,9 @@ export const TOOL = {
 }
 
 const line = (i: Item) => `- T${i.id} (${i.scope}, ${i.kind}, ${i.state}, rev ${i.rev}) `
-  + JSON.stringify(i.title)
-  + (i.answer ? `, answered ${JSON.stringify(i.answer)}` : '')
-  + (i.he_said.length ? `, he said ${JSON.stringify(i.he_said)}` : '')
+  + quoted(i.title)
+  + (i.answer ? `, answered ${quoted(i.answer)}` : '')
+  + (i.he_said.length ? `, he said ${quoted(i.he_said)}` : '')
 
 export const openItems = (items: Item[]) =>
   items.length ? `Open on the Tray:\n${items.map(line).join('\n')}` : ''
@@ -74,13 +80,13 @@ export function objections(v: Verdict): Map<string, string> {
   const why = new Map<string, string>()
   if (v.unfiled.length) why.set('unfiled',
     'Your reply lists things that wait on the user, and it will scroll away: '
-    + `${v.unfiled.map(x => JSON.stringify(x.slice(0, 120))).join('; ')}. Put each on the Tray, `
+    + `${v.unfiled.map(x => quoted(x.slice(0, 120))).join('; ')}. Put each on the Tray, `
     + 'or find the item it already has, with waits: true if you stop for it. A request to push, '
     + 'merge, deploy, delete or spend stays in the chat.')
   if (v.deaf.length) why.set('deaf',
     `You say you wait on ${names(v.deaf.map(i => i.id))}, but not marked waits, so a tick would `
     + 'not wake you. If you stop for it, edit it with waits: true. If not, leave it out: it '
-    + 'stays on the user\'s screen anyway.')
+    + 'stays on the Tray anyway.')
   if (v.stale.length) why.set('stale',
     `The user has already ticked or answered ${names(v.stale)}, so there is nothing left there `
     + 'for them to do. Withdraw it, or if it has to be done again, edit its text to say what is '

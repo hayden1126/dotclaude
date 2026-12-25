@@ -18,9 +18,10 @@ BREAKAGES = {
         '        if not news or f["item"] in busy:',
         '        news = news[-1:]\n        if not news or f["item"] in busy:'),
     "a confirmation settles everything since": (
-        "set {column}=max({column},?) where", "set {column}=max({column},?+99) where"),
+        "max(told,:last), told), heard", "max(told,:last+99), told), heard"),
     "a confirmation is ignored": (
-        "set {column}=max({column},?) where", "set {column}=max({column},?*0) where"),
+        "max(told,:last), told), heard", "told, told), heard"),
+    "a confirmation skips older news that was put back": ("iif(told>=:after,", "iif(1,"),
     "a new session isn't told again of a ticked item": (
         "('tick','answer','handed over'))-1) ", "('tick','answer','handed over'))) "),
     "a needed tick doesn't wake": ("        if need or guide and", "        if guide and"),
@@ -47,9 +48,12 @@ BREAKAGES = {
         "\"and actor<>'Hayden'\"", "\"and what='added'\""),
     "a new session isn't told what the last one left halfway": (
         '        d.execute("update follow set told=min(told,done) where scope=?", (scope,))\n', ""),
-    "a finished turn isn't noted": ('"finished": "done"', '"finished": "told"'),
+    "a finished turn isn't noted": ("max(done,:last), done)", "done, done)"),
     "the undo of a tick it had heard doesn't wake": (
         "    if unheard and acts <=", "    if acts <="),
+    "the undo of a tick a turn died on doesn't wake": (
+        'news[0]["seq"] > f["heard"]', 'news[0]["seq"] > f["done"]'),
+    "a turn that died isn't told again": ("told=min(told,done)\"}[", "told=told\"}["),
     "an undo never wakes": ('"question", "untick"}:', '"question"}:'),
     "the lead's text repeats what a session finished": (
         '        if row["state"] == "open":\n            handled',

@@ -20,6 +20,8 @@ export type Verdict = {
 
 /** The repo's Tray was switched off while the session ran. */
 export class SwitchedOff extends Error {}
+/** The store program didn't answer in time, or couldn't start: the next call would wait as long. */
+export class Stuck extends Error {}
 
 function program($: EngineInterface): string {
   return `${$.plugin.root}/scripts/tray-store`
@@ -41,7 +43,7 @@ export type Me = { at: string; session: string }
 
 export async function callStore($: EngineInterface, me: Me, input: object): Promise<any> {
   const run = await $.process.run([program($), 'op', me.at, me.session],
-    { stdin: JSON.stringify(input), timeoutMs: CALL_LIMIT })
+    { stdin: JSON.stringify(input), timeoutMs: CALL_LIMIT }).catch(err => { throw new Stuck(`${err}`) })
   if (run.exitCode !== 0) throw new Error(`tray-store: ${run.stderr.slice(-300)}`)
   const answer = JSON.parse(run.stdout)
   if (answer.off) throw new SwitchedOff()

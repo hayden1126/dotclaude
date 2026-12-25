@@ -24,7 +24,7 @@ async function isAttended($: EngineInterface): Promise<boolean> {
 /** The tool's answer to Claude, ids as he sees them (T7). */
 function spoken(answer: any): string {
   const named = (x: any) => typeof x.id === 'number' ? { ...x, id: `T${x.id}` } : x
-  return JSON.stringify(answer.items
+  return words.quoted(answer.items
     ? { ...answer, items: answer.items.map(named) } : named(answer))
 }
 

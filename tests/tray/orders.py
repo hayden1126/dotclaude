@@ -3,7 +3,7 @@
   python3 tests/tray/orders.py SECONDS [FIRST_SEED]    # one story per seed, until time is up
 
 A story is 70 events in two repos, a lead and lanes in each, one of them with the same id in both:
-ticks, answers, edits, closes, messages read, landed or dropped, turns ending, sessions restarting,
+ticks, answers, edits, closes, messages read, landed or dropped, turns ending or dying, restarts,
 lanes parked, left and closed. After each event the store has to agree with the books on:
 
  1. Everything Hayden does on an item reaches its lane, in order, with his words. A closed lane's
@@ -11,7 +11,7 @@ lanes parked, left and closed. After each event the store has to agree with the 
  2. No other lane is told anything about it, nor lists it, a different repo's lead least of all.
  3. What he did that no session heard and ended its turn on, and the lane's present session hasn't
     heard, waits for it. An answer, value, problem or question waits as a wake. So does a tick the
-    lane needs, and the undo of a tick a session had ended its turn on.
+    lane needs, and the undo of a tick any session was told of.
  4. An item still ticked or answered is told to each new session, whatever the last one heard.
  5. The lead's text names, in lanes of its repo with nobody there, exactly what he did since the
     lane last changed the item: all of it while the item is ticked or answered, else what no
@@ -42,9 +42,9 @@ HIS = ["tick", "tick", "answer", "answer", "untick", "value", "problem", "questi
 WAKES = ("answer", "value", "problem", "question")
 WORDLESS = {"tick": "ticked it", "untick": "took that back"}
 EVENTS = {"add": 2, "him": 9, "edit": 1, "close": 1, "need": 1, "steal": 1, "read": 3, "land": 3,
-          "drop": 1, "finish": 2, "turn": 6, "restart": 3, "gone": 1, "back": 1, "park": 1,
+          "drop": 1, "finish": 2, "die": 2, "turn": 6, "restart": 3, "gone": 1, "back": 1, "park": 1,
           "unpark": 1, "shut": 1}
-NEEDS_A_SESSION = {"add", "steal", "read", "land", "drop", "finish", "turn", "restart"}
+NEEDS_A_SESSION = {"add", "steal", "read", "land", "drop", "finish", "die", "turn", "restart"}
 
 
 class Broken(AssertionError):
@@ -72,6 +72,7 @@ class Item:
     since: list = field(default_factory=list)   # his acts since a session last changed it
     told: list = field(default_factory=list)    # every line handed over about it
     heard: set = field(default_factory=set)     # numbers of the acts the present session was told
+    ever: set = field(default_factory=set)      # of those any session was told
     ended: set = field(default_factory=set)     # and of those a session ended its turn on
 
 
@@ -201,6 +202,7 @@ class Story:
             item.told.append(line)
             hit = {act.number for act in self.meant_by(item, line) if act.number <= message["at"]}
             item.heard |= hit
+            item.ever |= hit
             new[i] = new.get(i, set()) | hit
         self.unended[lane].append((message["seqs"], new))
 
@@ -220,6 +222,19 @@ class Story:
             self.op(lane, action="finished", seqs=marks)
             for i, numbers in new.items():
                 self.items[i].ended |= numbers
+        self.unended[lane] = []
+
+    def die(self, lane, *_):
+        """The turn breaks off, so all it had heard waits again. A newer message may still be on its
+        way in, or may have been the turn's first."""
+        self.read(lane)
+        if self.random.random() < .5:
+            self.land(lane)
+        for marks, new in self.unended[lane]:
+            self.op(lane, action="again", seqs=marks)
+            for i in new:
+                if self.items[i].lane == lane:
+                    self.items[i].heard &= self.items[i].ended
         self.unended[lane] = []
 
     def turn(self, lane, *_):
@@ -297,8 +312,8 @@ class Story:
             if act.kind == "untick":
                 before = [a for a in item.acts
                           if a.number < act.number and a.kind in ("tick", "answer")][-1:]
-                rule(wakes or not before or before[0].number not in item.ended,
-                     "the undo of something it had heard doesn't wake", i, act, waiting)
+                rule(wakes or not before or before[0].number not in item.ever,
+                     "the undo of something a session had heard doesn't wake", i, act, waiting)
         for state, kind in (("ticked", "tick"), ("answered", "answer")):
             if item.state == state and not any(
                     act.kind == kind and act.number in item.heard for act in item.acts):
