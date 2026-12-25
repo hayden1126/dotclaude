@@ -22,6 +22,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 TRAY = REPO / "skills" / "tray"
@@ -33,6 +34,13 @@ import traystore  # noqa: E402
 
 KEY = "sk-ant-api03-dummy-" + "0" * 40  # approved in the temp HOME; no server ever checks it
 TOOL = "mcp__tray__tray"
+
+
+def no_real_state():
+    """While the cases run, this process has no state dir: a World hands its own to what it starts,
+    and a slip in here fails instead of writing to the real one."""
+    return mock.patch.dict(os.environ, XDG_STATE_HOME="/dev/null/none")
+
 
 TIMING = """export const SETTLE = 6_000
 export const IDLE_GRACE = 5_000

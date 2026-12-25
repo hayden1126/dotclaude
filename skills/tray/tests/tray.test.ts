@@ -204,26 +204,6 @@ test('after a call that hangs, the store is left alone for 30 seconds', async ($
   expect(seen.asked.length).toBeGreaterThan(1)
 })
 
-test('a store that fails while he clears the chat: the old news isn\'t finished in the new one', async ($, on) => {
-  const store = newsStore()
-  let fail = () => {}
-  const seen = engine(on, { store: { ...store,
-    again: () => new Promise<Error>(done => { fail = () => done(new Error('slow')) }) as any } })
-  on('session.load', () => ({ id: 'cleared' }) as any)
-  await start($)
-  await $.prompt.submit({ text: 'hello', ...TYPED })
-  await request($, seen, `hello ${seen.entered[0]!.context[0]}`)
-  await complete($, 'error')
-  await seen.clock.advance(60_000)  // told again, and that call hangs
-  seen.request = ''
-  await ($ as any).session.load({ reason: 'clear' })
-  fail()
-  await seen.clock.settle()
-  await $.prompt.submit({ text: 'new', ...TYPED })
-  await complete($, 'answer')
-  expect(asked(seen, 'finished')).toEqual([])
-})
-
 test('a long list is cut, and says how to see the rest', async ($, on) => {
   const items = [...Array(400).keys()].map(id => ({ id, scope: 'lane-a', kind: 'step', state: 'open',
     rev: 1, title: 't'.repeat(120), answer: null, he_said: [] }))

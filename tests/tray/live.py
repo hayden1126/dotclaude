@@ -14,12 +14,20 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 
-from rig import REFUSE, Session, World, bash, call, hold, say, traystore
+from rig import REFUSE, Session, World, bash, call, hold, lanelib, no_real_state, say, traystore
 
 JOBS = 6
 CASES = {}
 NOBODY = "Nobody is in these lanes"
 OPEN = "Open on the Tray"
+PARK = """import sys
+sys.path.insert(0, sys.argv[1])
+import lanelib
+repo = lanelib.Repo(*sys.argv[2:4])
+lane = lanelib.read_record(repo, sys.argv[4])
+lanelib.write_json(repo.parked_path(lane["id"]), {
+    "lane": lane["id"], "created": lane["created"], "path": lane["path"],
+    "parked": lanelib.now_iso()})"""
 
 
 def case(f):
@@ -499,6 +507,30 @@ def cleared_as_it_fails(world, check):
 
 
 @case
+def cleared_as_it_hangs(world, check):
+    """He clears a dead turn's conversation while the store is being asked to tell its news again,
+    and that call fails after the clear: the next conversation's first answer doesn't finish it."""
+    s = world.session()
+    item = s.file(kind="step", title="HALF", waits=True)
+    s.start().reads().play("hello")
+    s.script.replies = [REFUSE] * 4
+    before = len(s.requests)
+    s.he("tick", item)
+    s.wait(lambda: len(s.requests) >= before + 4 and s.requests[-1].done, 12, "the dead turn")
+    (s.ctl / "hang").touch()
+    s.wait(lambda: s.calls("op", "again"), 8, "the call that hangs")
+    s.type("/clear")
+    time.sleep(3.3)  # that call is given up on, after CALL_LIMIT
+    (s.ctl / "hang").unlink()
+    before = len(s.requests)
+    s.play("new", [say("OK-new", 4.5)])  # its end finds the store in use again, after STORE_AGAIN
+    check("the clear came first", "OK-hello" not in s.requests[before].text)
+    s.wait(lambda: any('"HALF": Hayden ticked it' in r.text for r in s.requests[before:]), 12,
+           "the tick in the new conversation")
+    check("it is told in the new conversation too", True)
+
+
+@case
 def dead_turn(world, check):
     """A turn that dies on an API error is told again, three times at most."""
     s = world.session()
@@ -833,7 +865,10 @@ def nobody_there(world, check):
     lead = world.session("lead")
     lane = world.session("lane-x")
     item, asked = lane.file(kind="step", title="LONELY"), lane.file(kind="question", title="ASKED")
-    park(lane)
+    away = world.session("lane-y")
+    leave(lane)
+    leave(away, parked=False)
+    away.he("tick", away.file(kind="step", title="RESTARTING"))
     lead.start().reads().play("one")
     check("nothing done yet: no text", not lead.seen(NOBODY))
     before = len(lead.requests)
@@ -845,6 +880,7 @@ def nobody_there(world, check):
     now = lead.requests[-1].text
     check("its next turn names the item, with the tick and what he said is wrong",
           '"LONELY": Hayden ticked it' in now and '"half ran"' in now, now[-400:])
+    check("a lane whose session just went, and that isn't parked, is left out", "RESTARTING" not in now)
     lead.play("three")
     check("not repeated while nothing changes", lead.count(NOBODY) == 1)
     lead.type("/clear")
@@ -872,7 +908,7 @@ def after_a_clear(world, check):
     lead, lane = world.session("lead"), world.session("lane-x")
     item = lane.file(kind="step", title="LONELY")
     first, second = (lead.file(kind="question", title=t) for t in ("FIRST", "SECOND"))
-    park(lane)
+    leave(lane)
     lead.start().reads().play("one")
     lead.he("tick", item)
     lead.type("/clear")
@@ -884,13 +920,14 @@ def after_a_clear(world, check):
           lead.count(NOBODY) == 1 and "LONELY" in lead.requests[-1].text, lead.requests[-1].text[-900:])
 
 
-def park(s: Session):
-    """The flag `lane park` writes for a lane."""
-    repo = traystore.lanelib().Repo(str(s.main_checkout), s.at.common)
-    record = traystore.lanelib().read_record(repo, s.lane)
-    traystore.lanelib().write_json(repo.parked_path(s.lane), {
-        "lane": s.lane, "created": record["created"], "path": record["path"],
-        "parked": traystore.lanelib().now_iso()})
+def leave(s: Session, parked: bool = True):
+    """The lane as a session that went a minute ago leaves it, so not long enough to count as empty
+    unless it is parked: with the flag `lane park` writes, or without."""
+    with s.store() as d, d:
+        d.execute("insert into reader values(?, 'gone', ?)", (s.scope, traystore.now() - 60))
+    if parked:
+        subprocess.run([sys.executable, "-c", PARK, os.path.dirname(lanelib.__file__),
+                        str(s.main_checkout), s.at.common, s.lane], env=s.world.env, check=True)
 
 
 @case
@@ -1059,7 +1096,7 @@ def main(names: list[str]) -> int:
     if unknown := [n for n in names if n not in CASES]:
         sys.exit(f"no such case: {', '.join(unknown)}. There are: {', '.join(CASES)}")
     failed = total = 0
-    with ThreadPoolExecutor(JOBS) as pool:
+    with no_real_state(), ThreadPoolExecutor(JOBS) as pool:
         for checks in pool.map(run, names or CASES):
             for what, ok, why in checks:
                 total, failed = total + 1, failed + (not ok)

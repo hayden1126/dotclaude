@@ -6,7 +6,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 import live
-from rig import lanelib
+from rig import lanelib, no_real_state
 
 
 class Live(unittest.TestCase):
@@ -16,7 +16,7 @@ class Live(unittest.TestCase):
         for program in ("tmux", "claude"):
             if shutil.which(program) is None:
                 self.skipTest(f"{program} is not installed")
-        with ThreadPoolExecutor(live.JOBS) as pool:
+        with no_real_state(), ThreadPoolExecutor(live.JOBS) as pool:
             for checks in pool.map(live.run, live.CASES):
                 for what, ok, why in checks:
                     with self.subTest(what):
