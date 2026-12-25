@@ -367,11 +367,11 @@ export async function turnEnded($: EngineInterface, reason: string, isAborted: b
   broke()
   session.hushed = isAborted
   if (isAborted) stoppedBy($, 'esc')
-  else if (reason !== 'error') return
-  else if (seqsOf(session.heard).length && session.tellings < timing.TELL_AGAIN.length)
-    // Nothing else would start a turn: he sees a ticked item, and the session has stopped.
+  if (isAborted || reason !== 'error') return
+  stoppedBy($, 'error')
+  if (seqsOf(session.heard).length && session.tellings < timing.TELL_AGAIN.length)
+    // What is urgent of it starts a turn again. Nothing else would.
     $.clock.after(timing.TELL_AGAIN[session.tellings++]!, () => void tellAgain($))
-  else stoppedBy($, 'error')
 }
 
 function stoppedBy($: EngineInterface, how: Stopped) {

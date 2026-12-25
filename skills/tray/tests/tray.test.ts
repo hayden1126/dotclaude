@@ -632,19 +632,17 @@ test('a call that broke off may have been taken: the next turn takes it back too
   expect(stops(seen)).toEqual(['esc', 'no'])
 })
 
-test('an API error is told once nothing starts the turn again', async ($, on) => {
+test('an API error is told at once, also when the turn will be tried again', async ($, on) => {
   const seen = engine(on, { store: newsStore() })
   await start($)
   await $.prompt.submit({ text: 'hello', ...TYPED })
   await request($, seen, `hello ${seen.entered[0]!.context[0]}`)
-  for (let n = 0; n < 3; n++) {
-    await complete($, 'error')
-    await seen.clock.settle()
-    expect(stops(seen)).toEqual([])
-  }
   await complete($, 'error')
   await seen.clock.settle()
   expect(stops(seen)).toEqual(['error'])
+  await turn($)
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['error', 'no'])
 })
 
 test('an API error in a turn with nothing of his is told at once', async ($, on) => {
