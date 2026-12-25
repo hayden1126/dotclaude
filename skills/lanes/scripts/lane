@@ -118,7 +118,8 @@ counts too, lanelib.kept_flag) or that has an unclosed `<!--` or a stray `-->` (
 either anyway), and, when there is something to end, a failing `handoff-check --closing`.
 A close refused after a signal, or one that couldn't record its proof (nothing signalled), leaves
 the lane `closing`, which `open` refuses: rerun `done`, which keeps the pane shells the first run
-proved. With nothing to end, a refused close leaves the lane as it was.
+proved. With nothing to end, a refused close leaves the lane as it was. Before the archive, the
+lane's Tray items go to the lead (tray_to_lead; `handover` does the same).
 
 `park` ends a finished lane's sessions as `done` does, from the main checkout only, and keeps
 its worktree, branch, record and claims. Its flag lives beside the config
@@ -177,6 +178,8 @@ from lanelib import Repo, git, lock, now_iso, shown, write_json  # noqa: E402
 TEMPLATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..",
                         "templates", "LANE.md")
 HOOKS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "hooks")
+TRAY_SCRIPTS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "tray",
+                            "scripts")
 INSTALL_STATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..",
                              "install-state.py")
 STATUS = re.compile(r"[a-z][a-z_-]{0,19}")  # a session file's status word
@@ -7722,11 +7725,34 @@ def close_lane(args) -> None:
             end_lane(repo, lane, path, hits)  # its final look only
         sweep_open_sessions(path)
     outside_serves(repo, args.id, path)  # again: one may have left the lane meanwhile
+    tray_to_lead(repo, args.id, "done", args.abandon)
     archive = close_record(repo, lane, path, state, how, present, heads.get(path))
     closed_cleanup(repo, args.id, path, finishing_fd is not None)
     say(f"lane {args.id} closed ({how}); archived to {archive}")
     delete_branches(repo, branches)
     orphaned_rules(args.id, path)
+
+
+def tray_to_lead(repo: Repo, lane_id: str, verb: str, abandon: bool = False) -> None:
+    """Hand the lane's Tray items, and what Hayden did there that no session heard, to the lead.
+    Called once the lane's sessions have ended, since a live one could still file, and before its
+    record is archived, so that a failure leaves a lane to rerun verb on. Items filed before the
+    Tray was switched off move too, but with it off a failure only warns: nobody is told anything
+    then, and a repo that never used it must not be held up by it. With no store, nothing runs."""
+    try:
+        if TRAY_SCRIPTS not in sys.path:
+            sys.path.insert(0, TRAY_SCRIPTS)
+        moved = importlib.import_module("traystore").hand_over(repo.key, lane_id)
+    except Exception as e:  # a full disk, a locked store, one a newer dotclaude wrote
+        said = f"lane {lane_id}'s Tray items could not go to the lead ({type(e).__name__}: {e})"
+        if abandon or repo.config().get("tray") is not True:
+            warn(shown(f"{said}: they stay in the store, under a lane that is gone"))
+            return
+        way_out = " (--abandon closes it anyway)" if verb == "done" else ""
+        raise LaneError(shown(f"{said}, so its record was not archived and its worktree not "
+                              f"removed: rerun `lane {verb} {lane_id}`{way_out}"))
+    if moved:
+        say(f"{moved} open Tray item{'' if moved == 1 else 's'} of lane {lane_id} went to the lead")
 
 
 def closed_cleanup(repo: Repo, lane_id: str, path: str, marked: bool) -> None:
@@ -8606,10 +8632,12 @@ def hand_over(args) -> None:
 
 def hand_over_close(repo: Repo, lane: dict, path: str, heads: dict[str, tuple[str, str]],
                     branch: str, present: bool, marked: bool) -> None:
-    """hand_over's end, past its gates and signals: archive the record as handed-over and remove
-    the worktree (close_record), drop what closed_cleanup drops, and tell the receiver how to
-    take the branch, which is kept."""
+    """hand_over's end, past its gates and signals: give the lane's Tray items to the lead (the
+    receiver's machine has a store of its own), archive the record as handed-over and remove the
+    worktree (close_record), drop what closed_cleanup drops, and tell the receiver how to take the
+    branch, which is kept."""
     lane_id = lane["id"]
+    tray_to_lead(repo, lane_id, "handover")
     archive = close_record(repo, lane, path, "handed-over", "handover", present, heads.get(path),
                            "handover", branch)
     closed_cleanup(repo, lane_id, path, marked)
