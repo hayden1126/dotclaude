@@ -64,7 +64,27 @@ class Keys(unittest.TestCase):
         self.assertEqual(keys.feed(b"\x1b["), [])
         self.assertEqual(keys.late(), [])  # the start of something that never came
         self.assertEqual(keys.feed(b"a"), [Text("a")])
-        self.assertEqual(keys.feed(b"\x1bv"), [Key("esc"), Text("v")])
+
+    def test_alt_with_a_key_is_nothing(self):
+        """Not an Esc and the key: from a text he writes, that would end it and use the key on the
+        item. Word by word on a Mac, and a Shift+Enter, come like this."""
+        keys = trayterm.Keys()
+        for data in (b"\x1bb", b"\x1b\x7f", b"\x1b\r", b"\x1b ", "\x1bö".encode(), b"\x1b\x1b[A",
+                     b"\x1b\x1bOD"):
+            with self.subTest(data=data):
+                self.assertEqual(keys.feed(data + b"z"), [Text("z")])
+                for cut in range(2, len(data)):
+                    self.assertEqual(keys.feed(data[:cut]), [])
+                    self.assertEqual(keys.feed(data[cut:] + b"z"), [Text("z")])
+
+    def test_an_esc_goes_before_what_is_no_key(self):
+        for data, want in ((b"\x1b[<0;1;1M", Mouse("press", 0, 0)), (b"\x1b[O", Key("blur")),
+                           (b"\x1b[200~x\x1b[201~", Text("x", is_paste=True))):
+            with self.subTest(data=data):
+                self.assertEqual(trayterm.Keys().feed(b"\x1b" + data), [Key("esc"), want])
+        keys = trayterm.Keys()
+        self.assertEqual(keys.feed(b"\x1b\x1b") + keys.late(), [Key("esc")] * 2)
+        self.assertEqual(keys.feed(b"\x1b\x1b\x1b") + keys.late(), [Key("esc")] * 3)
 
     def test_a_paste_that_pauses_stays_one_paste(self):
         keys = trayterm.Keys()
@@ -93,7 +113,8 @@ class TheScreen(unittest.TestCase):
     def test_it_draws_only_what_changed(self):
         screen = self.screen()
         screen.draw(["a", "b"])
-        self.assertIn(b"\x1b[Ha\x1b[0m\x1b[K\r\nb", self.sent)
+        for row in (b"\x1b[1;1H\x1b[0m\x1b[Ka", b"\x1b[2;1H\x1b[0m\x1b[Kb"):
+            self.assertIn(row, self.sent)
         self.sent = b""
         screen.draw(["a", "b"])
         self.assertEqual(self.sent, b"")
@@ -119,7 +140,9 @@ class TheScreen(unittest.TestCase):
         self.assertEqual(trayterm.safe("a\n\tb", keep="\n\t"), "a\n\tb")
 
     def test_wide_and_combining_characters(self):
-        self.assertEqual([trayterm.width(t) for t in ("abc", "你好", "e\u0301", "")], [3, 4, 1, 0])
+        for text, want in (("abc", 3), ("你好", 4), ("e\u0301", 1), ("", 0), ("✍☝🏋", 6), ("㉈䷀", 4),
+                           ("\u1112\u1161", 2), ("⚠✓", 2)):
+            self.assertEqual(trayterm.width(text), want, text)
 
 
 class Files(unittest.TestCase):

@@ -17,9 +17,10 @@ COPY_MAX = 12_000  # bytes. mosh cuts a copy at 16,384 encoded characters and sa
 COPY_GAP = 0.4     # seconds from the blank copy to the real one: mosh drops one equal to the last
 ESC_WAIT = 0.05    # seconds after which an Esc is the key, not the start of a sequence
 PASTE_MAX = 200_000  # bytes of one paste that are kept
-# Alternate screen; mouse with motion, in SGR form; focus events; bracketed paste; no cursor.
-ON = b"\x1b[?1049h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?25l"
-OFF = b"\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l"
+# Alternate screen; mouse with motion, in SGR form; focus events; bracketed paste; no cursor; and
+# no new row at the end of one, so a character wider than cell() says moves no other row.
+ON = b"\x1b[?1049h\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?25l\x1b[?7l"
+OFF = b"\x1b[?7h\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l"
 
 PASTE_ON, PASTE_OFF = b"\x1b[200~", b"\x1b[201~"
 MOUSE = re.compile(rb"\x1b\[<(\d{1,6});(\d{1,6});(\d{1,6})([Mm])")
@@ -30,6 +31,10 @@ NAMES = {b"\x1b[A": "up", b"\x1b[B": "down", b"\x1b[C": "right", b"\x1b[D": "lef
          b"\x1b[H": "home", b"\x1b[F": "end", b"\x1b[1~": "home", b"\x1b[4~": "end",
          b"\x1b[5~": "page up", b"\x1b[6~": "page down", b"\x1b[3~": "delete",
          b"\x1b[Z": "back tab", b"\x1b[I": "focus", b"\x1b[O": "blur"}
+# Where tmux 3.7c counts differently than Unicode's tables: measured over all that prints below
+# U+20000. The first kind takes two cells, the second none.
+WIDER = frozenset("☝⛹✌✍🏋🏌🕴🕵🖐").union(map(chr, [*range(0x3248, 0x3250), *range(0x4dc0, 0x4e00)]))
+JOINED = frozenset(map(chr, [*range(0x1160, 0x1200), *range(0xd7b0, 0xd7fc), 0x3164]))
 CONTROLS = {b"\r": "enter", b"\n": "enter", b"\t": "tab", b"\x7f": "backspace", b"\x08": "backspace"}
 
 
@@ -59,9 +64,9 @@ def safe(text: str, keep: str = "") -> str:
 @functools.cache
 def cell(c: str) -> int:
     """How many cells one character takes."""
-    if unicodedata.category(c) in ("Mn", "Me"):
+    if unicodedata.category(c) in ("Mn", "Me") or c in JOINED:
         return 0
-    return 2 if unicodedata.east_asian_width(c) in "WF" else 1
+    return 2 if c in WIDER or unicodedata.east_asian_width(c) in "WF" else 1
 
 
 def width(text: str) -> int:
@@ -97,8 +102,9 @@ class Keys:
         """The time for the rest of a sequence is over."""
         if self.pasting is not None or not self.rest:
             return []
-        lone, self.rest = self.rest == b"\x1b", b""
-        return [Key("esc")] if lone else []
+        escs = 0 if self.rest.strip(b"\x1b") else len(self.rest)
+        self.rest = b""
+        return [Key("esc")] * escs
 
     def paste(self, out: list) -> bool:
         body, end, after = self.rest.partition(PASTE_OFF)
@@ -115,6 +121,10 @@ class Keys:
         return bool(end)
 
     def sequence(self, out: list) -> bool:
+        """What begins with an Esc. Alt with a key arrives as an Esc and the key, and does nothing:
+        as an Esc it would end the text he writes, and the key would act on the item."""
+        if self.rest[1:2] == b"\x1b":
+            return self.second_esc(out)
         if m := MOUSE.match(self.rest):
             self.mouse(out, int(m[1]), int(m[2]) - 1, int(m[3]) - 1, m[4] == b"M")
         elif m := SEQUENCE.match(self.rest):
@@ -122,11 +132,26 @@ class Keys:
                 out.append(Key(NAMES[m[0]]))
         elif UNFINISHED.match(self.rest):
             return False
-        else:  # Alt with a key, or Esc and then a key at once
-            self.rest = self.rest[1:]
-            out.append(Key("esc"))
+        else:
+            first = self.rest[1]
+            size = 1 + (1 if first < 0xc0 else 2 if first < 0xe0 else 3 if first < 0xf0 else 4)
+            if len(self.rest) < size:
+                return False
+            self.rest = self.rest[size:]
             return True
         self.rest = self.rest[m.end():]
+        return True
+
+    def second_esc(self, out: list) -> bool:
+        """Two in a row: Alt with an arrow or the like, or else the first is the key."""
+        m = SEQUENCE.match(self.rest, 1)
+        if not m and UNFINISHED.match(self.rest, 1):
+            return False
+        if m and NAMES.get(m[0], "focus") not in ("focus", "blur"):
+            self.rest = self.rest[m.end():]
+        else:
+            self.rest = self.rest[1:]
+            out.append(Key("esc"))
         return True
 
     def mouse(self, out: list, button: int, x: int, y: int, is_down: bool) -> None:
@@ -182,13 +207,13 @@ class Screen:
         return size.columns, size.lines
 
     def draw(self, rows: list[str]) -> None:
-        """These rows from the top, each already cut to the width, with only colours in it besides
-        safe() text. In one go, so nothing is seen half drawn."""
+        """These rows from the top, one for each the pane has and already cut to its width, with only
+        colours in them besides safe() text. In one go, so nothing is seen half drawn."""
         if rows == self.drawn:
             return
         self.drawn = list(rows)
-        body = "\r\n".join(row + "\x1b[0m\x1b[K" for row in rows)
-        self.write(f"\x1b[?2026h\x1b[H{body}\x1b[J\x1b[?2026l".encode())
+        body = "".join(f"\x1b[{n};1H\x1b[0m\x1b[K{row}" for n, row in enumerate(rows, 1))
+        self.write(f"\x1b[?2026h{body}\x1b[0m\x1b[?2026l".encode())
 
     def again(self) -> None:
         """What is on the screen is no longer known, as after a resize."""

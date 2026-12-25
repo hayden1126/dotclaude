@@ -235,11 +235,13 @@ class Clicks(Drawn):
         early, late = item(8, "Early", state="ticked"), item(2, "Late", state="answered", answer="y")
         late["seq"] = 99
         self.draw(board(early, late))
-        self.assertEqual(self.click("↶"),
-                         [("item", "untick", 2, 1), ("draft", 2, "y"), ("leave",)])
-        early["draft"] = "z"
+        self.assertEqual(self.click("↶"), [("item", "untick", 2, 1), ("leave",)])
+        self.assertNotIn("not sent", "\n".join(self.text))  # the store may refuse it
+        self.assertEqual(self.view.saved("remove", 2), [])
+        self.assertEqual(self.view.saved("untick", 2), [("draft", 2, "y")])
         self.draw(board({**late, "draft": "newer"}))
-        self.assertEqual(self.click("↶"), [("item", "untick", 2, 1), ("leave",)])  # it stays his
+        self.view.drafts.clear()
+        self.assertEqual(self.view.saved("untick", 2), [])  # it stays his
         self.draw(board(early, late))
         self.click("2 done")
         self.assertIn("✓ Late · y", "\n".join(self.text))
@@ -393,6 +395,20 @@ class Keys(Drawn):
         self.press("esc")
         self.assertIsNone(self.view.selected)
 
+    def test_a_key_pressed_twice_or_held_acts_on_one_item(self):
+        shown = board(*(item(n) for n in range(1, 9)))
+        for key, do in ((" ", "tick"), ("x", "remove")):
+            with self.subTest(key=key):
+                self.draw(shown)
+                self.press("esc", "down")
+                self.assertEqual(self.press(key), [("item", do, 1, 1)])
+                for _ in range(20):  # over 2 seconds, also with the item gone from the screen
+                    self.time += 0.1 - 1
+                    self.assertEqual(self.press(key), [])
+                self.time += trayview.STILL
+                self.assertEqual(self.press(key), [("item", do, 2, 1)])
+                self.time += trayview.STILL
+
     def test_u_takes_the_last_one_back_or_the_one_he_is_on(self):
         self.draw(board(item(1), item(2, state="ticked"), item(3, state="ticked"),
                         closed=[item(4, state="closed", reason="done")]))
@@ -417,8 +433,12 @@ class Keys(Drawn):
         self.press("down", "a")
         self.draw(shown, (3, 40))
         self.assertIsNone(self.view.field)  # what he had typed is a draft
+        self.assertEqual(self.press("m"), [("draft", 1, "m")])  # and the rest of it goes there too
         self.draw(shown, (52, 40))
+        self.press("esc")
+        self.assertIsNone(self.view.selected)
         self.press("down", "a")
+        self.assertEqual(self.view.field, 1)
         self.draw(shown, (52, 4))
         self.assertIsNone(self.view.field)
         full = board(*(item(n) for n in range(9)), *(item(n, kind="note") for n in range(10, 19)),
@@ -507,8 +527,26 @@ class Typing(Drawn):
                 self.type(" mwx uh")
                 self.assertIn(" mwx uh", "\n".join(self.text))
                 self.assertIn("Enter sends · Esc keeps it for later", "\n".join(self.text))
-                self.assertEqual(self.press("enter"), [("item", do, 1, 1, "mwx uh")])
+                self.assertEqual(self.press("enter"), 
+                                 [("item", do, 1, 1, "mwx uh"), ("leave",)])
                 self.assertIsNone(self.view.field)
+
+    def test_after_a_note_begun_with_a_click_the_next_words_are_claudes(self):
+        for end, want in (("enter", [("item", "note", 1, 1, "hi"), ("leave",)]), ("esc", [])):
+            with self.subTest(end=end):
+                self.view.drafts, self.view.opened = {}, {("open", 1)}
+                self.draw(board(item(1), item(2)))
+                self.click("Write the session")
+                self.type("hi")
+                self.assertEqual(self.press(end), want)
+                self.assertEqual(self.press(" ", "x", "a", "c"), [])
+        self.click("hi")
+        self.press("home", "delete", "delete")
+        self.assertEqual(self.press("enter"), [("draft", 1, ""), ("leave",)])
+        self.press("down", "a")
+        self.type("hi")
+        self.assertEqual(self.press("enter"), [("item", "note", 1, 1, "hi")])
+        self.assertEqual(self.view.selected, ("open", 1))  # begun with a key, he goes on with keys
 
     def test_each_change_is_to_be_kept(self):
         self.draw(board(item(1)))
@@ -599,9 +637,34 @@ class Typing(Drawn):
         self.assertIsNone(self.view.field)
         self.assertIn("closed while you wrote", text)
         self.assertIn("1 recently closed · 1 not sent", text)
+        for text in ("h", "m", " x\n"):  # he hasn't seen it yet, and goes on
+            self.assertEqual([a for a, *_ in self.view.on(Text(text, is_paste="\n" in text))],
+                             ["draft"])
+            text = self.draw(gone)
+        self.press("backspace", "backspace", "backspace", "backspace", "backspace")
+        self.assertIn("closed while you wrote", text)
+        self.assertIn("Esc stop writing", text)
+        self.press("enter")
+        self.assertEqual(self.press("x", " "), [])
         self.click("recently closed")
         self.assertIn("not sent: wait, no", "\n".join(self.text))
         self.assertEqual(self.click(" copy "), [("text", "wait, no", ("copy draft", 1)), ("leave",)])
+
+    def test_words_for_an_item_that_is_gone_wait_for_it(self):
+        """As one its lane closed and handed to the lead: the board no longer has it."""
+        self.draw(board(item(1)))
+        self.press("down", "a")
+        self.type("one")
+        self.draw(board())
+        self.assertEqual(self.press("m"), [("draft", 1, "onem")])
+        self.assertEqual(self.press("s"), [("draft", 1, "onems")])
+        for end in (lambda: self.view.on(Key("blur")), lambda: self.click("Nothing for you")):
+            self.draw(board(item(1)))
+            self.press("esc", "down", "a")
+            self.draw(board())
+            self.assertEqual([a for a, *_ in self.press("m")], ["draft"])
+            end()
+            self.assertEqual(self.press("m"), [("small",)])
 
     def test_a_click_elsewhere_ends_the_typing_and_keeps_the_text(self):
         self.draw(board(item(1), item(2, "Two")))

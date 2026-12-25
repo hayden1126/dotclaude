@@ -69,7 +69,7 @@ def open_pane(at: str) -> int:
     claude = os.environ.get("TMUX_PANE", "")
     if not (traystore.pane_here() and PANE_ID.fullmatch(claude)):
         return NO_TMUX
-    fields = "#{pane_id}\t#{window_width}\t#{@tray_of}"
+    fields = "#{pane_id}\t#{window_width}\t#{window_zoomed_flag}\t#{@tray_of}"
     try:
         panes = [line.split("\t") for line in
                  tmux("list-panes", "-t", claude, "-F", fields).splitlines()]
@@ -82,14 +82,16 @@ def open_pane(at: str) -> int:
         if name in os.environ:
             start += ["-e", f"{name}={os.environ[name]}"]
     start += [SELF, "draw", at, claude]
-    was = next((pane for pane, _, beside in panes if beside == claude), None)
+    was = next((pane for pane, *_, beside in panes if beside == claude), None)
     if was and is_heard(traystore.At.read(at).scope, traystore.pane_here(claude)):
         return 0
     if was:
         tmux("respawn-pane", "-k", "-t", was, *start)
     else:
         width = STRIP if int(panes[0][1]) < NARROW else WIDTHS[0]
-        tmux("split-window", "-h", "-d", "-l", str(width), "-t", claude, *start)
+        # A zoomed pane of his stays zoomed, with the Tray behind it. In any other window -Z would zoom.
+        zoom = ["-Z"] if panes[0][2] == "1" else []
+        tmux("split-window", "-h", "-d", *zoom, "-l", str(width), "-t", claude, *start)
     return 0
 
 
@@ -191,14 +193,13 @@ class Pane:
         self.name, self.beside = place_name(me, os.getpid()), traystore.pane_here(claude)
         self.switch = traystore.Switch(at.config)
         self.keys = trayterm.Keys()
-        self.settings = settings()
-        self.view = trayview.View(self.settings)
+        self.view = trayview.View(settings())
         self.wish, self.width = None, WIDTHS[0]  # the size he asked for, and how wide open is
         self.was = None         # whether the window was narrow and the Tray had items
-        self.is_strip = False
         self.board, self.stamp = None, None
         self.place: Place | None = None
         self.copied: dict = {}  # what its own pane has of Claude's
+        self.coming: int | None = None  # the width tmux was asked for, until the terminal has it
         self.fitted = None      # the window's width and the Tray's, when it was last fitted
         self.shown = None       # as last told to the store
         self.beat = self.asked = self.read = float("-inf")
@@ -240,7 +241,6 @@ class Pane:
         has_items = self.view.has_items(self.board)
         self.keep_wish((self.place.window_width < NARROW, has_items))
         width, shown = plan(self.place, self.wish, self.width, has_items)
-        self.is_strip = width == STRIP
         self.fit(width)
         if (is_due or shown != self.shown) and not self.tell(shown):
             return "a newer Tray took over"
@@ -321,6 +321,7 @@ class Pane:
         self.fitted = want
         with contextlib.suppress(TmuxFailed):
             tmux("resize-pane", "-t", self.me, "-x", str(width))
+            self.coming = width
 
     # ---- what he does
     def on(self, event) -> bool:
@@ -334,7 +335,10 @@ class Pane:
         return bool(acts)
 
     def do_small(self) -> None:
-        self.wish = "open" if self.is_strip else "strip"
+        """The other of the two sizes, by what he sees: he may have dragged it."""
+        columns = self.coming or self.screen.size()[0]
+        self.wish = "open" if columns < trayview.SMALL else "strip"
+        self.fitted = None
 
     def do_width(self) -> None:
         self.width = WIDTHS[(WIDTHS.index(self.width) + 1) % len(WIDTHS)]
@@ -348,7 +352,8 @@ class Pane:
         except sqlite3.Error as e:
             self.view.said(item, f"Not saved, try again ({e})")
         else:
-            self.view.saved(do, item)
+            for _, *words in self.view.saved(do, item):
+                self.do_draft(*words)
         self.stamp = None  # its own writes don't show in data_version
 
     def do_opened(self, item: int, rev: int) -> None:
@@ -377,7 +382,7 @@ class Pane:
             try:
                 file = trayfile.read(path, folders)
             except trayfile.TooLong:
-                return self.too_long(number, "", trayfile.copy_command(path, self.settings.host), True)
+                return self.too_long(number, "", trayfile.copy_command(path, settings().host), True)
             except trayfile.NotShown:
                 text = path
             else:
@@ -390,7 +395,7 @@ class Pane:
                     return self.view.said(number, "its file is empty, so nothing was copied.")
                 if not trayterm.fits(text):
                     return self.too_long(number, text, trayfile.copy_command(
-                        path, self.settings.host), True)
+                        path, settings().host), True)
         self.do_text(text, ("copy", number))
 
     def too_long(self, number: int, text: str, command: str | None, is_file: bool) -> None:
@@ -435,6 +440,7 @@ class Pane:
                 if set(os.read(woken, 1024)) - {signal.SIGWINCH}:
                     return "told to end"
                 self.asked = float("-inf")
+                self.coming = None
                 self.screen.again()
             if self.screen.fd_in in ready:
                 data = os.read(self.screen.fd_in, 65536)

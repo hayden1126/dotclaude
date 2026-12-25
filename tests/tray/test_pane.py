@@ -16,6 +16,7 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "skills/tray/scripts"
 sys.path.insert(0, str(SCRIPTS))
 import traypane  # noqa: E402
 import traystore  # noqa: E402
+import trayterm  # noqa: E402
 import trayview  # noqa: E402
 
 TRAY_PANE = str(SCRIPTS / "tray-pane")
@@ -228,7 +229,6 @@ class InTmux(unittest.TestCase):
         self.file("Outside", body={"file": "/etc/hostname"})
         config = Path(self.tmp, "config/dotclaude")
         config.mkdir(parents=True)
-        (config / "tray.toml").write_text('host = "pc"\n')
         self.env["XDG_CONFIG_HOME"] = str(config.parent)
         tray = self.tray("Two")
         self.see(tray, "Outside")
@@ -242,7 +242,9 @@ class InTmux(unittest.TestCase):
         self.click(tray, "copy", 1)  # the first one says copied
         self.wait(lambda: self.clipboard() == "/etc/hostname", "its path")
         self.click(tray, "copy", 1)
-        self.see(tray, "too long to copy")
+        self.see(tray, "With host in")
+        (config / "tray.toml").write_text('host = "pc"\n')  # as it says, and then again
+        self.click(tray, " copy ", 2)  # after the message's own and the first item's
         self.click(tray, "copy the command")
         self.wait(lambda: self.clipboard() == f"ssh pc cat {long} | pbcopy", "the command")
         long.write_text("short now\n")
@@ -384,6 +386,65 @@ class InTmux(unittest.TestCase):
         self.tmux("resize-pane", "-Z", "-t", self.claude)
         self.wait(lambda: self.shows() == "open", "not seen again")
         self.assertEqual(self.trays(), {tray: 52})
+
+    def test_opening_it_leaves_his_zoom_alone(self):
+        self.tmux("split-window", "-d", "-t", self.claude, "sleep", "600")
+        self.tmux("resize-pane", "-Z", "-t", self.claude)
+        self.file("x")
+        self.assertEqual(self.open().returncode, 0)
+        self.wait(lambda: self.shows() == "strip", "never up")
+        self.assertEqual(self.show("#{window_zoomed_flag} #{pane_active}"), "1 1")
+        self.tmux("resize-pane", "-Z", "-t", self.claude)
+        self.wait(lambda: self.shows() == "open" and list(self.trays().values()) == [52], "not open")
+
+    def test_the_size_button_goes_by_what_he_sees(self):
+        """After he dragged the border, too."""
+        tray = self.tray("x")
+        for dragged, want in ((15, 52), (3, 52)):
+            self.tmux("resize-pane", "-t", tray, "-x", str(dragged))
+            self.wait(lambda: self.trays() == {tray: dragged}, "not dragged")
+            time.sleep(1)
+            self.keys(tray, "m")
+            self.wait(lambda: self.trays() == {tray: want}, (dragged, want))
+        self.keys(tray, "m")
+        self.wait(lambda: self.trays() == {tray: 3}, "not a strip")
+        self.tmux("resize-pane", "-t", tray, "-x", "40")
+        time.sleep(1)  # tmux passes a new size on a moment later
+        self.see(tray, "For you")
+        self.keys(tray, "m")
+        self.wait(lambda: self.trays() == {tray: 3}, "it grew")
+
+    def test_an_undo_that_is_refused_leaves_no_unsent_words(self):
+        item = self.file("Pick", kind="waiting")
+        traystore.hayden(self.d, KEY, {"do": "answer", "id": item, "rev": 1, "text": "Tabs"})
+        pane = traypane.Pane(self.d, self.at, "%9", self.claude, mock.Mock())
+        pane.board = traystore.board(self.d, self.at)
+        pane.view.rows(pane.board, 52, 30)
+        drafts = lambda: [tuple(r) for r in self.d.execute("select * from draft")]
+        traystore.op(self.d, self.at, "s", {"action": "withdraw", "id": item, "rev": 2,
+                                            "reason": "done"})
+        pane.do_item("untick", item, 2)
+        self.assertIn("Not saved", pane.view.message)
+        self.assertEqual((drafts(), pane.view.drafts), ([], {}))
+        pane.do_item("untick", item, 3)
+        self.assertEqual(drafts(), [(item, "Tabs")])
+
+    def test_a_character_of_a_width_nobody_expected_moves_no_row(self):
+        """tmux counts some as wider than others do, and a click has to land on the row he sees."""
+        with mock.patch.object(trayterm, "cell", lambda c: 1):
+            rows = ["你" * 40, "second", *[""] * 27, "last"]
+            screen = trayterm.Screen()
+            with mock.patch.object(screen, "write", mock.Mock()) as write:
+                screen.draw(rows)
+        path = Path(self.tmp, "drawn")
+        path.write_bytes(trayterm.ON + write.call_args[0][0])
+        pane = self.tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "t",
+                         f"stty raw; cat {path}; sleep 600").stdout.strip()
+        self.tmux("resize-window", "-t", pane, "-x", "52", "-y", "30")
+        self.tmux("respawn-pane", "-k", "-t", pane, f"stty raw; cat {path}; sleep 600")
+        self.see(pane, "last")
+        got = self.screen(pane).splitlines()
+        self.assertEqual((got[1], got[29]), ("second", "last"))
 
     def test_it_closes_with_claude_and_the_tab_with_it(self):
         """What Shelve does, and an exit."""

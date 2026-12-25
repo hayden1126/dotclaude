@@ -74,14 +74,17 @@ those two cases it stays open until the window's width crosses 100 or the last i
 | `h`, `w`, `m` | Recently closed, width, size |
 | Esc | Stops writing, then gives up the selected row, then goes back to Claude |
 
-Ctrl-C and Ctrl-D never close it. A click that finishes something gives the focus back to Claude, and the
-letters that change an item do nothing until a row is selected with the arrows, so words meant for Claude
-don't tick or remove anything. Only what is on the screen can be selected. A click or key counts for
-nothing where the rows moved, or the item's words changed, less than 0.4 seconds ago.
+Ctrl-C and Ctrl-D never close it, and Alt with a key does nothing. A click that finishes something gives
+the focus back to Claude, and so does Enter on a text he began with a click. The letters that change an
+item do nothing until a row is selected with the arrows, so words meant for Claude don't tick or remove
+anything. Only what is on the screen can be selected. A click counts for nothing where the rows moved less
+than 0.4 seconds ago, and a click or key does on an item whose words changed that recently. A key held down
+or pressed twice ticks or removes one item, not the next one too, unless the keyboard starts repeating
+later than those 0.4 seconds.
 
 **What he types** is stored with each key, so it outlives the pane. When the item changes meanwhile, Enter
 first shows him that. When it is closed meanwhile, his words stay under "recently closed", marked as not
-sent, however long ago that was.
+sent, however long ago that was. What he goes on typing is added to them, until Enter, Esc or a click.
 
 **Copying** goes through the terminal (OSC 52), so it reaches the computer he sits at. It needs tmux's
 `set-clipboard on`, which `tmux/base.conf` sets, and the pane says so when it isn't. 12,000 bytes get
@@ -128,16 +131,16 @@ How soon it arrives depends on the act:
 
 | It arrives | When |
 |---|---|
-| At once, starting a turn if the session is idle | An answer, a tick on an item with `waits` or taking one off the Tray, a tick taken back after the lane heard of it |
+| At once, starting a turn if the session is idle | An answer, a tick on an item with `waits` or taking one off the Tray, either taken back after the lane heard of it |
 | At the next tool call of a running turn, or with the next prompt | A note, a tick on any other item or taking one off the Tray |
-| With the next prompt | A tick taken back before the lane heard of it, a tick on one of several steps of a guide |
+| With the next prompt | A tick, or taking one off the Tray, taken back before the lane heard of it, a tick on one of several steps of a guide |
 
 The bell is the `follow` process the plugin keeps open: it prints a line when something new waits. It
 carries no news itself, so if it dies he waits longer and nothing is lost. The plugin starts it again.
 
 When a lane is parked, or has had no session for 10 minutes, the lead is shown what he did there that
-nobody finished. After a restart of the machine the 10 minutes start again. The lead can read those
-items and message the lane, but can't change them.
+nobody finished, items he took off the Tray included. After a restart of the machine the 10 minutes
+start again. The lead can read those items and message the lane, but can't change them.
 
 ## The end of a reply
 

@@ -6,6 +6,7 @@ A row is made of segments, each with its colour (None: its row's background), wh
 the target a click on it has and a background. A target is a tuple such as ("tick", 41). On a row
 with a target of its own, the segments without one share the row's."""
 import functools
+import re
 import time
 from typing import NamedTuple
 
@@ -16,6 +17,7 @@ TITLE_ROWS = 2   # rows of a title until its item is opened
 WHEEL = 3        # rows a box scrolls for one step of the wheel
 STILL = 0.4      # seconds after something moved in which a click where it was counts for nothing
 FIELD_END = " not sent"
+LOOKS = re.compile("[\ufe0e\ufe0f\U0001f3fb-\U0001f3ff]")
 
 # ---- colours ----------------------------------------------------------------------------------
 PANE, PAGE, WHITE = "#1D1E20", "#262729", "#FFFFFF"
@@ -62,9 +64,9 @@ PLAIN = Icons("☐", "✓", "▸", "▾", "✎", "↶", "✕", "↔", "◂", Fal
 
 # ---- text into cells --------------------------------------------------------------------------
 def clean(text: str) -> str:
-    """Text of an item or file as it may be drawn. The selectors that pick how a symbol looks go
-    too, since terminals disagree on the width they give it."""
-    return safe(text.expandtabs(4)).replace("\ufe0e", "").replace("\ufe0f", "")
+    """Text of an item or file as it may be drawn. What only picks how a symbol looks goes too, its
+    skin tone included, since terminals disagree on the width they give it."""
+    return LOOKS.sub("", safe(text.expandtabs(4)))
 
 
 def in_a_row(text: str) -> str:
@@ -267,7 +269,10 @@ class View:
         self.opened: set = set()  # targets that are unfolded
         self.drafts: dict[int, str] = {}  # what he typed, before the store's word for it
         self.field: int | None = None  # the item he is typing on
+        self.is_clicked = False  # whether he began with a click
+        self.cut: int | None = None  # the item he was typing on when the field went away under him
         self.at = self.rev = 0  # where in his text, and the item's rev as he began
+        self.acted = float("-inf")  # when a key last ticked or removed an item
         self.hover = self.selected = None
         self.is_copied: tuple | None = None  # the target of the last copy
         self.message, self.command = "", None  # what the Tray says to him, until his next act
@@ -288,9 +293,14 @@ class View:
     def said(self, item: int, text: str, command: str | None = None) -> None:
         self.say(f"T{item}: {text}", command)
 
-    def saved(self, do: str, item: int) -> None:
+    def saved(self, do: str, number: int) -> list[tuple]:
+        """The store took it. An answer he takes back is his to change, as unsent words."""
         if do in ("answer", "note"):
-            self.drafts[item] = ""
+            self.drafts[number] = ""
+        item = self.item(number) if do == "untick" else None
+        if item and item["state"] == "answered" and not self.draft(item):
+            return self.keep(number, item["answer"] or "")
+        return []
 
     def copied(self, *target) -> None:
         self.is_copied = target
@@ -319,6 +329,11 @@ class View:
 
     def draft(self, item: dict) -> str:
         return self.drafts.get(item["id"], item["draft"])
+
+    def words(self, number: int) -> str:
+        """draft, also of an item that is no longer on the board."""
+        item = self.item(number)
+        return self.draft(item) if item else self.drafts.get(number, "")
 
     # ---- an item
     def item_rows(self, item: dict, columns: int, indent: int = 0) -> list[Line]:
@@ -557,7 +572,8 @@ class View:
         count = sum(len(needs_him(items)) for items in
                     (board["items"], *(lane["items"] for lane in board["lanes"])))
         text = str(count) if count < 100 else "99+"
-        self.selected = self.field = None  # nothing to see of it here, so no key may reach it
+        self.selected = None  # nothing to see of it here, so no key may reach it
+        self.cut_off()
         out = []
         for n in range(lines):
             seg = Seg(f" {self.icons.left}", DIM, True) if n == 0 else \
@@ -596,8 +612,8 @@ class View:
             self.heights[box.key] = size, len(box.body)
             self.find_stops(box)
         self.scroll()
-        if self.field is not None and not self.stop_of(("typing", self.field)):
-            self.field = None
+        if not self.stop_of(("typing", self.field)):
+            self.cut_off()
         if self.selected and not self.is_shown(self.selected):
             self.selected = None
         for box, size in zip(boxes, sizes):
@@ -683,7 +699,9 @@ class View:
     def hints(self, columns: int) -> str:
         """The keys that do something where he is."""
         kind, *rest = self.selected or self.hover or ("",)
-        if self.field is not None:
+        if self.cut is not None:
+            parts = ["your words are kept", "Esc stop writing"]
+        elif self.field is not None:
             parts = ["Enter send", "Esc keep for later"]
         elif kind in ("open", "tick", "copy", "type", "remove") and (item := self.item(rest[0])):
             parts = ["Enter open", *(["space tick"] if item["kind"] != "note" else []),
@@ -707,10 +725,12 @@ class View:
             case Mouse(("wheel up" | "wheel down") as way, _, y):
                 self.wheel(y, WHEEL if way == "wheel down" else -WHEEL)
             case Key("blur"):
-                self.hover = None
-            case Key(name) if self.field is not None:
+                self.hover = self.cut = None
+            case Key("focus"):
+                pass
+            case Key(name) if self.typing_on() is not None:
                 return self.field_key(name)
-            case Text(text) if self.field is not None:
+            case Text(text) if self.typing_on() is not None:
                 return self.typed(text)
             case Key(name):
                 return self.key(name)
@@ -726,6 +746,7 @@ class View:
     def press(self, target: tuple | None, x: int, y: int) -> list[tuple]:
         """A click. What moved under his pointer a moment ago isn't what he aimed at, and neither
         is what the first click of a double click brought there."""
+        self.cut = None
         for frame in self.recent():
             if self.hit(frame.hits, x, y) != target:
                 return []
@@ -737,6 +758,7 @@ class View:
         if not target or target[0] in PLACES:
             return []
         acts = self.act(target)
+        self.is_clicked = target[0] == "type"
         # Whatever he types next is for Claude, unless he is about to go on here.
         is_here = target[0] in ("open", "type", "checked", "closed", "lane")
         return acts if is_here else [*acts, ("leave",)]
@@ -781,10 +803,7 @@ class View:
                 self.opened.discard(("open", number))
                 return [("item", "remove", number, rev)]
             case "undo":
-                acts = [("item", "untick", number, rev)]
-                if item["state"] == "answered" and not self.draft(item):  # his words, to change
-                    acts += self.keep(number, item["answer"] or "")
-                return acts
+                return [("item", "untick", number, rev)]
             case "copy":
                 return [("copy", number)]
             case "copy draft":
@@ -794,6 +813,7 @@ class View:
             case "type":
                 self.opened.add(("open", number))
                 self.field, self.at, self.rev = number, len(self.draft(item)), rev
+                self.is_clicked = False
                 self.selected, self.reveal = None, ("typing", number)
                 if item["new"]:
                     return [("opened", number, rev)]
@@ -810,33 +830,44 @@ class View:
         return [("draft", item, text)]
 
     # ---- the field
+    def typing_on(self) -> int | None:
+        return self.cut if self.field is None else self.field
+
+    def cut_off(self) -> None:
+        """The field goes away, and not by his doing. He may not see that at once: until he ends it,
+        what he types is still part of his text, and no key."""
+        if self.field is not None:
+            self.cut, self.field = self.field, None
+
     def forget(self, board: dict) -> None:
         """What the store has by now is no longer his unsaved text, and the item he is typing on may
         have gone meanwhile."""
         there = {i["id"]: i["draft"] for i in self.all_items(board)}
         self.drafts = {n: text for n, text in self.drafts.items()
-                       if n == self.field or n in there and there[n] != text}
+                       if n == self.typing_on() or n in there and there[n] != text}
         if self.field is None:
             return
         item = self.item(self.field)
         if item is None or item["state"] != "open":
             self.said(self.field, "it was closed while you wrote. Your words are kept with it, "
                                   "not sent." if item else "it is gone")
-            self.field = None
+            self.cut_off()
 
     def field_key(self, name: str) -> list[tuple]:
-        item = self.item(self.field)
-        text = self.draft(item)
+        number = self.typing_on()
+        text = self.words(number)
         match name:
-            case "esc" | "ctrl-c":
-                self.field, self.selected = None, ("open", self.field)
-            case "enter":
-                return self.send(item, text.strip())
+            case "enter" if self.cut is None:
+                return self.send(self.item(number), text.strip())
+            case "esc" | "ctrl-c" | "enter":
+                self.selected = None if self.is_clicked or self.cut is not None \
+                    else ("open", number)
+                self.field = self.cut = None
             case "backspace" if self.at:
                 self.at -= 1
-                return self.keep(self.field, text[:self.at] + text[self.at + 1:])
+                return self.keep(number, text[:self.at] + text[self.at + 1:])
             case "delete":
-                return self.keep(self.field, text[:self.at] + text[self.at + 1:])
+                return self.keep(number, text[:self.at] + text[self.at + 1:])
             case "left":
                 self.at = max(0, self.at - 1)
             case "right":
@@ -848,10 +879,11 @@ class View:
         return []
 
     def typed(self, new: str) -> list[tuple]:
-        text = self.draft(self.item(self.field))
+        number = self.typing_on()
+        text = self.words(number)
         text = text[:self.at] + new + text[self.at:]
         self.at += len(new)
-        return self.keep(self.field, text)
+        return self.keep(number, text)
 
     def send(self, item: dict, text: str) -> list[tuple]:
         if self.rev != item["rev"]:
@@ -859,13 +891,17 @@ class View:
             self.said(item["id"], "changed while you wrote. Look at it again. Enter sends your "
                                   "words as they are.")
             return []
-        self.field, self.message, self.selected = None, "", ("open", item["id"])
+        self.field, self.message = None, ""
+        # Begun with a click, it ends as one does. No row is selected then, so that no letter of what
+        # he writes to Claude acts on it.
+        self.selected = None if self.is_clicked else ("open", item["id"])
+        leave = [("leave",)] if self.is_clicked else []
         if not text:
-            return self.keep(item["id"], "")
+            return [*self.keep(item["id"], ""), *leave]
         is_answer = item["kind"] == "waiting"
         if is_answer:
             self.opened.discard(("open", item["id"]))
-        return [("item", "answer" if is_answer else "note", item["id"], item["rev"], text)]
+        return [("item", "answer" if is_answer else "note", item["id"], item["rev"], text), *leave]
 
     # ---- keys
     def key(self, name: str) -> list[tuple]:
@@ -902,6 +938,9 @@ class View:
         item = self.item(rest[0]) if kind in ("open", "type") else None
         if not item:
             return []
+        if self.clock() - self.acted < STILL:  # held down or pressed twice, for the item before
+            self.acted = self.clock()
+            return []
         if text[0] == "a" and len(text) > 1:  # his first words came along with the key
             return [*self.act(("type", item["id"])), *self.typed(text[1:])]
         if text == "c" and self.copy_chip(item):
@@ -911,6 +950,7 @@ class View:
         if text == "x" or text == " " and item["kind"] != "note":
             acts = self.act(("remove" if text == "x" else "tick", item["id"]))
             self.selected = self.reveal = self.neighbour(item["id"])
+            self.acted = self.clock()
             return acts
         return []
 
