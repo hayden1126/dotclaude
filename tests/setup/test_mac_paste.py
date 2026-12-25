@@ -31,13 +31,26 @@ import json, os, sys
 args = sys.argv[1:]
 if args[:2] == ["-l", "JavaScript"]:
     os.execv({node!r}, [{node!r}, {fake!r}, *args[2:]])
+script = []                     # options as getopt reads them: any leading argument with a dash
+while args and args[0].startswith("-"):
+    option = args.pop(0)
+    if not option.startswith("-e"):
+        sys.exit("osascript: illegal option " + option)
+    script.append(option[2:] or args.pop(0))
+if len(script) != 3:
+    sys.exit("osascript: ran a line that isn't the script's: " + repr(script))
 with open(os.environ["NOTES"], "a") as f:
-    f.write(json.dumps(args[-1]) + "\\n")
+    f.write(json.dumps(args[0]) + "\\n")
+"""
+STUB_LAUNCHCTL = """#!/bin/sh
+[ "$*" = "getenv SSH_AUTH_SOCK" ] && echo /launchd/agent
 """
 STUB_SSH = """#!{python}
 import json, os, sys, time
 with open(os.environ["SSH_LOG"], "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
+if os.environ.get("AGENT") not in (None, os.environ.get("SSH_AUTH_SOCK")):
+    sys.exit("ssh: Permission denied (publickey).")
 if os.environ.get("SSH_DOWN"):
     sys.exit("ssh: connect to host pc.example port 22: Operation timed out")
 if os.environ.get("SSH_SLOW"):
@@ -58,7 +71,8 @@ class MacPaste(unittest.TestCase):
             os.makedirs(self.path(name))
         os.symlink(os.path.join(REPO, "tmux", "paste-inbox"),
                    self.path("pc/.local/bin/paste-inbox"))
-        for name, text in (("osascript", STUB_OSASCRIPT), ("ssh", STUB_SSH)):
+        for name, text in (("osascript", STUB_OSASCRIPT), ("ssh", STUB_SSH),
+                           ("launchctl", STUB_LAUNCHCTL)):
             with open(self.path("stubs", name), "w") as f:
                 f.write(text.format(python=sys.executable, node=NODE, fake=FAKE))
             os.chmod(self.path("stubs", name), 0o755)
@@ -181,6 +195,13 @@ class Key(MacPaste):
     def test_an_empty_file(self):
         self.refused(self.copied("a.txt", b""), "a.txt is empty")
 
+    def test_a_name_that_looks_like_an_option_is_only_text(self):
+        # osascript would run what follows -e, and refuse -d without showing anything
+        for name in ("-eproperty x : (do shell script \"id\") -- ", "-draft.txt"):
+            with self.subTest(name=name):
+                self.refused(self.copied(name, b""), "is empty")
+                os.unlink(self.path("notes"))
+
     def test_a_file_over_50_mb(self):
         clipboard = self.copied("big.mov")
         os.truncate(self.path("docs", "big.mov"), 50 * 1024 * 1024 + 1)
@@ -197,13 +218,13 @@ class Key(MacPaste):
         self.refused({"types": {"public.png": PNG}}, "clipboard", unwritable=True)
 
     def test_an_unreachable_pc_types_nothing(self):
-        self.refused({"types": {"public.png": PNG}}, "Not sent.*timed out", SSH_DOWN="1")
+        self.refused({"types": {"public.png": PNG}}, "Not pasted: .*timed out", SSH_DOWN="1")
 
     def test_a_silent_ssh_failure_still_says_something(self):
-        self.refused({"types": {"public.png": PNG}}, r"Not sent: ssh.*255", SSH_SILENT="1")
+        self.refused({"types": {"public.png": PNG}}, r"Not pasted: ssh.*255", SSH_SILENT="1")
 
     def test_an_upload_the_pc_refuses_types_nothing(self):
-        self.refused(self.copied("fake.png", b"not a picture"), "Not sent.*named .png but not")
+        self.refused(self.copied("fake.png", b"not a picture"), "Not pasted: .*named .png but not")
 
     def test_closing_the_tab_mid_upload_cleans_up(self):
         mac = {"clipboard": {"types": {"public.png": PNG}}}
@@ -223,7 +244,7 @@ class Key(MacPaste):
         options = {args[i + 1] for i, a in enumerate(args) if a == "-o"}
         self.assertLessEqual({"BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=5",
                               "ServerAliveCountMax=3", "ClearAllForwardings=yes",
-                              "RemoteCommand=none"}, options)
+                              "RemoteCommand=none", "ControlPath=none"}, options)
         self.assertIn("-T", args)
         self.assertEqual(args[-2], HOST)
 
@@ -340,6 +361,16 @@ class Install(MacPaste):
 
     def test_a_pc_that_does_not_answer_installs_nothing(self):
         self.refused("timed out", HOST, SSH_DOWN="1")
+
+    def test_the_check_uses_the_agent_iterm2_will_have(self):
+        # not one that only this shell knows: the key would then fail on every press
+        self.refused("Permission denied", HOST, AGENT="/shell/agent", SSH_AUTH_SOCK="/shell/agent")
+        self.installed(HOST, AGENT="/launchd/agent", SSH_AUTH_SOCK="/shell/agent")
+
+    def test_it_shows_a_notification_so_a_blocked_one_is_noticed_now(self):
+        p, _ = self.installed(HOST)
+        self.assertEqual(len(self.lines("notes")), 1)
+        self.assertIn("Script Editor", p.stdout)
 
     def test_a_pc_without_paste_inbox_installs_nothing(self):
         os.unlink(self.path("pc/.local/bin/paste-inbox"))

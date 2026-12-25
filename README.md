@@ -794,7 +794,8 @@ need nothing extra.
   the upload. Open the PC's tab from the Profiles menu: other profiles keep their own Ctrl+V, and so
   does an ssh typed in one of their tabs. A copied file goes first, then text (a plain Ctrl+V, even
   when a picture was copied with it), then an image. Several files, a folder, a file over 50 MB or
-  an unreachable PC gives a notification and types nothing. The first file from Desktop, Documents
+  an unreachable PC gives a notification and types nothing. Notifications show under Script Editor,
+  which macOS must allow once: the installer sends a test one. The first file from Desktop, Documents
   or Downloads can make macOS ask whether iTerm2 may read that folder. When the connection drops,
   the tab is a shell on the Mac whose Ctrl+V still uploads. The profile copies your default
   profile's keys, so rerun the installer after changing them, or to change the command. The scripts

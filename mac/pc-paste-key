@@ -30,8 +30,9 @@ fail() {
   if [[ -n $check ]]; then
     print -r -u4 -- "$1"
   else
+    # the fixed first words also keep a file name that starts with -e from being run as script
     osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Paste to PC"' \
-      -e 'end run' "$1" </dev/null
+      -e 'end run' "Not pasted: $1" </dev/null
   fi
   exit 1
 }
@@ -41,14 +42,15 @@ upload() {
   local name device=${${(L)HOST%%.*}//[^a-z0-9-]/-} size=$(( $(wc -c < "$1") )) rc
   # base64url: the characters every shell on the way leaves alone
   name=$(print -rn -- "$2" | base64 | tr '+/' '-_' | tr -d '=\n')
+  # ControlPath=none: through a shared connection these timeouts wouldn't apply
   ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
-    -o ClearAllForwardings=yes -o RemoteCommand=none "$host" \
+    -o ClearAllForwardings=yes -o RemoteCommand=none -o ControlPath=none "$host" \
     ".local/bin/paste-inbox receive $check ${device:-mac} $size $name" \
     < "$1" > "$tmp/out" 2> "$tmp/err"
   rc=$?
   (( rc == 0 )) && return
   local why=$(tail -n 1 "$tmp/err")
-  fail "Not sent: ${why:-ssh ended with status $rc}"
+  fail "${why:-ssh ended with status $rc}"
 }
 
 tmp=$(mktemp -d) || fail "Can't make a temporary folder."

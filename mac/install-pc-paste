@@ -69,8 +69,11 @@ trap 'exit 1' HUP INT TERM
 # iTerm2 runs the key's command through sh -c, so the path is quoted for that
 osascript -l JavaScript "$src/profile.js" "${(qq)key}" "$name" "${open:-ssh $host}" \
   > "$tmp/pc-paste.json" || die "nothing installed (the reason is above)"
-kept=$("$src/pc-paste-key" --check "$host") || die "nothing installed. Check that ssh $host works \
-by hand with no question asked and lands in the PC's own shell, and that setup-tmux.sh ran there."
+# iTerm2 starts the key script with launchd's ssh agent, never one that only this shell set up
+kept=$(SSH_AUTH_SOCK=$(launchctl getenv SSH_AUTH_SOCK) "$src/pc-paste-key" --check "$host") \
+  || die "nothing installed. Check that ssh $host works by hand with no question asked and lands \
+in the PC's own shell, that setup-tmux.sh ran there, and that the key doesn't come from an ssh agent \
+only your shell starts (name it with IdentityAgent in ~/.ssh/config)."
 
 print -r -- "$host" > "$tmp/host"
 mkdir -p "$dest" "$profiles" || die "can't make $dest and $profiles"
@@ -88,3 +91,7 @@ put 644 "$tmp/pc-paste.json" "$profiles/pc-paste.json"
 
 print -r -- "Installed. The PC would keep an upload as $kept"
 print -r -- "Open the PC's tab from iTerm2's Profiles menu: $name. Ctrl+V sends only from there."
+osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Paste to PC"' \
+  -e 'end run' "Installed. A failed Ctrl+V shows up like this." </dev/null >/dev/null
+print -r -- "A test notification was just sent. If none appeared, allow Script Editor in System"
+print -r -- "Settings > Notifications, or a failed Ctrl+V will say nothing."
