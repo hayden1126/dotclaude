@@ -16,9 +16,10 @@ calls() (practices_check) goes further: it reads the body of each $(...), `...`,
 and `sudo -D` for their command alone, a `cd` inside `( ... )` ends at the `)`, and pushd and
 popd are followed through dir_stack. With rest, it hands back what it left unread (the arguments of commands other than the caller's heads and
 grep or rg, each heredoc body a shell runs, each body that won't parse), so its caller can log
-a command it names but can't read. segments() (delete_guard) keeps the old shape: a
-substitution is one placeholder, and a process substitution's parentheses split its body into
-segments.
+a command it names but can't read. segments() keeps the old shape: a substitution is
+one placeholder, and a process substitution's parentheses split its body into segments.
+delete_guard reads that shape too, with its own placeholders (prepass's mark), and judges each
+body itself.
 
 Accepted limits (accidents, not an adversary, are the target): a command run by `eval`, an
 alias, a function (its body's `cd` is read as if it ran) or a script file; one a launcher
@@ -49,12 +50,19 @@ SHELL_ARG_OPTS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 # Placeholders. They start with a character no variable name can hold, so `$p$(date)` stays two
 # parts; shlex keeps % inside a word.
 SUBST, ANSI, ARITH, REDIR, DOC = "%SUBST%", "%ANSI%", "%ARITH%", "%REDIR%", "%HEREDOC%"
+# With prepass's exact: escaped or quoted operator characters that are a word of their own. A lone
+# `\(`, `\)` or `\;` has a placeholder of its own, so that find's groups can be followed.
+OPERAND, OPEN, CLOSE, END = "%OPERAND%", "%OPEN%", "%CLOSE%", "%END%"
+OPERANDS = {"(": OPEN, ")": CLOSE, ";": END}
 HERESTR = "%HERESTR%"  # a `<<<` redirection, whose word is the command's stdin
 # Commands whose arguments are text, never a command they run (`grep -rn "git push" .`).
 TEXT_COMMANDS = {"grep", "egrep", "fgrep", "rg"}
 ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 COUNT = re.compile(r"\d+(\.\d+)?[smhd]?")  # `timeout 30s`, `nice -n 5`
 HEREDOC = re.compile(r"<<(-?)\s*(?:'([^']*)'|\"([^\"]*)\"|\\?([A-Za-z_0-9.-]+))")
+# Operator characters, escaped or quoted, as a word of their own (`\(`, `'|'`, `"))"`), read from
+# the word's start.
+LONE = re.compile(r"""(?:(?:\\[();&|])+|'[();&|]+'|"[();&|]+")(?=[\s;&|)<>]|$)""")
 # A redirection: an fd digit (only at a word start) before <<<, <>, <&, >>, >&, >|, < or >; or
 # &> and &>>. A heredoc's << has its own branch, and <( and >( are process substitutions.
 REDIRECT = re.compile(r"(\d*)(?:<<<|<>|<&|>>|>&|>\||<(?![<(])|>(?!\())|&>>?")
@@ -137,7 +145,7 @@ def _body(s, start, end, close):
     return s[start:end - 1] if end - 1 >= start and s[end - 1:end] == close else s[start:end]
 
 
-def prepass(command, bodies=None, heredocs=None, mark=None):
+def prepass(command, bodies=None, heredocs=None, mark=None, exact=False):
     """The command with continuations joined, comments dropped, heredoc bodies skipped, and each
     $(...), `...`, $((...)) and $'...' replaced by a placeholder, all outside single quotes.
     With bodies (a list), the text inside each $(...), `...`, <(...) and >(...) is appended to
@@ -146,15 +154,38 @@ def prepass(command, bodies=None, heredocs=None, mark=None):
     (delete_guard reads its body that way). With heredocs (a list), each heredoc operator
     becomes a DOC placeholder and each skipped body is appended to it, in the same order. With
     mark (a function), the placeholder of a $(...) or `...` is mark(the text inside it, the
-    placeholder it gets without mark): SUBST, or ARITH for `$((a; b) | c)`, a subshell in a
-    $(...). _split counts only SUBST."""
+    placeholder it gets without mark, whether it sits in double quotes): SUBST, or ARITH for
+    `$((a; b) | c)`, a subshell in a $(...), which mark sees whole. In backticks in double
+    quotes, mark sees `\\"` as the quote it stands for.
+
+    With exact, three forms are read as the shell reads them, and not as the rest of this file's
+    callers have them: what follows the subshell in `$((a; b) | c)` no longer stays in the text;
+    the operands of `find . \\( -name x \\)` and `-exec x {} \\;` become OPERAND or
+    one of OPERANDS, where shlex would hand _split an operator; and the parentheses of a
+    `((n = 1))` command become `;`, since they are no subshell."""
     s, out, i, quote, pending = command, [], 0, None, []
+    arith = -1  # exact: where the `))` of the `((` command being read is
     while i < len(s):
         c = s[i]
         if quote == "'":
             quote = None if c == "'" else quote
             out.append(c)
             i += 1
+            continue
+        if exact and quote is None and s.startswith("((", i) and i > arith and \
+                s[(end := closing(s, i + 2)):end + 1] == ")":
+            arith = end - 1
+            out.append(";")
+            i += 2
+            continue
+        if i == arith:
+            out.append(";")
+            i += 2
+            continue
+        if exact and quote is None and (i == 0 or s[i - 1] in " \t\n;&|(") and \
+                (m := LONE.match(s, i)):
+            out.append(OPERANDS.get(m.group(0).strip("\\'\""), OPERAND))
+            i = m.end()
             continue
         if c == "\\":
             if s[i + 1:i + 2] == "\n":
@@ -190,7 +221,8 @@ def prepass(command, bodies=None, heredocs=None, mark=None):
             continue
         elif quote is None and s.startswith("<<", i):
             line = "".join(out).rsplit("\n", 1)[-1]
-            m = None if line.count("((") > line.count("))") else HEREDOC.match(s, i)  # a shift
+            shift = i < arith or line.count("((") > line.count("))")
+            m = None if shift else HEREDOC.match(s, i)
             if m:
                 pending.append(delimiter(m))
                 out.append(f" {DOC} " if heredocs is not None else " ")
@@ -206,25 +238,28 @@ def prepass(command, bodies=None, heredocs=None, mark=None):
                 out.append(ARITH)
                 i = end + 1
             else:  # $( and a subshell, `$((a; b) | c)`: what follows it stays in the text
-                body = _body(s, i + 2, closing(s, i + 2), ")")
-                out.append(mark(body, ARITH) if mark else ARITH)
-                i = end
+                whole = closing(s, i + 2)
+                body = _body(s, i + 2, whole, ")")
+                out.append(mark(body, ARITH, quote == '"') if mark else ARITH)
+                i = whole if exact else end
             continue
         if s.startswith("$(", i):
             end = closing(s, i + 2)
             body = _body(s, i + 2, end, ")")
             if bodies is not None:
                 bodies.append(body)
-            out.append(mark(body, SUBST) if mark else SUBST)
+            out.append(mark(body, SUBST, quote == '"') if mark else SUBST)
             i = end
             continue
         if c == "`":
             end = skip_quoted(s, i + 1, "`")
-            # Inside backticks, \\, \` and \$ stand for the character.
-            body = re.sub(r"\\([\\`$])", r"\1", _body(s, i + 1, end, "`"))
+            # Inside backticks, \\, \` and \$ stand for the character; in double quotes, so
+            # does \", which only mark's callers read so.
+            escaped = r"\\([\\`$\"])" if mark and quote == '"' else r"\\([\\`$])"
+            body = re.sub(escaped, r"\1", _body(s, i + 1, end, "`"))
             if bodies is not None:
                 bodies.append(body)
-            out.append(mark(body, SUBST) if mark else SUBST)
+            out.append(mark(body, SUBST, quote == '"') if mark else SUBST)
             i = end
             continue
         out.append(c)
@@ -232,9 +267,9 @@ def prepass(command, bodies=None, heredocs=None, mark=None):
     return "".join(out)
 
 
-def _split(text):
+def _split(text, counted=(SUBST,)):
     """Pre-passed text as ("words", words, n, feeds) for each simple command, n being how many
-    SUBST placeholders its words and redirection targets hold, and feeds what its stdin gets in
+    counted placeholders its words and redirection targets hold, and feeds what its stdin gets in
     order: None for each DOC placeholder (a heredoc, its body in prepass's list) and the word of
     each HERESTR one (`<<< "text"`). Then ("(", None, 0, ()), (")", None, 0, ()) or
     ("|", None, 0, ()) for each parenthesis and pipe, in order. Each redirection and its target
@@ -260,19 +295,18 @@ def _split(text):
             if target == HERESTR:
                 feeds.append(tok)
             target = False  # the redirection's file or fd (`>out`, `2>&1`, `<<< "$msg"`)
-            n += tok.count(SUBST)
+            n += sum(map(tok.count, counted))
         else:
             seg.append(tok)
-            n += tok.count(SUBST)
+            n += sum(map(tok.count, counted))
     if seg or n or feeds:
         yield "words", seg, n, feeds
 
 
-def segments(command, mark=None):
+def segments(command):
     """Simple commands as word lists, split at ; && || | & ( ) and newlines, each redirection
-    and its target word left out. mark picks each substitution's placeholder (prepass). Raises
-    ValueError (from shlex) on an unbalanced quote."""
-    for kind, words, *_ in _split(prepass(command, mark=mark)):
+    and its target word left out. Raises ValueError (from shlex) on an unbalanced quote."""
+    for kind, words, *_ in _split(prepass(command)):
         if kind == "words" and words:
             yield words
 

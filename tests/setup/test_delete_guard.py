@@ -3,9 +3,9 @@
 For a command run with dangerouslyDisableSandbox, a delete (rm, rmdir, shred, unlink, find
 -delete) is denied when a path uses a variable the command didn't set (or one built from such), a
 command substitution that would widen the path if it came back empty, starts with the output of
-a command other than plain mktemp, is a top-level or home tree, or is relative after a cd into
-one of those. A sandboxed command and every non-delete pass
-untouched; delete_guard.py's docstring has the full rules. The first case
+a command other than plain mktemp or a line `read` took in, is a top-level or home tree, or is
+relative after a cd into one of those. A delete inside a $(...) is judged too. A sandboxed
+command and every non-delete pass untouched; delete_guard.py's docstring has the full rules. The first case
 is the slip that prompted it: `rm -rf "$TMPDIR"/...` outside the sandbox, where $TMPDIR is /tmp."""
 import importlib.util
 import json
@@ -123,6 +123,7 @@ class DeleteGuard(unittest.TestCase):
                         "cd \"$X\"; a=x$((b) | c); rm -rf \"$a\"",
                         "out=$((cd /a && make) && rm -rf ~/code 2>&1)",
                         "d=\"${D:-$((a || b) 2>&1)}\"; [ -d \"$d\" ] || d=/a/b; rm -rf \"$d\"",
+                        "d=${D:-$((a || b) 2>&1)}; rm -rf \"$d\"",     # unquoted
                         # What comes before the output can be empty, or is a brace list.
                         "d=\"$X$(pwd)/a\"; [ -d \"$d\" ] || d=/a/b; rm -rf \"$d\"",
                         "e=$X; d=\"$e$(pwd)/a\"; [ -d \"$d\" ] || d=/a/b; rm -rf \"$d\"",
@@ -178,6 +179,252 @@ class DeleteGuard(unittest.TestCase):
                         "d=$(mktemp -d); rm -rf \"${d?}\"", "d=/a/b; rm -rf \"${d?}/x\"",
                         "d=$(mktemp -d); s=$(date +%s); rm -rf \"${d:?}$s\"",
                         "for f in $(ls /a/b); do rm -f \"/a/b/$f\"; done"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
+    def test_a_delete_inside_a_substitution_is_judged_where_it_sits(self):
+        for command in ("out=$(rm -rf ~/code 2>&1)", "echo \"$(rm -rf \"$X\")\"",
+                        "x=`rm -rf ~/code`", "a=$(b $(rm -rf ~/code))", "a=$(b `rm -rf ~/code`)",
+                        "echo a > \"$(rm -rf ~/code)\"", "> $(rm -rf ~/code)",
+                        "d=${D:-$(rm -rf ~/code)}", "a=$((x; rm -rf ~/code) 2>&1)",
+                        "a=$((mktemp -d \"$(rm -rf ~/code)\") 2>&1)",
+                        "for f in $(rm -rf ~/code); do x; done", "a=($(rm -rf ~/code))",
+                        "a=$(x) b=$(y) c=$(rm -rf ~/code)",
+                        # The state in force there: the cwd, the variables, their marks.
+                        "cd \"$X\"; out=$(rm -rf dist)", "cd ~; out=$(rm -rf code)",
+                        "d=$(pwd); out=$(rm -rf \"$d\")", "out=$(rm -rf \"$d\"); d=/a/b",
+                        "d=$(x); out=$(rm -rf \"/a/$(rm -rf \"$HOME/$d\")b\")",
+                        "cd ~; x=$(y=$(rm -rf code))", "d=~/code; x=$(y=$(rm -rf \"$d\"))",
+                        # In double quotes, a backtick body's quotes are escaped.
+                        "echo \"`rm -rf \\\"$HOME\\\"`\"", "d=$(pwd); echo \"`rm -rf \\\"$d\\\"`\"",
+                        # What a body sets ends with it.
+                        "out=$(d=/a/b); rm -rf \"$d\"", "d=~/code; out=$(d=/a/b); rm -rf \"$d\"",
+                        # Every kind of substitution before it keeps the count.
+                        "a=$(mktemp -d); out=$(rm -rf ~/code)", "a=$(x); out=$(rm -rf ~/code)",
+                        "a=$((x; y) | z); out=$(rm -rf ~/code)",
+                        "a=$((mktemp -d) 2>&1); out=$(rm -rf ~/code)",
+                        "a=$((1 + 2)); out=$(rm -rf ~/code)",
+                        "echo $(rm -rf ~/code) %SUBST%"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("d=$(mktemp -d); out=$(rm -rf \"$d\" 2>&1)",
+                        "out=$(d=$(mktemp -d); rm -rf \"$d\")",
+                        "d=$(mktemp -d); x=$(y=$(rm -rf \"$d\"))",
+                        "msg=\"`echo \\\"it's done\\\"`\"; rm -f /tmp/claude-1000/x",
+                        "cd \"$X\"; n=\"`rm -rf \\\"/a/b/c\\\"`\"",
+                        "d=/a/b; echo \"`rm -rf \\\"$d\\\"`\"",
+                        "for f in /a/b /a/c; do n=$(rm -f \"$f\"; echo x); done",
+                        "cd /a/b && out=$(rm -rf dist)",
+                        "a=$((x; y) | z); b=$(x); c=$((mktemp) 2>&1); rm -f /a/b/c",
+                        "out=$(cd \"$X\" && make); rm -rf dist",   # the cd ends with its body
+                        "out=$(cd ~; ls); rm -rf code", "x=$(d=$(pwd); ls \"$d\"); d=/a/b; rm -rf $d",
+                        "git commit -m \"$(cat <<'EOF'\nrm -rf ~/code\nEOF\n)\"",
+                        "echo '$(rm -rf ~/code)'"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
+    def test_what_a_subshell_sets_is_not_trusted_after_it(self):
+        for command in ("cd ~; (cd /a/b && make); rm -rf code",
+                        "d=~/code; (d=/a/b); rm -rf \"$d\"", "d=\"$X\"; (d=/a/b); rm -rf \"$d\"",
+                        "cd ~; ((cd /a/b); x); rm -rf code", "cd ~; (cd /a; (cd /b)); rm -rf code",
+                        "cd ~; out=$((cd /a/b) && rm -rf code)",
+                        "(d=/a/b; make); rm -rf \"$d\"/x",
+                        "(cd \"$X\" || cd /a/b; case $k in y) make;; esac; rm -rf build)",
+                        "cd ~; (case $k in y) cd /a/b;; (n) x;; esac); rm -rf code",
+                        "cd ~; (cd /a; case $k in y) x;; esac; cd /b); rm -rf code",
+                        "cd ~; OUT=; (cd /a/b && make); rm -rf code",     # no array
+                        "d=~/code; X=; (d=/a/b); rm -rf \"$d\"",
+                        "out=$((d=/a/b) && rm -rf \"$d\"/x)",
+                        "d=/a/b; d=~/code x=$((a) && rm -rf \"$d\")",
+                        # What follows the subshell in $((a; b) | c) counts too.
+                        "rm -rf \"$HOME/$((ls a; ls b) | grep \"$X\")\"",
+                        "d=\"$((a; b) | grep \"$X\")\"; rm -rf \"$HOME/$d\"",
+                        "cd \"$HOME/$((ls a; ls b) | head -n $(n))\" && rm -rf code",
+                        "out=$((a) && cd \"$X\"); rm -rf dist",
+                        "d=~/code; out=$((d=/a/b) && rm -rf \"$d\")",
+                        "d=$(x); out=$((d=/a/b) && rm -rf \"$HOME/$d\")",
+                        # Nor is it forgotten: a parenthesis may close something else.
+                        "d=/a/b; (d=~/code); rm -rf \"$d\"",
+                        "out=$(d=/a/b; (d=~/code); rm -rf \"$d\")",
+                        "out=$(cd ~; (cd /a/b && make); rm -rf code)", "(cd ~; rm -rf code)"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("(d=/a/b; rm -rf \"$d\")", "d=/a/b; (d=/a/c; x); rm -rf \"$d\"",
+                        "cd /a/b; (cd src && make); rm -rf build",
+                        "case $x in a) d=/a/b;; b) d=/a/c;; esac; rm -rf \"$d\"",
+                        "(d=/a/b; case $x in y) echo;; esac; rm -rf \"$d\")",
+                        "(d=$(mktemp -d); echo x | tr -d ')'; rm -rf \"$d\")",
+                        "for ((i=0; i<3; i++)); do rm -f \"/a/b/x$i\"; done",
+                        "out=$(for ((i=0; i<3; i++)); do rm -f \"/a/b/x$i\"; done)",
+                        "(d=/a/b; tr -d '))' < x | cut -d '|' -f1; rm -rf \"$d\")",
+                        "rm -f /a/b/c; echo )",                    # a stray ) ends nothing
+                        "((n=5)); rm -f \"/a/b/x$n\"",
+                        "n=$(ls /a/b | wc -l); ((n=n+1)); rm -rf \"/a/b/$n\"",
+                        "n=$(ls /a/b | wc -l); (( n = 1<<2 ))\nn=7; rm -rf \"/a/b/$n\"",
+                        "out=$( ((n=5)); rm -f \"/a/b/x$n\" )",
+                        "a=(x y); d=/a/b; rm -rf \"$d\" \"${a[@]}\""):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
+    def test_bodies_that_cannot_be_read_deny_a_delete_only(self):
+        # A placeholder's own text in the command would match a body to the wrong command.
+        self.assertTrue(self.denied("echo %SUBST% $(x); rm -f /a/b/y"))
+        self.assertFalse(self.denied("echo %SUBST% $(x)"))
+        deep = "x" + "$(a " * 12 + ")" * 12
+        self.assertTrue(self.denied("rm -f /a/b/c; echo " + deep))
+        self.assertFalse(self.denied("echo " + deep))
+        self.assertFalse(self.denied("rm -f /a/b/c; echo x" + "$(a " * 5 + ")" * 5))
+
+    def test_an_array_filled_by_a_command_counts_as_its_output(self):
+        for command in ("a=($(cmd)); rm -rf \"${a[@]}\"", "a=(/a/b $(cmd)); rm -rf \"${a[@]}\"",
+                        "a=(\n  /a/b\n  $(cmd)\n); rm -rf \"${a[@]}\"",
+                        "a=(/a/b); a+=($(cmd)); rm -rf \"${a[@]}\"",
+                        "declare -a a=($(cmd)); rm -rf \"${a[@]}\"",
+                        "d=$(pwd); a=(\"$d\"); rm -rf \"${a[0]}\"",
+                        "a=($(cmd)); find \"${a[@]}\" \\( -name x \\) -delete",
+                        "declare -A m=([d]=\"$(pwd)\"); rm -rf \"${m[d]}\"",
+                        "a=($(cmd)); for p in \"/a/b/${a[@]}\"; do rm -rf \"$p\"; done",
+                        "b=($(cmd)); a=(\"/x/${b[@]}\"); rm -rf \"${a[@]}\"",
+                        "shopt -s extglob; a=(/a/b/!(keep) $(cmd)); rm -rf \"${a[@]}\"",
+                        "a=(/a/b $(cmd)); rm -rf \"/a/b/${a[@]}\"", "a=($(cmd)); rm ./${a[*]}",
+                        "a=(); a[0]=$(pwd); rm -rf \"${a[0]}\"",
+                        "a=(); a[${#a[@]}]=$(pwd); rm -rf \"${a[@]}\"",
+                        "a=(/a/b); a[1]+=$(pwd); rm -rf \"${a[@]}\""):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("a=($(mktemp -d)); rm -rf \"${a[@]}\"",
+                        "a=(); (cmd \"$(pwd)\"); rm -rf \"/a/b/x${a[@]}\"",
+                        "a=(/a/b); (cmd \"$(pwd)\"); rm -rf \"${a[@]}\"",
+                        "(a=(/a/b); cmd \"$(pwd)\"; rm -rf \"${a[@]}\")",
+                        "a=(/a/b); cmd \"$(pwd)\"; rm -rf \"${a[@]}\"",
+                        "a=; x; (\"$(pwd)\"/run); a=/a/b; rm -rf \"$a\"",
+                        "a=(/a/b-$(date +%s)); rm -rf \"${a[@]}\"",
+                        "a=($(cmd)); b=(/a/b); rm -rf \"${b[@]}\"",
+                        "a=($(cmd)); rm -f \"/a/b/x${a[0]}\"",
+                        "a=(/a/b); a[1]=/a/c-$(date +%s); rm -rf \"${a[@]}\"",
+                        "a=(/a/b); b[0]=$(pwd); rm -rf \"${a[@]}\""):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
+    def test_a_path_that_starts_with_a_line_read_in_is_denied(self):
+        for command in ("while read f; do rm -f \"$f\"; done < list",
+                        "read -r d < <(pwd); rm -rf \"$d\"",
+                        "find . | while read -r d; do rm -rf \"${d:?}\"; done",
+                        "mapfile -t a < list; rm -rf \"${a[@]}\"",
+                        "readarray -t a < list; rm -rf \"${a[@]}\"",
+                        "while read -r d; do e=$d; rm -rf \"$e\"; done < list"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("while read -r f; do rm -f \"./${f:?}\"; done < list",
+                        "while read -r f; do rm -f \"/a/b/${f:?}\"; done < list",
+                        "while read -r f; do rm -f \"/a/b/$f.log\"; done < list",
+                        "while read -r f; do echo \"$f\"; done < list; rm -f /a/b/c"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+        reason = self.fire("while read f; do rm \"$f\"; done < x")["permissionDecisionReason"]
+        self.assertIn("a line `read` took in", reason)
+        self.assertIn('"./${p:?}"', reason)
+        self.assertNotIn("${p:?}", self.fire("rm -rf \"$X\"")["permissionDecisionReason"])
+
+    def test_a_loop_over_a_quoted_substitution_can_have_an_empty_item(self):
+        for command in ("for e in \"$(cmd)\"; do rm -rf \"$HOME/$e\"; done",
+                        "for e in a \"$(cmd)\"; do rm -rf \"$HOME/$e\"; done",
+                        "for e in $(a) \"$(cmd)\"; do rm -rf \"$HOME/$e\"; done",
+                        "for e in \"`cmd`\"; do rm -rf \"/a/b/$e\"; done",
+                        "for e in \"$(a)$(b)\"; do rm -rf \"/a/b/$e\"; done"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("for f in $(ls /a/b); do rm -f \"/a/b/$f\"; done",
+                        "for f in `ls /a/b`; do rm -f \"/a/b/$f\"; done",
+                        "for f in \"x$(cmd)\"; do rm -f \"/a/b/$f\"; done",
+                        "for f in $(ls /a/b) \"x$(cmd)\"; do rm -f \"/a/b/$f\"; done",
+                        "for f in \"x$(cmd)\" $(ls /a/b); do rm -f \"/a/b/$f\"; done",
+                        "for f in \"$(cmd)\"; do rm -f \"/a/b/${f:?}\"; done"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
+    def test_an_untrusted_cd_holds_for_the_rest_of_the_command(self):
+        for command in ("cd \"$(cmd)\" && (cd /a/b && make); rm -rf dist",
+                        "cd \"$X\" || cd /a/b; rm -rf build", "cd \"$X\"; cd /a/b && rm -rf build",
+                        "cd \"$X\"; cd -; rm -rf build", "cd /a/b; cd \"$X\"; cd /a/b; rm -rf build",
+                        "cd \"$X\" || cd ~; rm -rf /a/b build",
+                        # A find that filters what it deletes too.
+                        "cd \"$(cmd)\" && find . -name x -delete",
+                        "cd \"$X\" && find -name x -delete",
+                        "cd \"$X\" && find src -name x -exec rm {} +"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("cd \"$X\"; cd /a/b && rm -rf /a/b/build", "cd /a; cd /a/b && rm -rf build",
+                        "(cd \"$X\" && make); cd /a/b && rm -rf build",
+                        "d=$(mktemp -d); (cd \"$d\" && npm pack); find . -name '*.tgz' -delete",
+                        "cd \"$X\" && find /a/b -name x -delete",
+                        "cd ~/code && find . -name __pycache__ -exec rm -rf {} +",
+                        "cd ~ && find code -name __pycache__ -exec rm -rf {} +"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
+    def test_a_find_filter_after_the_delete_comes_too_late(self):
+        for command in ("find ~ -exec rm -rf {} \\; -name x", "find ~ -exec rm -rf {} + -name x",
+                        "find ~ -delete -name x", "find ~ -delete \\( -name x \\)",
+                        "cd ~; find -delete -name x", "cd ~; find -delete",
+                        "find /tmp -type f -exec rm {} \\; -size +100M",
+                        "cd ~ && find code -exec rm -rf {} \\; -name x"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("find ~/code -name x -delete -print", "find ~ -exec ls {} \\; -name x -delete",
+                        "find ~/code -name d -prune -o -name '*.pyc' -delete",
+                        "cd /a/b && find -delete -name x"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
+    def test_a_find_filter_counts_in_its_own_branch(self):
+        for command in ("find ~/code -name keep -prune -o -exec rm -rf {} +",
+                        "find ~/code -name x -or -delete", "find ~/code -name x , -delete",
+                        "find ~/code \\( -name x -o -type f \\) -delete",
+                        "find ~/code \\( -type f -o -name x \\) -delete",
+                        "find ~/code '(' -name x ')' -o -delete",
+                        "find ~/code -name x -o \\( -type d \\) -delete",
+                        "find ~/code \\( -name x -o \\( -type f \\) \\) -delete",
+                        "find ~/code \\( -type f -o \\( -name x \\) \\) -delete",
+                        "find ~/code \\( -name x , -delete \\)",
+                        "find ~/code -name x -delete -o -delete",
+                        "find ~/code -name x -exec rm {} \\; -o -exec rm -rf {} +",
+                        "find ~/code -exec grep -name x {} \\; -delete",
+                        "find ~/code -type f -exec grep -name x {} + -delete",
+                        "find ~/code -exec find {} -delete \\; -name x",
+                        "cd ~ && find code -name x -o -delete"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("find ~/code -name d -prune -o -type f -name '*.pyc' -delete",
+                        "find ~/code -name d -prune -o \\( -name a -o -name b \\) -delete",
+                        "find ~/code \\( \\( -name a -o -name b \\) -o -empty \\) -delete",
+                        "find ~/code -name x \\( -type f -o -type l \\) -delete",
+                        "find ~/code -name x \\( -type f -o -delete \\)",
+                        "find ~/code -name x -exec grep -o y {} \\; -delete",
+                        "find ~/code -name x -exec grep + -o {} \\; -delete",
+                        "find ~/code -type f -o \\( -name x \\) -delete",
+                        "find ~/code -type f -exec grep -o y {} + -name x -delete",
+                        "find ~/code -name x -exec cp {} y \\; -exec rm {} \\;",
+                        "find ~/code ! -name x -delete", "find /a/b -name x -o -delete"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
+    def test_a_finds_escaped_operands_are_its_arguments(self):
+        for command in ("find ~ \\( -type f -o -type l \\) -delete",
+                        "find ~ '(' -type f -o -type l ')' -delete",
+                        "find ~ \"(\" -type f \")\" -exec rm {} \\;",
+                        "find \\( -type f \\) -delete; cd \"$X\"; find \\( -type f \\) -delete",
+                        "cd \"$X\" && find . \\( -name a -o -name b \\) -delete",
+                        "find $Q \\( -name a \\) -delete", "find ~ -exec ls {} \\; -delete",
+                        "find ~ -exec ls {} ';' -delete", "ls {} \\;;rm -rf ~",
+                        "(find ~ \\( -type f \\) -delete)", "x=$(find ~ \\( -type f \\) -delete)"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("find ~/code \\( -name '*.pyc' -o -name __pycache__ \\) -exec rm -rf {} +",
+                        "cd /a/b && find . \\( -name a -o -name b \\) -delete",
+                        "find /a/b \\( -type f -o -type l \\) -delete",
+                        "find \\( -type f \\) -delete",
+                        "find ~ \\( -name x \\) -exec ls {} \\; ; rm -f /a/b"):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
 
@@ -274,7 +521,6 @@ class DeleteGuard(unittest.TestCase):
     def test_variables_the_command_sets_are_fine(self):
         for command in ("S=/tmp/claude-1000/x; rm -rf $S/a", "export S=/a/b && rm -rf \"$S\"",
                         "for d in a b; do rm -rf $d; done",
-                        "while read f; do rm -f \"$f\"; done < list",
                         "for pair in \"a b\"; do set -- $pair; job=$1; rm -f -- \"/c/$job.done\"; done",
                         "rm -rf $HOME/.cache/foo", "rm -f /tmp/x.$$"):
             with self.subTest(command=command):
