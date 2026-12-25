@@ -3181,6 +3181,9 @@ class RealTmux(unittest.TestCase):
                 self.ti("send-keys", "-K", "-c", client, k)
                 time.sleep(0.2)
 
+        with open(os.path.join(REPO, "tmux", "claude-saved")) as f:
+            fmt = re.search(r"local fmt='(.*)'", f.read())[1]     # what the Shelf menu acts on
+        self.assertEqual(self.ti("list-clients", "-F", fmt).stdout.split()[0], claude)
         for keys, want in ((("M-v",), ["paste-inbox", "paste", claude]),
                            (("C-b", "Enter", "*"), ["claude-saved", "star", claude]),
                            (("C-b", "Enter", "v"), ["claude-saved", "shelve", claude]),

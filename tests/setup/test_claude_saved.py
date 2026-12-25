@@ -41,7 +41,7 @@ case "$1" in
       '#{pane_current_command}') printf '%s\n' "$STUB_COMMAND" ;;
       '#{window_panes}') echo "${STUB_WINDOW_PANES:-1}" ;;
       '#{@tab_place}x') printf '%sx\n' "${STUB_PLACE:-}" ;;
-      '#{pane_id} #{session_id} #{client_height} #{client_width}')
+      '#{?@tray_of,#{@tray_of},#{pane_id}} #{session_id} #{client_height} #{client_width}')
         echo "$STUB_CLIENT_PANE \$1 $STUB_HEIGHT $STUB_WIDTH" ;;
     esac ;;
   show|show-options) printf '%s\n' "${STUB_STATE:-}" ;;
