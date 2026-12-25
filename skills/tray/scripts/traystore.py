@@ -98,12 +98,14 @@ TABLES = (
     # the pane that draws a scope's Tray and the Claude it is beside, each as pane_here says it, and
     # what he can see of it (SHOWN)
     """create table pane(scope text primary key, id text not null, beside text not null,
-         shown text not null, beat real not null) without rowid""")
+         shown text not null, beat real not null) without rowid""",
+    # what he typed on an item and hasn't sent
+    "create table draft(item integer primary key, text text not null)")
 # From the schema before, by its number.
 UPGRADES = {1: (
     "alter table item add column opened int not null default 0",  # the words he last opened
     "alter table reader add column stopped text not null default 'no'",
-    TABLES[-1])}
+    *TABLES[-2:])}
 
 
 class Refused(Exception):
@@ -861,8 +863,18 @@ def hayden(d: sqlite3.Connection, scope_key: str, act: dict) -> dict:
         reason = NOT_FOR_THE_TRAY if do == "remove" else None
         d.execute("update item set state=?, answer=?, reason=?, rev=rev+1, opened=words where id=?",
                   (state, answer, reason, row["id"]))
+        if do in ("answer", "note"):
+            d.execute("delete from draft where item=?", (row["id"],))
         add_event(d, row, "Hayden", do, act.get("text"))
     return {"ok": 1}
+
+
+def keep_draft(d: sqlite3.Connection, item: int, text: str) -> None:
+    """What he has typed on an item so far. It is his alone: no session is told."""
+    if text:
+        d.execute("insert or replace into draft values(?,?)", (item, text))
+    else:
+        d.execute("delete from draft where item=?", (item,))
 
 
 def opened(d: sqlite3.Connection, key: str, item: int, rev: int) -> None:
@@ -873,8 +885,10 @@ def opened(d: sqlite3.Connection, key: str, item: int, rev: int) -> None:
 
 def shown_items(d: sqlite3.Connection, where: str, *args) -> list[dict]:
     rows = d.execute("select id, item.scope, kind, title, body, state, answer, author, rev, reason, "
-                     "opened<words as new, need as waits from item "
-                     f"join follow on item=id and follow.scope=item.scope where {where}", args)
+                     "opened<words as new, need as waits, coalesce(text,'') as draft, "
+                     "(select max(seq) from event where event.item=id) as seq from item "
+                     "join follow on follow.item=id and follow.scope=item.scope "
+                     f"left join draft on draft.item=id where {where}", args)
     return [{**dict(row), "scope": row["scope"], "body": json.loads(row["body"]),
              "new": bool(row["new"]), "waits": bool(row["waits"])} for row in rows.fetchall()]
 
@@ -886,8 +900,7 @@ def board(d: sqlite3.Connection, at: At) -> dict:
     try:
         items = shown_items(d, "state<>'closed' and item.scope=? order by id", at.scope)
         closed = shown_items(d, "state='closed' and item.scope=? and (select max(t) from event "
-                             "where item=id)>? order by (select max(seq) from event where item=id) "
-                             "desc limit ?", at.scope, time.time() - RECENT, CLOSED_SHOWN)
+                             "where event.item=id)>? order by seq desc limit ?", at.scope, time.time() - RECENT, CLOSED_SHOWN)
         lanes = {}
         if at.is_lead:
             for item in shown_items(d, "state<>'closed' and item.scope like ? and item.scope<>? "

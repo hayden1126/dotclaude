@@ -20,6 +20,7 @@ import tomllib
 import traceback
 from typing import NamedTuple
 
+import trayfile
 import trayterm
 import traystore
 import trayview
@@ -120,15 +121,25 @@ def look_around(me: str, claude: str) -> Place | None:
     return Place(int(window_width), active == "1", zoomed == "1", star, title, folder)
 
 
-def plan(place: Place, is_small: bool, width: int, has_items: bool) -> tuple[int, str]:
-    """How wide the Tray should be, and what he can see of it (traystore.SHOWN)."""
-    if is_small or place.window_width < NARROW:
+def plan(place: Place, wish: str | None, width: int, has_items: bool) -> tuple[int, str]:
+    """How wide the Tray should be, and what he can see of it (traystore.SHOWN). wish: the size he
+    chose himself, open or strip."""
+    is_open = wish == "open"
+    if wish == "strip" or place.window_width < NARROW and not is_open:
         return STRIP, "strip"
     if place.is_zoomed and not place.is_active:
         return width, "strip"
-    if not has_items:
-        return STRIP, "empty"
-    return width, "open"
+    return (width if has_items or is_open else STRIP), "open" if has_items else "empty"
+
+
+def folders_of(at: traystore.At) -> dict[str, str]:
+    """The checkout of each lane of the repo, as far as its record can be trusted: a sandboxed
+    session can write those."""
+    lib = traystore.lanelib()
+    repo = lib.Repo(os.path.dirname(at.common), at.common)
+    lanes = repo.lanes()
+    return {lane["id"]: lane["path"] for lane in lanes
+            if lib.is_live(lane) and not lib.worktree_problem(repo, lane["path"], lanes)}
 
 
 # ---- its settings -----------------------------------------------------------------------------
@@ -159,14 +170,19 @@ class Pane:
         self.name, self.beside = traystore.pane_here(me), traystore.pane_here(claude)
         self.switch = traystore.Switch(at.config)
         self.keys = trayterm.Keys()
-        self.view = trayview.View(settings())
-        self.is_small, self.width = False, WIDTHS[0]
+        self.settings = settings()
+        self.view = trayview.View(self.settings)
+        self.wish, self.width = None, WIDTHS[0]  # the size he asked for, and how wide open is
+        self.was = None         # whether the window was narrow and the Tray had items
+        self.is_strip = False
         self.board, self.stamp = None, None
         self.place: Place | None = None
         self.copied: dict = {}  # what its own pane has of Claude's
         self.fitted = None      # the window's width and the Tray's, when it was last fitted
         self.shown = None       # as last told to the store
         self.beat = self.asked = self.read = float("-inf")
+        self.lanes: dict[str, str] = {}  # each lane's folder
+        self.lanes_read = float("-inf")
         self.began = time.monotonic()
         self.to_copy: tuple[float, str] | None = None
 
@@ -195,16 +211,45 @@ class Pane:
             if self.place is None:
                 return "no Claude beside it"
             self.copy_claudes(self.place)
+        self.look_at_files(t)
         if self.place is None:
             return None
-        width, shown = plan(self.place, self.is_small, self.width, self.has_items())
+        has_items = self.view.has_items(self.board)
+        self.keep_wish((self.place.window_width < NARROW, has_items))
+        width, shown = plan(self.place, self.wish, self.width, has_items)
+        self.is_strip = width == STRIP
         self.fit(width)
         if (is_due or shown != self.shown) and not self.tell(shown):
             return "a newer Tray took over"
         return None
 
-    def has_items(self) -> bool:
-        return bool(self.board and (self.board["items"] or self.board["lanes"]))
+    def keep_wish(self, now: tuple[bool, bool]) -> None:
+        """Open lasts while what made it a strip does: until the window's width crosses NARROW, or
+        the last item goes."""
+        if self.was and self.wish == "open" and (now[0] != self.was[0] or self.was[1] > now[1]):
+            self.wish = None
+        self.was = now
+
+    def look_at_files(self, t: float) -> None:
+        """The lanes, for the lead's count of them, and the files of the items he has open."""
+        if self.at.is_lead:
+            self.view.lanes = len(self.folders_by_lane(t))
+        self.view.files = {i["id"]: trayfile.look(i["body"]["file"], self.folders(i))
+                           for i in self.view.open_files(self.board)}
+
+    def folders_by_lane(self, t: float) -> dict[str, str]:
+        if t - self.lanes_read >= ASK_IDLE:
+            self.lanes_read = t
+            try:
+                self.lanes = folders_of(self.at)
+            except Exception:  # whatever is wrong with the records, the Tray goes on without
+                self.lanes = {}
+        return self.lanes
+
+    def folders(self, item: dict) -> list[str]:
+        """Where a file of this item may be read: its lane's checkout and the main one."""
+        own = self.folders_by_lane(time.monotonic()).get(traystore.lane_name(item["scope"]))
+        return [*([own] if own else []), os.path.dirname(self.at.common)]
 
     def tell(self, shown: str) -> bool:
         """The beat. False: a newer pane has the place. It needn't outlast a power cut, so it
@@ -254,15 +299,18 @@ class Pane:
             tmux("resize-pane", "-t", self.me, "-x", str(width))
 
     # ---- what he does
-    def on(self, event) -> None:
-        """One key, click or paste. What the view makes of it comes back as an act."""
+    def on(self, event) -> bool:
+        """One key, click or paste. What the view makes of it comes back as acts. Returns whether
+        there were any."""
         if event == trayterm.Key("focus"):
             self.asked = float("-inf")  # its title shows from now on
-        for act, *args in self.view.on(event, self.board):
+        acts = self.view.on(event)
+        for act, *args in acts:
             getattr(self, f"do_{act}")(*args)
+        return bool(acts)
 
     def do_small(self) -> None:
-        self.is_small = not self.is_small
+        self.wish = "open" if self.is_strip else "strip"
 
     def do_width(self) -> None:
         self.width = WIDTHS[(WIDTHS.index(self.width) + 1) % len(WIDTHS)]
@@ -284,9 +332,62 @@ class Pane:
             traystore.opened(self.d, self.at.key, item, rev)
         self.stamp = None
 
-    def do_copy(self, text: str) -> None:
+    def do_draft(self, item: int, text: str) -> None:
+        """What he typed so far. Until the store has it, the view does."""
+        with contextlib.suppress(sqlite3.Error):
+            traystore.keep_draft(self.d, item, text)
+        self.stamp = None
+
+    def do_leave(self) -> None:
+        """Back to Claude, so that what he types next goes there."""
+        if self.place and not self.place.is_zoomed:
+            with contextlib.suppress(TmuxFailed):
+                tmux("select-pane", "-t", self.claude)
+
+    def do_copy(self, number: int) -> None:
+        """What an item gives him to paste: its text, or else its file, or else the file's path."""
+        item = self.view.item(number)
+        text, command = trayview.body_text(item, "copy"), None
+        if not text:
+            path, folders = item["body"]["file"], self.folders(item)
+            try:
+                file = trayfile.read(path, folders)
+            except trayfile.TooLong:
+                return self.too_long(number, "", trayfile.copy_command(path, self.settings.host), True)
+            except trayfile.NotShown:
+                text = path
+            else:
+                seen = self.view.files.get(number)
+                if seen and seen.file and seen.file.stamp != file.stamp:
+                    return self.view.said(number, "its file has just changed. Look at it again, "
+                                                  "then copy it.")
+                text, command = file.text, trayfile.copy_command(path, self.settings.host)
+                if not trayterm.fits(text):
+                    return self.too_long(number, text, command, True)
+        self.do_text(text, ("copy", number))
+
+    def too_long(self, number: int, text: str, command: str | None, is_file: bool) -> None:
+        size = f"{len(text.encode()):,} bytes" if text else f"over {trayfile.READ_MAX:,} bytes"
+        why = f"too long to copy from here ({size}, and {trayterm.COPY_MAX:,} get through)."
+        if command:
+            why += (" This copies the whole file from a terminal tab on your computer, as the file is "
+                    "at that moment.")
+        elif is_file:
+            why += " With host in ~/.config/dotclaude/tray.toml there is a command for it here."
+        else:
+            why += " Ask the session to put it in a file."
+        self.view.said(number, why, command)
+
+    def do_text(self, text: str, target: tuple) -> None:
+        """To his clipboard."""
+        if not trayterm.fits(text):
+            return self.too_long(target[1], text, None, False)
+        with contextlib.suppress(TmuxFailed):  # it can't say: then try
+            if tmux("show-options", "-sv", "set-clipboard").strip() != "on":
+                return self.view.say("Not copied: tmux's set-clipboard option isn't on.")
         self.screen.copy(" ")
         self.to_copy = (time.monotonic() + trayterm.COPY_GAP, text)
+        self.view.copied(*target)
 
     # ---- the loop
     def run(self) -> str:
@@ -295,7 +396,7 @@ class Pane:
         while True:
             if why := self.look():
                 return why
-            self.screen.draw(self.view.rows(self.board, *self.screen.size()))
+            self.draw()
             ready = select.select([self.screen.fd_in, woken], [], [], self.pause())[0]
             if self.to_copy and time.monotonic() >= self.to_copy[0]:
                 self.screen.copy(self.to_copy[1])
@@ -312,8 +413,14 @@ class Pane:
                 events = self.keys.feed(data)
             else:
                 events = self.keys.late()
-            for event in events:
-                self.on(event)
+            for event in events:  # each on what the one before left, as he sees it
+                if self.on(event):
+                    if why := self.look():
+                        return why
+                    self.draw()
+
+    def draw(self) -> None:
+        self.screen.draw(self.view.rows(self.board, *self.screen.size()))
 
     def pause(self) -> float:
         if self.keys.rest and self.keys.pasting is None:

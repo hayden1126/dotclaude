@@ -57,8 +57,10 @@ def safe(text: str, keep: str = "") -> str:
 
 def width(text: str) -> int:
     """How many cells it takes."""
-    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF"
-               else 1 for c in text)
+    if text.isascii():
+        return len(text)
+    return sum(0 if unicodedata.category(c) in ("Mn", "Me")
+               else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
 class Keys:

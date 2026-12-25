@@ -25,6 +25,7 @@ sys.path[:0] = [SCRIPTS, os.path.join(REPO, "tests", "lanes")]
 import _fixture  # noqa: E402  (tests/lanes)
 import lanelib  # noqa: E402  (on sys.path through _fixture)
 import test_park  # noqa: E402  (by module, or its tests would be collected here too)
+import traypane  # noqa: E402
 import traystore  # noqa: E402
 
 TRAY_STORE, TRAY = (os.path.join(SCRIPTS, name) for name in ("tray-store", "tray"))
@@ -344,6 +345,30 @@ class ThePane(Store):
         traystore.opened(self.d, TWO, item, 1)  # not that repo's: nothing happens
         self.assertIsNone(self.pending())
         self.assertEqual(self.rev(item), 1)
+
+    def test_what_he_typed_is_kept_until_it_is_sent_and_tells_nobody(self):
+        item, other = self.file("One", kind="waiting"), self.file("Two")
+        drafts = lambda: [i["draft"] for i in self.board()["items"]]
+        self.assertEqual(drafts(), ["", ""])
+        traystore.keep_draft(self.d, item, "the cust")
+        traystore.keep_draft(self.d, item, "the customer's")
+        traystore.keep_draft(self.d, other, "x")
+        traystore.keep_draft(self.d, other, "")
+        self.assertEqual(drafts(), ["the customer's", ""])
+        self.assertIsNone(self.pending())
+        self.op("withdraw", id=item, rev=1, reason="replaced")
+        self.assertEqual(self.board()["closed"][0]["draft"], "the customer's")
+        self.him("untick", item)
+        self.assertEqual(drafts(), ["the customer's", ""])
+        self.him("answer", item, "the customer's")
+        self.assertEqual(drafts(), ["", ""])
+
+    def test_the_latest_act_is_the_one_with_the_highest_seq(self):
+        one, two = self.file("One"), self.file("Two")
+        self.him("tick", two)
+        self.him("tick", one)
+        self.assertEqual([i["id"] for i in sorted(self.board()["items"], key=lambda i: i["seq"])],
+                         [two, one])
 
     def test_recently_closed_newest_first_with_a_limit(self):
         for n in range(traystore.CLOSED_SHOWN + 2):
@@ -920,7 +945,7 @@ class TheFile(Store):
                              [(4, "Kept", "ticked")])
             new = traystore.connect(os.path.join(self.tmp, "new.db"))
             columns = lambda d: {t: [tuple(c)[1:] for c in d.execute(f"PRAGMA table_info({t})")]
-                                 for t in ("item", "event", "follow", "reader", "pane")}
+                                 for t in ("item", "event", "follow", "reader", "pane", "draft")}
             self.assertEqual(columns(d), columns(new))
             new.close()
 
@@ -1220,6 +1245,18 @@ class Identity(_fixture.LanesRepo):
     def test_who_is_on(self):
         self.assertEqual(self.scope(self.main), f"{self.key}/main")
         self.assertEqual(self.scope(self.lane_path("chart")), f"{self.key}/chart")
+
+    def test_only_a_real_checkout_of_a_lane_counts_as_its_folder(self):
+        """The pane reads files there, and a sandboxed session can write a lane's record."""
+        self.lane("new", "table")
+        at = traystore.At(f"{self.key}/main", "", self.common)
+        chart, table = self.lane_path("chart"), self.lane_path("table")
+        self.assertEqual(traypane.folders_of(at), {"chart": chart, "table": table})
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.mkdir(elsewhere)
+        with open(os.path.join(self.common, "lanes/table/lane.json"), "w") as f:
+            json.dump({**self.lane_json("chart"), "id": "table", "path": elsewhere}, f)
+        self.assertEqual(traypane.folders_of(at), {"chart": chart})
 
     def test_who_is_off(self):
         side, plain = os.path.join(self.tmp, "side"), os.path.join(self.tmp, "plain")

@@ -1,0 +1,544 @@
+"""What the Tray draws and what a key or click on it means (skills/tray/scripts/trayview.py)."""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/tray/scripts"))
+import trayfile  # noqa: E402
+import trayview  # noqa: E402
+from traypane import Settings  # noqa: E402
+from trayterm import Key, Mouse, Text, width  # noqa: E402
+
+LONG = "Run the order note migration in production, before deploying the new version of the shop app"
+SGR = re.compile(r"\x1b\[0(?:;1)?;38;2;[0-9;]+;48;2;[0-9;]+m")
+WIDTHS = (44, 52, 60)
+
+
+def item(number, title="Run it", kind="step", state="open", waits=True, lane="x", new=False,
+         answer=None, reason=None, draft="", rev=1, **body):
+    return {"id": number, "scope": f"k/{lane}", "kind": kind, "title": title, "body": body,
+            "state": state, "answer": answer, "author": f"k/{lane}", "rev": rev, "reason": reason,
+            "new": new, "waits": waits, "draft": draft, "seq": number}
+
+
+def board(*items, closed=(), lanes=None, stopped="no", lane="x"):
+    return {"lane": lane, "items": list(items), "closed": list(closed), "attended": True,
+            "stopped": stopped, "lanes": [{"lane": n, "items": i} for n, i in (lanes or {}).items()]}
+
+
+class Drawn(unittest.TestCase):
+    """A view, and what is on its screen."""
+
+    def setUp(self):
+        self.time = 1000.0
+        self.view = trayview.View(Settings(is_plain=True))
+        self.view.clock = lambda: self.time
+        self.size, self.board = (52, 40), board()
+
+    def draw(self, new_board=None, size=None):
+        """The screen as plain text, after a check that each row is exactly as wide as the pane and
+        holds nothing but colours and printable text."""
+        self.board, self.size = new_board or self.board, size or self.size
+        rows = self.view.rows(self.board, *self.size)
+        self.text = [SGR.sub("", row) for row in rows]
+        self.colours = rows
+        self.assertEqual(len(rows), self.size[1])
+        for row in self.text:
+            self.assertTrue(row.isprintable(), repr(row))
+            self.assertEqual(width(row), self.size[0], repr(row))
+        self.time += 1
+        return "\n".join(self.text)
+
+    def find(self, text, nth=0):
+        """The cell where the text is."""
+        found = [(m.start(), y) for y, row in enumerate(self.text)
+                 for m in re.finditer(re.escape(text), row)]
+        self.assertGreater(len(found), nth, f"{text!r} is not on the screen:\n" + "\n".join(self.text))
+        x, y = found[nth]
+        return width(self.text[y][:x]), y
+
+    def click(self, text, nth=0, shift=0):
+        x, y = self.find(text, nth)
+        acts = self.view.on(Mouse("press", x + shift, y))
+        self.draw()
+        return acts
+
+    def press(self, *events):
+        acts = []
+        for event in events:
+            acts += self.view.on(Key(event) if len(event) > 1 else Text(event))
+            self.draw()
+        return acts
+
+    def type(self, text):
+        for c in text:
+            self.view.on(Text(c))
+            self.draw()
+
+
+class Looks(Drawn):
+    def test_every_state_fits_at_every_size(self):
+        """draw() checks each row. Down to one row, and with names and text of any length."""
+        wide = "你好" * 30
+        both = [item(1, LONG, text=wide, copy="ls\n\tcd " + "x" * 200, file="/a/" + "b" * 200),
+                item(2, wide, "waiting", new=True), item(3, "x" * 120, "note"),
+                item(4, "e\u0301" * 50 + "👩‍👩‍👧 ⚠️", state="answered", answer=wide)]
+        shown = board(*both, lane="main", stopped="esc", closed=[item(5, wide, state="closed",
+                      reason="no longer applies", draft=wide)],
+                      lanes={"a-lane-with-a-very-long-name": [item(6, wide), item(7, state="ticked")]})
+        self.view.lanes = 12
+        self.view.say(wide, "ssh pc cat " + "y" * 90)
+        for target in (("open", 1), ("open", 2), ("open", 3), ("open", 6), ("checked", ""),
+                       ("closed",), ("lane", "a-lane-with-a-very-long-name")):
+            for columns in (1, 3, 19, 20, *WIDTHS, 200):
+                for lines in (1, 2, 5, 12, 40, 120):
+                    self.draw(shown, (columns, lines))
+            self.view.opened.add(target)
+        self.view.act(("type", 1))
+        for columns in (20, *WIDTHS):
+            for at in (0, 1, 30, 60):
+                self.view.drafts[1], self.view.at = wide, at
+                self.draw(shown, (columns, 40))
+        self.assertIn("▍", "".join(trayview.View(Settings()).rows(board(
+            item(1, draft="x")), 52, 40)))
+
+    def test_a_lanes_tray(self):
+        text = self.draw(board(
+            item(1, "Later", waits=False), item(2, LONG, copy="ls"), item(3, "A freeze", "note"),
+            item(4, "Old", state="ticked"), closed=[item(5, state="closed", reason="done")]))
+        self.assertTrue(text.startswith(" Tray · x "), text)
+        for row in ("╭─ For you  2  ───", "│ ☐ ▸ Run the order note migration in      copy  │",
+                    "│     production, before deploying the…          │", "│ ☐ ▸ Later  ",
+                    "│ ▸ 1 done, the session is checking           ↶  │", "╭─ Keep at hand ──",
+                    "│ ▸ A freeze ", "   ▸ 1 recently closed", " ↑↓ move · Tab box · w width"):
+            self.assertIn(row, text)
+        self.assertLess(self.find("Run the order"), (99, self.find("Later")[1]))  # it waits for that
+
+    def test_what_a_session_waits_for_comes_first(self):
+        self.draw(board(item(1, "Later", waits=False), item(2, "Now")))
+        self.assertLess(self.find("Now")[1], self.find("Later")[1])
+
+    def test_a_long_title_has_two_rows_until_it_is_opened(self):
+        self.draw(board(item(1, LONG)))
+        self.assertNotIn("shop app", "\n".join(self.text))
+        self.assertEqual(self.click("Run the order"), [])
+        self.assertIn("shop app", "\n".join(self.text))
+        self.assertNotIn("…", "\n".join(self.text))
+
+    def test_an_opened_item(self):
+        self.view.files = {7: trayfile.Seen("db/2.sql", trayfile.File("alter\n  add x;\n", (1,)))}
+        self.draw(board(item(7, text="Paste it there.", file="/r/db/2.sql", new=True)))
+        self.assertEqual(self.click("Run it"), [("opened", 7, 1)])
+        rows = [row.strip("│ ") for row in self.text[4:10]]
+        self.assertEqual([r.rstrip() for r in rows],
+                         ["Paste it there.", "db/2.sql", "alter", "add x;",
+                          "✎ Write the session a note", "T7 · from x" + " " * 29 + "✕"])
+        self.assertEqual(self.click("Run it"), [])
+        self.assertNotIn("Paste it there.", "\n".join(self.text))
+
+    def test_a_file_that_is_not_shown_says_why(self):
+        self.view.files = {7: trayfile.Seen("~/x", None, "outside of it")}
+        self.view.opened.add(("open", 7))
+        self.assertIn("(outside of it)", self.draw(board(item(7, file="/home/x"))))
+
+    def test_a_lead_sees_who_needs_him(self):
+        self.view.lanes = 9
+        text = self.draw(board(item(1), lane="lead", lanes={
+            "export": [item(2, "First of export"), item(3, "Second")],
+            "roles": [item(4, "Only this"), item(5, state="ticked")],
+            "quiet": [item(6, "n", "note"), item(7, state="answered", answer="x")]}))
+        for row in ("╭─ Lanes ", " 2 need you ╮", "▸ export      First of export ", " 2  │",
+                    "▸ roles       Only this ", "  7 more      nothing for you"):
+            self.assertIn(row, text)
+        self.assertNotIn("quiet", text)
+        self.click("roles")
+        self.assertIn("│   ☐ ▸ Only this", "\n".join(self.text))
+        self.assertEqual(self.click("☐", 1), [("item", "tick", 4, 1), ("leave",)])
+        self.assertEqual(self.click("↶"), [("item", "untick", 5, 1), ("leave",)])
+
+    def test_items_of_a_lane_follow_each_other_and_the_leads_own_have_a_gap(self):
+        self.view.opened.add(("lane", "a"))
+        self.draw(board(item(1, "One"), item(2, "Two"), lanes={"a": [item(3, "Three"), item(4, "Four")]}))
+        row = lambda text: self.find(text)[1]
+        self.assertEqual((row("Two") - row("One"), row("Four") - row("Three")), (2, 1))
+
+    def test_who_filed_it(self):
+        self.view.opened |= {("open", 1), ("open", 2)}
+        text = self.draw(board(item(1, lane="main"), item(2, lane="other")))
+        self.assertIn("T1 · from lead", text)
+        self.assertIn("T2 · from other", text)
+
+    def test_the_text_to_copy_goes_before_the_files_own(self):
+        self.view.files = {1: trayfile.Seen("a.txt", trayfile.File("of the file", (1,)))}
+        self.view.opened.add(("open", 1))
+        text = self.draw(board(item(1, copy="to copy", file="/a.txt")))
+        self.assertIn("a.txt", text)
+        self.assertIn("to copy", text)
+        self.assertNotIn("of the file", text)
+
+    def test_a_strip_has_the_count_and_opens_anywhere(self):
+        self.draw(board(item(1), item(2, "n", "note"), lanes={"a": [item(3), item(4)]}), (3, 20))
+        self.assertEqual(self.text[:3], [" ◂ ", " 3 ", "   "])
+        for y in (0, 1, 19):
+            self.assertEqual(self.view.on(Mouse("press", 1, y)), [("small",), ("leave",)])
+        self.assertEqual(self.draw(board(), (3, 2)), " ◂ \n   ")
+        self.draw(board(*(item(n) for n in range(150))))
+        self.assertEqual(self.text[1], "99+")
+
+    def test_what_the_tray_says_itself(self):
+        self.assertIn(" ! The session has stopped. Send it a message, and", self.draw(
+            board(item(1), stopped="esc")))
+        self.assertIn("stopped on an error", self.draw(board(item(1), stopped="error")))
+        self.assertNotIn(" ! ", self.draw(board(item(1))))
+        self.view.trouble = "The store is away"
+        self.assertIn(" ! The store is away", self.draw())
+        self.assertIn(" ! The store is away", "\n".join(SGR.sub("", r) for r in
+                                                          trayview.View.rows(self.view, None, 52, 9)))
+        self.assertIn("Nothing for you right now.", self.draw(board()))
+
+    def test_a_new_item_is_tinted_until_it_is_opened(self):
+        plain = lambda new: self.draw(board(item(1, new=new))) and self.colours[3]
+        self.assertNotEqual(plain(True), plain(False))
+
+    def test_hidden_characters_of_an_item_never_reach_the_terminal(self):
+        bad = "a\x1b]52;c;eA==\x07b\u202ec\u200bd\x9be"
+        self.view.opened |= {("open", 1), ("checked", ""), ("closed",)}
+        self.view.files = {1: trayfile.Seen(bad, None, bad)}
+        text = self.draw(board(item(1, bad, text=bad, copy=bad, file=bad, lane=bad, draft=bad),
+                               item(2, bad, state="answered", answer=bad, draft=bad), lane=bad,
+                               closed=[item(3, bad, state="closed", reason=bad, draft=bad)],
+                               lanes={bad: [item(4, bad)]}))  # draw() looks at each row
+        self.assertIn("a]52;c;eA==bcde", text)
+        self.assertNotIn("\ufe0f", self.draw(board(item(1, "\u26a0\ufe0f careful"))))
+
+
+class Clicks(Drawn):
+    def test_what_each_target_does(self):
+        self.view.opened.add(("open", 1))
+        self.draw(board(item(1, copy="ls", rev=3), item(2, state="ticked", rev=5),
+                        closed=[item(3, state="closed", reason="done", rev=9)]))
+        self.click("recently closed")
+        for text, nth, want in ((" copy ", 0, ("copy", 1)), ("✕", 0, ("item", "remove", 1, 3)),
+                                ("↶", 0, ("item", "untick", 2, 5)),
+                                ("↶", 1, ("item", "untick", 3, 9)), ("↔", 0, ("width",)),
+                                ("–", 0, ("small",)), ("☐", 0, ("item", "tick", 1, 3))):
+            with self.subTest(text=text, nth=nth):
+                self.view.opened.add(("open", 1))
+                self.draw()
+                self.assertEqual(self.click(text, nth), [want, ("leave",)])
+        self.assertEqual(self.click("Tray"), [])
+        self.assertEqual(self.click("For you"), [])
+
+    def test_the_arrow_on_the_count_takes_the_latest_one_back(self):
+        early, late = item(8, "Early", state="ticked"), item(2, "Late", state="answered", answer="y")
+        late["seq"] = 99
+        self.draw(board(early, late))
+        self.assertEqual(self.click("↶"),
+                         [("item", "untick", 2, 1), ("draft", 2, "y"), ("leave",)])
+        early["draft"] = "z"
+        self.draw(board({**late, "draft": "newer"}))
+        self.assertEqual(self.click("↶"), [("item", "untick", 2, 1), ("leave",)])  # it stays his
+        self.draw(board(early, late))
+        self.click("2 done")
+        self.assertIn("✓ Late · y", "\n".join(self.text))
+
+    def test_a_click_where_something_just_moved_counts_for_nothing(self):
+        self.draw(board(item(1, "One"), item(2, "Two")))
+        x, y = self.find("☐")
+        self.draw(board(item(2, "Two")))
+        self.time -= 1  # it was drawn just now
+        self.assertEqual(self.view.on(Mouse("press", x, y)), [])
+        self.assertEqual(self.view.on(Mouse("press", *self.find("–"))), [("small",), ("leave",)])
+        self.time += trayview.STILL + 0.01
+        self.assertEqual(self.view.on(Mouse("press", x, y)), [("item", "tick", 2, 1), ("leave",)])
+
+    def test_the_pointer_lights_what_a_click_would_press(self):
+        self.draw(board(item(1, copy="ls")))
+        cold = self.colours[3]
+        x, y = self.find("copy")
+        self.view.on(Mouse("move", x, y))
+        self.draw()
+        on_chip = self.colours[3]
+        self.view.on(Mouse("move", *self.find("Run it")))
+        self.draw()
+        self.assertEqual(len({cold, on_chip, self.colours[3]}), 3)
+        self.view.on(Key("blur"))
+        self.draw()
+        self.assertEqual(self.colours[3], cold)
+        self.press("down")
+        self.assertNotEqual(self.colours[3], cold)  # the arrows light it too, until the pointer moves
+        self.view.on(Mouse("move", 0, 0))
+        self.draw()
+        self.assertEqual(self.colours[3], cold)
+
+    def test_a_row_that_is_no_button_does_not_light_up(self):
+        self.view.opened.add(("checked", ""))
+        self.draw(board(item(1, "Done", state="ticked")))
+        x, y = self.find("Done")
+        cold = self.colours[y]
+        self.view.on(Mouse("move", x, y))
+        self.draw()
+        self.assertEqual(self.colours[y], cold)
+
+    def test_a_ticked_item_is_folded_if_it_comes_back(self):
+        self.view.opened.add(("open", 1))
+        self.draw(board(item(1, text="Details")))
+        self.click("☐")
+        self.assertNotIn("Details", self.draw())
+
+    def test_the_wheel_moves_the_box_it_is_over(self):
+        self.draw(board(*(item(n, f"Item {n}") for n in range(20)), item(30, "Kept", "note")),
+                  (52, 24))
+        self.assertIn("↓", self.text[2])
+        self.assertNotIn("Item 19", "\n".join(self.text))
+        at = self.find("Item 0")
+        for _ in range(30):
+            self.view.on(Mouse("wheel down", *at))
+        self.draw()
+        self.assertIn("Item 19", "\n".join(self.text))
+        self.assertIn("↑", self.text[2])
+        self.assertIn("Kept", "\n".join(self.text))
+        self.view.on(Mouse("wheel up", *at))
+        self.assertNotIn("Item 19", self.draw())
+
+
+class Keys(Drawn):
+    def test_letters_do_nothing_to_an_item_until_one_is_selected(self):
+        """He may be typing to Claude with the focus still here."""
+        self.draw(board(item(1, copy="ls"), item(2, state="ticked")))
+        self.assertEqual(self.press("u", "x", " ", "c", "a", "enter", "left", "ctrl-c", "ctrl-d"), [])
+        self.assertEqual(self.view.on(Text("mw", is_paste=True)), [])
+        self.assertEqual(self.press("m", "w"), [("small",), ("width",)])
+        self.assertEqual(self.press("esc"), [("leave",)])
+
+    def test_the_keys_on_an_item(self):
+        self.draw(board(item(1, copy="ls"), item(2, "Two"), item(3, "n", "note")))
+        self.assertEqual(self.press("down", "c"), [("copy", 1)])
+        self.assertIn("space tick · c copy · a write · x", self.text[-1])
+        self.assertEqual(self.press("right"), [])
+        self.press("right")
+        self.assertIn(("open", 1), self.view.opened)
+        self.press("left", "left")
+        self.assertNotIn(("open", 1), self.view.opened)
+        self.assertEqual(self.press(" "), [("item", "tick", 1, 1)])
+        self.assertEqual(self.view.selected, ("open", 2))
+        self.assertEqual(self.press("c"), [])  # it has nothing to copy
+        self.assertEqual(self.press("x"), [("item", "remove", 2, 1)])
+        self.assertEqual(self.view.selected, ("open", 3))
+        self.assertEqual(self.press(" "), [])  # a note
+        self.press("esc")
+        self.assertIsNone(self.view.selected)
+
+    def test_u_takes_the_last_one_back_or_the_one_he_is_on(self):
+        self.draw(board(item(1), item(2, state="ticked"), item(3, state="ticked"),
+                        closed=[item(4, state="closed", reason="done")]))
+        self.assertEqual(self.press("down", "u"), [("item", "untick", 3, 1)])
+        self.assertEqual(self.press("down", "enter", "down", "u"), [("item", "untick", 2, 1)])
+        self.assertEqual(self.press("h", "down", "u"), [("item", "untick", 4, 1)])
+        self.draw(board(item(1, state="ticked"), lanes={"a": [item(2), item(3, state="ticked")]}))
+        self.press("esc", "tab", "tab")
+        self.assertEqual(self.view.selected, ("lane", "a"))
+        self.assertEqual(self.press("u"), [("item", "untick", 3, 1)])
+
+    def test_h_with_nothing_closed_does_nothing(self):
+        self.draw(board(item(1)))
+        self.press("down", "h")
+        self.assertEqual((self.view.selected, self.view.opened), (("open", 1), set()))
+
+    def test_a_selected_item_that_is_gone_is_no_longer_selected(self):
+        self.draw(board(item(1), item(2)))
+        self.press("down")
+        self.draw(board(item(2)))
+        self.assertIsNone(self.view.selected)
+
+    def test_a_selected_row_is_scrolled_to(self):
+        self.draw(board(*(item(n, f"Item {n:02}") for n in range(20))), (52, 16))
+        for n in range(20):
+            self.press("down")
+            self.assertIn(f"Item {n:02}", "\n".join(self.text))
+
+    def test_arrows_go_through_every_stop_and_back_and_tab_through_the_boxes(self):
+        self.draw(board(item(1), item(2), item(3, "n", "note"),
+                        closed=[item(4, state="closed", reason="done")]))
+        stops = [("open", 1), ("open", 2), ("open", 3), ("closed",)]
+        seen = []
+        for _ in range(5):
+            self.press("down")
+            seen.append(self.view.selected)
+        self.assertEqual(seen, [*stops, stops[-1]])
+        seen = []
+        for _ in range(4):
+            self.press("up")
+            seen.append(self.view.selected)
+        self.assertEqual(seen, [*stops[2::-1], stops[0]])
+        seen = []
+        for key in ("tab", "tab", "tab", "back tab"):
+            self.press(key)
+            seen.append(self.view.selected)
+        self.assertEqual(seen, [("open", 3), ("closed",), ("open", 1), ("closed",)])
+
+    def test_arrows_reach_every_row_of_an_item_longer_than_its_box(self):
+        lines = [f"line {n:02}" for n in range(60)]
+        self.view.opened.add(("open", 1))
+        self.draw(board(item(1, copy="\n".join(lines)), item(2, "Last")), (52, 20))
+        seen = set()
+        for _ in range(12):
+            self.press("down")
+            seen |= {line for line in lines if any(line in row for row in self.text)}
+        self.assertEqual(seen, set(lines))
+        self.assertIn("Last", "\n".join(self.text))
+        for _ in range(12):
+            self.press("up")
+        self.assertIn("Run it", "\n".join(self.text))
+
+
+class Typing(Drawn):
+    def test_an_answer_and_a_note(self):
+        for kind, hint, do in (("waiting", "Answer", "answer"), ("step", "Write the session", "note")):
+            with self.subTest(kind=kind):
+                self.view.drafts, self.view.opened = {}, {("open", 1)}
+                self.draw(board(item(1, kind=kind)))
+                self.assertEqual(self.click(hint), [])
+                self.type(" mwx uh")
+                self.assertIn(" mwx uh", "\n".join(self.text))
+                self.assertIn("Enter sends · Esc keeps it for later", "\n".join(self.text))
+                self.assertEqual(self.press("enter"), [("item", do, 1, 1, "mwx uh")])
+                self.assertIsNone(self.view.field)
+
+    def test_each_change_is_to_be_kept(self):
+        self.draw(board(item(1)))
+        self.press("down", "a")
+        self.assertEqual(self.view.on(Text("ab")), [("draft", 1, "ab")])
+        self.assertEqual(self.view.on(Text("c\nd", is_paste=True)), [("draft", 1, "abc\nd")])
+        self.assertEqual(self.view.on(Key("backspace")), [("draft", 1, "abc\n")])
+
+    def test_typing_on_a_new_item_is_opening_it(self):
+        self.draw(board(item(1, new=True)))
+        self.assertEqual(self.press("down", "a"), [("opened", 1, 1)])
+
+    def test_a_long_text_shows_where_he_types(self):
+        self.draw(board(item(1)))
+        self.press("down", "a")
+        self.view.on(Text("start " + "x" * 90 + " end"))
+        self.assertIn("xx end ", self.draw())
+        self.press("home")
+        self.assertIn(" start xx", "\n".join(self.text))
+
+    def test_an_empty_one_sends_nothing(self):
+        self.draw(board(item(1)))
+        self.press("down", "a")
+        self.type("  ")
+        self.assertEqual(self.press("enter"), [("draft", 1, "")])
+
+    def test_sent_words_are_gone_and_words_the_store_missed_are_not(self):
+        self.draw(board(item(1, draft="sent")))
+        self.press("down", "a", "enter")
+        self.view.saved("note", 1)
+        self.assertNotIn("not sent", self.draw())
+        self.assertNotIn("not sent", self.draw(board(item(1, rev=2))))
+        self.press("a")
+        self.type("kept")
+        self.press("esc")
+        self.assertIn("✎ kept", self.draw(board(item(1, rev=2))))  # the store was locked, say
+        self.draw(board(item(1, rev=2, draft="kept")))
+        self.assertIn("✎ from elsewhere", self.draw(board(item(1, rev=2, draft="from elsewhere"))))
+
+    def test_editing_in_the_middle(self):
+        self.draw(board(item(1)))
+        self.press("down", "a")
+        self.type("bcd")
+        self.press("home", "left", "backspace", "delete")
+        self.assertEqual(self.view.drafts[1], "cd")
+        self.type("a你")
+        self.press("right", "backspace", "left", "backspace", "end", "backspace", "right")
+        self.type("!")
+        self.assertEqual(self.view.drafts[1], "你!")
+        self.press("right", "right", "left", "backspace")
+        self.assertEqual(self.view.drafts[1], "!")
+
+    def test_esc_keeps_it_and_says_so_until_it_is_sent_or_cleared(self):
+        self.draw(board(item(1, kind="waiting")))
+        self.press("down", "a")
+        self.type("the first")
+        for key in ("esc", "ctrl-c"):
+            self.assertEqual(self.press(key), [])
+            self.assertIsNone(self.view.field)
+            self.assertIn("✎ the first", "\n".join(self.text))
+            self.assertIn("not sent", "\n".join(self.text))
+            self.press("a")
+        self.press("esc")
+        self.assertEqual(self.click(" clear "), [("draft", 1, ""), ("leave",)])
+        self.assertNotIn("not sent", "\n".join(self.text))
+
+    def test_what_the_store_kept_is_there_again(self):
+        self.assertIn("✎ from before", self.draw(board(item(1, draft="from before"))))
+        self.press("down", "a")
+        self.assertEqual(self.press("enter"), [("item", "note", 1, 1, "from before")])
+
+    def test_words_that_changed_meanwhile_are_read_again_first(self):
+        self.draw(board(item(1, "Old words")))
+        self.press("down", "a")
+        self.type("ok")
+        self.draw(board(item(1, "New words", rev=2)))
+        self.assertEqual(self.press("enter"), [])
+        self.assertIn("changed while you wrote", "\n".join(self.text))
+        self.assertEqual(self.press("enter"), [("item", "note", 1, 2, "ok")])
+
+    def test_an_item_closed_as_he_types_keeps_his_words(self):
+        self.draw(board(item(1)))
+        self.press("down", "a")
+        self.type("wait, no")
+        gone = board(closed=[item(1, state="closed", reason="done", rev=2)])
+        self.assertTrue(self.view.has_items(gone))
+        text = self.draw(gone)
+        self.assertIsNone(self.view.field)
+        self.assertIn("closed while you wrote", text)
+        self.assertIn("1 recently closed · 1 not sent", text)
+        self.click("recently closed")
+        self.assertIn("not sent: wait, no", "\n".join(self.text))
+        self.assertEqual(self.click(" copy "), [("text", "wait, no", ("copy draft", 1)), ("leave",)])
+
+    def test_a_click_elsewhere_ends_the_typing_and_keeps_the_text(self):
+        self.draw(board(item(1), item(2, "Two")))
+        self.press("down", "a")
+        self.type("half")
+        self.assertEqual(self.click("Two"), [])
+        self.assertIsNone(self.view.field)
+        self.assertIn("✎ half", "\n".join(self.text))
+
+
+class Says(Drawn):
+    def test_a_message_goes_with_his_next_act(self):
+        self.view.said(4, "not saved")
+        self.assertIn(" ! T4: not saved", self.draw(board(item(1))))
+        self.click("Run it")
+        self.assertNotIn("T4", "\n".join(self.text))
+
+    def test_the_command_for_a_long_file_can_be_copied(self):
+        command = "ssh pc cat ''\"'\"'/a b'\"'\"'' | pbcopy"
+        self.view.said(4, "too long", command)
+        self.draw(board(item(1)))
+        self.assertIn("│ ssh pc cat", "\n".join(self.text))
+        self.assertEqual(self.click("copy the command"), [("text", command, ("command",)), ("leave",)])
+        self.view.copied("command")
+        self.assertIn(" copied ", self.draw())
+
+    def test_copied_shows_until_the_next_act(self):
+        self.draw(board(item(1, copy="a"), item(2, copy="b")))
+        self.view.copied("copy", 1)
+        self.assertEqual(self.draw().count(" copied "), 1)
+        self.click(" copy ")
+        self.assertNotIn(" copied ", "\n".join(self.text))
+
+    def test_what_makes_it_wide(self):
+        for shown, want in ((board(), False), (None, False), (board(item(1)), True),
+                            (board(item(1, "n", "note")), True), (board(item(1, state="ticked")), True),
+                            (board(closed=[item(1, state="closed")]), False),
+                            (board(lanes={"a": [item(1)]}), True),
+                            (board(lanes={"a": [item(1, "n", "note"), item(2, state="ticked")]}), False)):
+            self.assertEqual(self.view.has_items(shown), want, shown)
+
+
+if __name__ == "__main__":
+    unittest.main()

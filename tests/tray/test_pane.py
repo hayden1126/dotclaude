@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,6 +16,7 @@ SCRIPTS = Path(__file__).resolve().parents[2] / "skills/tray/scripts"
 sys.path.insert(0, str(SCRIPTS))
 import traypane  # noqa: E402
 import traystore  # noqa: E402
+import trayview  # noqa: E402
 
 TRAY_PANE = str(SCRIPTS / "tray-pane")
 KEY = "0123456789ab"
@@ -24,19 +26,33 @@ PLACE = traypane.Place(window_width=200, is_active=False, is_zoomed=False, star=
 
 class Rules(unittest.TestCase):
     def test_how_wide_it_is_and_what_he_can_see(self):
-        for change, is_small, has_items, want in (
-                ({}, False, True, (52, "open")),
-                ({}, False, False, (3, "empty")),
-                ({}, True, True, (3, "strip")),
-                ({}, True, False, (3, "strip")),  # its first item wouldn't open it
-                ({"window_width": 100}, False, True, (52, "open")),
-                ({"window_width": 99}, False, True, (3, "strip")),
-                ({"window_width": 99}, False, False, (3, "strip")),
-                ({"is_zoomed": True}, False, True, (52, "strip")),
-                ({"is_zoomed": True, "is_active": True}, False, True, (52, "open"))):
-            with self.subTest(change=change, is_small=is_small, has_items=has_items):
-                self.assertEqual(traypane.plan(PLACE._replace(**change), is_small, 52, has_items),
-                                 want)
+        for change, wish, has_items, want in (
+                ({}, None, True, (52, "open")),
+                ({}, None, False, (3, "empty")),
+                ({}, "open", False, (52, "empty")),
+                ({}, "strip", True, (3, "strip")),
+                ({}, "strip", False, (3, "strip")),  # its first item wouldn't open it
+                ({"window_width": 100}, None, True, (52, "open")),
+                ({"window_width": 99}, None, True, (3, "strip")),
+                ({"window_width": 99}, None, False, (3, "strip")),
+                ({"window_width": 99}, "open", True, (52, "open")),
+                ({"is_zoomed": True}, None, True, (52, "strip")),
+                ({"is_zoomed": True, "is_active": True}, None, True, (52, "open"))):
+            with self.subTest(change=change, wish=wish, has_items=has_items):
+                self.assertEqual(traypane.plan(PLACE._replace(**change), wish, 52, has_items), want)
+
+    def test_how_long_the_size_he_chose_lasts(self):
+        for wish, was, now, want in (
+                ("open", (True, True), (True, True), "open"),
+                ("open", (True, True), (False, True), None),   # wide again: as if he had never asked
+                ("open", (False, True), (True, True), None),
+                ("open", (False, False), (False, True), "open"),
+                ("open", (False, True), (False, False), None),  # the last one is gone
+                ("strip", (False, True), (True, False), "strip")):
+            with self.subTest(wish=wish, was=was, now=now):
+                pane = types.SimpleNamespace(wish=wish, was=was)
+                traypane.Pane.keep_wish(pane, now)
+                self.assertEqual((pane.wish, pane.was), (want, now))
 
     def test_settings_that_are_wrong_count_as_not_set(self):
         with tempfile.TemporaryDirectory() as home, \
@@ -111,10 +127,10 @@ class InTmux(unittest.TestCase):
             self.d.execute("insert or replace into reader(scope,session,beat) values(?,?,?)",
                            (self.at.scope, "s", traystore.now() + ahead))
 
-    def file(self, title="Run it"):
+    def file(self, title="Run it", kind="step", **more):
         self.attend()
-        return traystore.op(self.d, self.at, "s", {"action": "add", "kind": "step",
-                                                   "title": title})["id"]
+        return traystore.op(self.d, self.at, "s", {"action": "add", "kind": kind, "title": title,
+                                                   **more})["id"]
 
     def open(self, claude=None):
         """What the plugin runs, under the Claude in that pane."""
@@ -149,7 +165,128 @@ class InTmux(unittest.TestCase):
         (pane,) = self.trays()
         return pane
 
+    def screen(self, tray):
+        return self.tmux("capture-pane", "-p", "-t", tray).stdout
+
+    def see(self, tray, text):
+        self.wait(lambda: text in self.screen(tray), f"{text!r} never showed")
+
+    def keys(self, tray, *keys):
+        self.tmux("send-keys", "-t", tray, *keys)
+
+    def click(self, tray, text, nth=0):
+        """A press where the text is, once nothing has moved there for a while."""
+        time.sleep(trayview.STILL + 0.2)
+        found = [(row.index(text) + 1, y + 1)
+                 for y, row in enumerate(self.screen(tray).splitlines()) if text in row]
+        self.assertGreater(len(found), nth, f"no {text!r}:\n{self.screen(tray)}")
+        self.keys(tray, "-l", "\x1b[<0;{};{}M".format(*found[nth]))
+
+    def item(self, number):
+        return dict(self.d.execute("select * from item where id=?", (number,)).fetchone())
+
+    def clipboard(self):
+        return self.tmux("show-buffer", check=False).stdout
+
     # ---- the cases
+    def test_a_click_ticks_it_and_the_next_words_go_to_claude(self):
+        item = self.file("Run it")
+        tray = self.tray("Two")
+        self.see(tray, "Run it")
+        self.tmux("select-pane", "-t", tray)
+        self.click(tray, trayview.NERD.box)
+        self.wait(lambda: self.item(item)["state"] == "ticked", "not ticked")
+        self.see(tray, "1 done, the session is checking")
+        self.wait(lambda: self.show("#{pane_active}") == "1", "the focus stayed on the Tray")
+        self.click(tray, trayview.NERD.undo)
+        self.wait(lambda: self.item(item)["state"] == "open", "not taken back")
+
+    def test_what_he_types_outlives_the_pane_until_it_is_sent(self):
+        item = self.file("Which one?", kind="waiting")
+        tray = self.tray("Two")
+        self.see(tray, "Which one?")
+        self.keys(tray, "Down", "a")
+        self.keys(tray, "-l", "the secnd")
+        self.see(tray, "the secnd")
+        self.tmux("kill-pane", "-t", tray)
+        self.assertEqual(self.open().returncode, 0)
+        self.wait(lambda: self.trays() and self.shows() == "open", "no new one")
+        (tray,) = self.trays()
+        self.see(tray, "not sent")
+        self.keys(tray, "Down", "a", "BSpace", "BSpace")
+        self.keys(tray, "-l", "ond")
+        self.see(tray, "the second")
+        self.keys(tray, "Enter")
+        self.wait(lambda: self.item(item)["state"] == "answered", "no answer")
+        self.assertEqual(self.item(item)["answer"], "the second")
+
+    def test_copying(self):
+        long = Path(self.tmp, "long.txt")
+        long.write_text("x\n" * 7000)
+        self.file("Short", body={"copy": "ls -l\n"})
+        self.file("Long file", body={"file": str(long)})
+        self.file("Outside", body={"file": "/etc/hostname"})
+        config = Path(self.tmp, "config/dotclaude")
+        config.mkdir(parents=True)
+        (config / "tray.toml").write_text('host = "pc"\n')
+        self.env["XDG_CONFIG_HOME"] = str(config.parent)
+        tray = self.tray("Two")
+        self.see(tray, "Outside")
+        self.click(tray, "copy")
+        self.see(tray, "set-clipboard")
+        self.assertEqual(self.clipboard(), "")
+        self.tmux("set-option", "-s", "set-clipboard", "on")
+        self.click(tray, "copy")
+        self.wait(lambda: self.clipboard() == "ls -l\n", "not copied")
+        self.see(tray, "copied")
+        self.click(tray, "copy", 1)  # the first one says copied
+        self.wait(lambda: self.clipboard() == "/etc/hostname", "its path")
+        self.click(tray, "copy", 1)
+        self.see(tray, "too long to copy")
+        self.click(tray, "copy the command")
+        self.wait(lambda: self.clipboard() == f"ssh pc cat {long} | pbcopy", "the command")
+        long.write_text("short now\n")
+        self.click(tray, " copy ", 1)
+        self.wait(lambda: self.clipboard() == "short now\n", "the file")
+
+    def test_a_file_that_changes_is_drawn_again_and_not_copied_unseen(self):
+        path = Path(self.tmp, "a.sql")
+        path.write_text("first")
+        self.file("With a file", body={"file": str(path)})
+        d, at = self.d, self.at._replace(common=os.path.join(self.tmp, ".git"))
+        with mock.patch.dict(os.environ, TMUX=f"{self.server},0", TMUX_PANE=self.claude,
+                             XDG_CONFIG_HOME=self.tmp):
+            pane = traypane.Pane(d, at, self.claude, self.claude, mock.Mock())
+            pane.board = traystore.board(d, at)
+            pane.view.opened.add(("open", 1))
+            pane.look_at_files(0)
+            self.assertIn("first", "".join(pane.view.rows(pane.board, 52, 30)))
+            path.write_text("second")
+            pane.do_copy(1)
+            self.assertIsNone(pane.to_copy)
+            self.assertIn("has just changed", pane.view.message)
+            pane.look_at_files(0)
+            self.assertIn("second", "".join(pane.view.rows(pane.board, 52, 30)))
+
+    def test_a_strip_opens_with_a_click_and_shows_what_was_closed(self):
+        item = self.file("Old thing")
+        tray = self.tray("x")
+        self.tmux("resize-window", "-t", "t", "-x", "90")
+        self.wait(lambda: self.trays() == {tray: 3}, "not a strip")
+        time.sleep(trayview.STILL + 0.2)
+        self.keys(tray, "-l", "\x1b[<0;2;9M")
+        self.wait(lambda: self.trays() == {tray: 52} and self.shows() == "open", "not open")
+        self.tmux("resize-window", "-t", "t", "-x", "180")
+        for number in (item, item + 1):
+            self.attend()
+            traystore.op(self.d, self.at, "s", {"action": "withdraw", "id": number, "rev": 1,
+                                                "reason": "done"})
+        self.wait(lambda: self.trays() == {tray: 3} and self.shows() == "empty", "not a strip again")
+        self.keys(tray, "m")
+        self.see(tray, "2 recently closed")
+        self.keys(tray, "h")
+        self.see(tray, "Old thing")
+
     def test_it_opens_beside_claude_and_leaves_him_there(self):
         tray = self.tray("Run it")
         self.wait(lambda: self.trays() == {tray: 52}, "not 52 wide")
@@ -168,12 +305,15 @@ class InTmux(unittest.TestCase):
     def test_it_copies_what_the_tab_bar_and_the_menus_read(self):
         tray = self.tray("x")
         self.tmux("select-pane", "-t", tray)
-        self.tmux("select-pane", "-t", self.claude, "-T", "✳ export · #(touch nope) x")
-        self.tmux("select-pane", "-t", tray)
+        ran = Path(self.tmp, "ran")
+        with open(self.show("#{pane_tty}"), "w") as claude:  # as Claude sets it
+            claude.write(f"\x1b]2;✳ export · #{{pane_id}} #(touch {ran}) x\x1b\\")
+        self.wait(lambda: "export" in self.show("#{pane_title}"), "Claude's own title")
         self.tmux("set-option", "-p", "-t", self.claude, "@claude_star", "1")
         self.wait(lambda: self.show("#{pane_title}|#{@claude_star}", tray)
                   == self.show("#{pane_title}|1"), "title and star")
         self.assertIn("export", self.show("#{pane_title}", tray))
+        self.assertFalse(ran.exists())
         self.tmux("set-option", "-pu", "-t", self.claude, "@claude_star")
         self.wait(lambda: self.show("#{@claude_star}", tray) == "", "the star stayed")
         self.assertEqual(self.show("#{@tray_of}", tray), self.claude)

@@ -20,9 +20,24 @@ class NotShown(Exception):
     """Why a file's text isn't shown, in words for him."""
 
 
+class TooLong(NotShown):
+    """It could be read, but there is too much of it."""
+
+
 class File(NamedTuple):
     text: str
     stamp: tuple  # changes when the file does
+
+
+class Seen(NamedTuple):
+    """An item's file as the Tray draws it."""
+    label: str
+    file: File | None
+    why: str = ""  # it isn't shown
+
+    @property
+    def text(self) -> str:
+        return self.file.text if self.file else ""
 
 
 def path_of(fd: int) -> str:
@@ -59,7 +74,7 @@ def read(path: str, folders: list[str]) -> File:
     finally:
         os.close(fd)
     if len(data) > READ_MAX:
-        raise NotShown("too long to show here")
+        raise TooLong("too long to show here")
     try:
         text = data.decode()
     except UnicodeDecodeError:
@@ -67,6 +82,22 @@ def read(path: str, folders: list[str]) -> File:
     if not all(c.isprintable() or c in "\n\t" for c in text.replace("\r\n", "\n")):
         raise NotShown("holds characters that don't show, so open it instead")
     return File(text, (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns))
+
+
+def label(path: str, folders: list[str]) -> str:
+    """A path as he reads it: from its checkout, or from his home."""
+    for folder in folders:
+        if path.startswith(folder.rstrip("/") + "/"):
+            return path[len(folder.rstrip("/")) + 1:]
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if path.startswith(home + "/") else path
+
+
+def look(path: str, folders: list[str]) -> Seen:
+    try:
+        return Seen(label(path, folders), read(path, folders))
+    except NotShown as e:
+        return Seen(label(path, folders), None, str(e))
 
 
 def copy_command(path: str, host: str | None) -> str | None:
