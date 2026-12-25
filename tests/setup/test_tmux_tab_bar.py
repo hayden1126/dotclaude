@@ -25,6 +25,7 @@ import unittest.mock
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(REPO, "tmux", "tmux-tab-bar")
 CONF = os.path.join(REPO, "tmux", "claude.conf")
+BASE_CONF = os.path.join(REPO, "tmux", "base.conf")
 
 
 def load():
@@ -2095,6 +2096,27 @@ class FakeTmux(unittest.TestCase):
         self.assertEqual(names["@1"], "hq:")
         self.assertNotEqual(names["@5"], "lead")
 
+    def test_a_tab_whose_tray_has_focus_keeps_its_place(self):
+        st = self.read_state()
+        for p in st["panes"]:
+            p["pane_active"] = "0"
+            st["panes"] = st["panes"] + [{**p, "pane_id": "%9" + p["pane_id"][1:],
+                                          "pane_active": "1", "pane_current_path": "/",
+                                          "@tray_of": p["pane_id"]}]
+        self.run_layout()
+        want = [(w["window_id"], w["@tab_name"]) for w in self.read_state()["windows"]]
+        self.write_state(st)
+        self.run_layout()
+        self.assertEqual([(w["window_id"], w["@tab_name"])
+                          for w in self.read_state()["windows"]], want)
+        # Its Claude just closed: a tab in /, until the Tray closes too.
+        st["panes"] = [p for p in st["panes"] if p["pane_id"] != "%3"]
+        self.write_state(st)
+        self.run_layout()
+        names = {w["window_id"]: w.get("@tab_name") for w in self.read_state()["windows"]}
+        self.assertNotEqual(names.pop("@3"), dict(want)["@3"])
+        self.assertEqual(names, {w: n for w, n in want if w != "@3"})
+
     # --- the lead: a second tab @5 (pane %5) in dotclaude's main checkout ---
 
     def second_lead(self):
@@ -3122,6 +3144,81 @@ class RealTmux(unittest.TestCase):
         self.click(wx + 1, wy)
         self.wait(lambda: self.ti("display", "-p", "-t", "t:0", "#{pane_mode}").stdout.strip()
                   == "tree-mode", "the Windows… item did not open the window list")
+
+    def test_from_the_tray_keys_and_menus_act_on_the_claude_beside_it(self):
+        self.ti("source-file", BASE_CONF)
+        self.ti("source-file", CONF)
+        calls = os.path.join(self.tmp, "calls")
+        bin_dir = os.path.join(self.home, ".local", "bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        for name in ("claude-saved", "pass-last", "paste-inbox"):
+            path = os.path.join(bin_dir, name)
+            with open(path, "w") as f:
+                f.write(f'#!/bin/sh\necho "${{0##*/}} $1 $2" >> {calls}\n')
+            os.chmod(path, 0o755)
+        claude = self.ti("display", "-p", "-t", "t:0", "#{pane_id}").stdout.strip()
+        tray = self.ti("split-window", "-h", "-t", "t:0", "-c", "/", "-P", "-F", "#{pane_id}",
+                       "sleep 600").stdout.strip()
+        for name, value in (("@tray_of", claude), ("@tray_cwd", self.lead), ("@claude_star", "1")):
+            self.ti("set-option", "-p", "-t", tray, name, value)
+        self.ti("set-option", "-w", "-t", "t:0", "@claude_state", "idle")
+        self.ti("select-pane", "-t", tray, "-T", "alpha-title")
+        client = self.ti("list-clients", "-F", "#{client_name}").stdout.strip()
+
+        def called():
+            with open(calls) as f:
+                return f.read()
+
+        def calls_after(do):
+            with open(calls, "w"):
+                pass
+            do()
+            self.wait(lambda: called().endswith("\n"), f"nothing ran: {self.screen()[:12]}")
+            return called().split()
+
+        def key(*keys):
+            for k in keys:
+                self.ti("send-keys", "-K", "-c", client, k)
+                time.sleep(0.2)
+
+        for keys, want in ((("M-v",), ["paste-inbox", "paste", claude]),
+                           (("C-b", "Enter", "*"), ["claude-saved", "star", claude]),
+                           (("C-b", "Enter", "v"), ["claude-saved", "shelve", claude]),
+                           (("C-b", "Enter", "P"), ["pass-last", claude])):
+            with self.subTest(keys=keys):
+                self.assertEqual(calls_after(lambda: key(*keys)), want)
+        self.run_layout()
+        x, y = self.find("★")                       # the tab still shows its Claude's star
+        for button in (0, 2):                       # the tap menu, then the right-click one
+            for item, want in (("*", ["claude-saved", "star", claude]),
+                               ("v", ["claude-saved", "shelve", claude]),
+                               ("P", ["pass-last", claude])):
+                with self.subTest(button=button, item=item):
+                    self.click(x, y, button=button, release=not button)
+                    self.find("Unstar")
+                    self.assertEqual(calls_after(lambda: key(item)), want)
+                    self.wait(lambda: not any("Unstar" in line for line in self.screen()),
+                              "the menu did not close")
+                    if button:
+                        self.to("send-keys", "-t", "o", "-l", f"\x1b[<{button};{x};{y}m")
+                    time.sleep(0.4)             # or the next press makes a double click
+        for keys in (("C-b", "c"), ("C-b", "Enter", "n")):
+            with self.subTest(keys=keys):
+                self.ti("select-window", "-t", "t:0")
+                key(*keys)
+                self.wait(lambda: self.current() != "0", "no new window")
+                self.assertEqual(self.ti("display", "-p", "-t", "t:", "#{pane_current_path}")
+                                 .stdout.strip(), self.lead)
+
+    def test_the_backstop_reads_no_star_on_a_tray(self):
+        """It takes the ★ off a pane that runs no Claude, and the Tray's is a copy."""
+        with open(os.path.join(REPO, "tmux", "tmux-claude-status")) as f:
+            (fmt,) = re.findall(r"tmux list-panes -a -F '([^']+)'", f.read())
+        for pane in ("t:0", "t:1"):
+            self.ti("set-option", "-p", "-t", pane, "@claude_star", "1")
+        self.ti("set-option", "-p", "-t", "t:1", "@tray_of", "%0")
+        rows = self.ti("list-panes", "-a", "-F", fmt).stdout.splitlines()
+        self.assertEqual([row.split()[4] for row in rows], ["1", "0", "0"])
 
     def test_a_right_click_opens_the_full_menu_for_the_clicked_tab(self):
         self.run_layout()

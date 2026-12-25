@@ -153,7 +153,8 @@ done < <(tmux list-windows -a -F '#{pid} #{window_id} #{@claude_state}' 2>/dev/n
 [ -n "$server" ] || exit 0       # tmux answered nothing: don't rewrite the map from it
 
 # Every pane: id, window, shell pid, command, claude-saved's ★ and away mark (1 or 0 each), cwd
-# (last: it may hold spaces). The marks are dropped from $panes, which the map code reads in
+# (last: it may hold spaces). The Tray's pane (@tray_of) shows its Claude's ★ and keeps that copy
+# itself, so it reads as none here. The marks are dropped from $panes, which the map code reads in
 # that shape.
 saved="$HOME/.local/bin/claude-saved"
 declare -A win_has_claude        # window -> whether ANY pane in it runs claude (windows split)
@@ -174,7 +175,7 @@ while read -r pane wid shell cmd star away path; do
     tmux set-option -pu -t "$pane" @claude_star_away 2>/dev/null
   fi
   panes+="$pane $wid $shell $cmd $path"$'\n'
-done < <(tmux list-panes -a -F '#{pane_id} #{window_id} #{pane_pid} #{pane_current_command} #{?@claude_star,1,0} #{?@claude_star_away,1,0} #{pane_current_path}' 2>/dev/null)
+done < <(tmux list-panes -a -F '#{pane_id} #{window_id} #{pane_pid} #{pane_current_command} #{?@tray_of,0,#{?@claude_star,1,0}} #{?@claude_star_away,1,0} #{pane_current_path}' 2>/dev/null)
 panes="${panes%$'\n'}"
 
 need_fill=()
