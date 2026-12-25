@@ -387,7 +387,7 @@ def early_esc(world, check):
     what went along with it goes too."""
     s = world.session()
     s.file(kind="note", title="LISTED")
-    tick, undo = s.file(kind="step", title="EARLY"), s.file(kind="step", title="KEPT", waits=True)
+    tick, kept = s.file(kind="step", title="EARLY"), s.file(kind="step", title="KEPT", waits=True)
     s.he("tick", tick)
     s.start().reads()
     for prompt in ("first", "second"):
@@ -404,15 +404,33 @@ def early_esc(world, check):
     check("his next message brings it again, with the open items, once",
           now.count('"EARLY": Hayden ticked it') == 1 and now.count(OPEN) == 1 and "LISTED" in now
           and s.finished(tick), now[-900:])
-    s.he("tick", undo)
-    s.hears('"KEPT": Hayden ticked it')
-    s.begin("work", [bash(20)], [say("never")])
+    s.script.replies = [[bash(20)]]
+    s.he("tick", kept)
+    s.wait(lambda: s.seen('"KEPT": Hayden ticked it'), 12, "the tick")
+    time.sleep(1)
     s.press("Escape")
     time.sleep(1.5)
+    check("control: that turn ended on nothing", not s.finished(kept))
     s.play("on")
-    check("an Esc in a reply under way loses nothing, and nothing is told twice",
-          s.count('"KEPT": Hayden ticked it') == 1 and s.count('"EARLY": Hayden ticked it') == 1
-          and s.finished(undo), s.requests[-1].text[-900:])
+    check("an Esc in a reply under way: Claude still has it, so it isn't told twice",
+          s.count('"KEPT": Hayden ticked it') == 1 and s.finished(kept), s.requests[-1].text[-900:])
+
+
+@case
+def long_words(world, check):
+    """More than Claude Code lets a plugin add to a prompt: it gets in, once, and can be read whole."""
+    s = world.session()
+    item = s.file(kind="step", title="PASTED")
+    s.start().reads().play("hello")
+    s.he("note", item, "x" * 120_000)
+    for n in range(60):
+        s.he("note", item, f"<{n}>" + "y" * 1900)
+    for n in range(8):
+        s.play(f"p{n}")
+    now = s.requests[-1].text
+    check("all of it is told, each part once", s.untold() == 0
+          and all(now.count(f"<{n}>") == 1 for n in range(60)), (s.untold(), len(now)))
+    check("with the way to the rest", now.count("has all 120000 characters") == 1)
 
 
 @case
@@ -976,6 +994,16 @@ def says_it_waits(world, check):
     s.he("tick", stops)
     s.hears('"STOPS-HERE": Hayden ticked')
     check("and his tick wakes it", True)
+    third = s.file(kind="step", title="THIRD")
+    before = len(s.requests)
+    s.script.replies = [[say(f"Waiting on you: T{third}")],
+                        [say(f"Waiting on you:\n- T{third}\n- pick a name")], [say("ok")]]
+    s.type("two reasons")
+    s.wait(lambda: len(s.requests) == before + 3, 20, "both send-backs")
+    now = s.requests[-1].text.split("two reasons")[1]
+    check("sent back twice for two reasons, each said once",
+          now.count("a tick would not wake you") == 1 and now.count("it will scroll away") == 1, now)
+    time.sleep(1)
     before = len(s.requests)
     s.script.replies = [[say("Waiting on you: T2")]] * 2
     s.type("again")

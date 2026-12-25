@@ -103,7 +103,7 @@ async function listen($: EngineInterface, deaths: number) {
   const steady = await $.clock.now() - since >= timing.BELL_STEADY
   const n = steady ? 0 : deaths
   $.clock.after(timing.BELL_AGAIN[Math.min(n, timing.BELL_AGAIN.length - 1)]!,
-    () => ring($, n + 1))
+    () => { if (session.isOn) ring($, n + 1) })
 }
 
 async function ringing($: EngineInterface) {
@@ -332,6 +332,7 @@ async function unhear($: EngineInterface): Promise<boolean> {
   } catch (err) {
     debug($, 'again', err)
     session.heard.unshift(...heard)
+    session.doubt = true  // the conversation may have been replaced meanwhile
     return false
   }
 }

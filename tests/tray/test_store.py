@@ -5,6 +5,7 @@ import io
 import json
 import multiprocessing
 import os
+import re
 import select
 import shutil
 import signal
@@ -344,6 +345,67 @@ class WhatIsTold(Store):
         self.assertIn("ticked it", self.pending()["text"])
         self.clock += 100
         self.assertIn("ticked it", self.pending(session="next")["text"])
+
+    def test_a_turn_that_dies_puts_back_what_an_earlier_session_had_finished(self):
+        item = self.file(waits=True)
+        self.him("tick", item)
+        first = self.confirm()
+        self.op("finished", seqs=first["seqs"])  # but it left the item ticked
+        self.clock += 100
+        second = self.pending(session="next")
+        self.op("confirm", session="next", seqs=second["seqs"])
+        self.assertIsNone(self.pending(session="next"))
+        self.op("again", session="next", seqs=second["seqs"])
+        self.assertEqual(self.pending(session="next")["how"], "wake")
+
+    def test_a_finished_turn_never_covers_older_news_that_was_put_back(self):
+        item = self.file()
+        self.him("note", item, "older")
+        first = self.confirm()
+        self.him("note", item, "newer")
+        flying = self.pending()
+        self.op("again", seqs=first["seqs"])
+        for action in ("confirm", "finished"):  # a turn that heard the newer one alone
+            self.op(action, seqs=flying["seqs"])
+        self.confirm()  # told of both again, and gone before that turn ended
+        self.clock += 100
+        self.assertIn('"older"', self.pending(session="next")["text"])
+
+    def test_long_words_are_cut_with_a_way_to_read_them(self):
+        item = self.file()
+        self.him("note", item, "x" * 120_000 + "END")
+        self.him("answer", item, "y" * 120_000)
+        got = self.op("turn", list=True)
+        self.assertLess(len(json.dumps(got)), 20_000)
+        self.assertIn(f"(cut here: show T{item} has all 120003 characters)", got["pending"]["text"])
+        shown = self.op("show", id=item)
+        self.assertTrue(shown["he_said"][0].endswith("END"))
+        self.assertEqual(len(shown["answer"]), 120_000)
+
+    def test_too_much_for_one_message_comes_in_order_in_several(self):
+        items = [self.file(f"i{n}", waits=n == 2) for n in range(3)]
+        for n in range(60):
+            self.him("note", items[n % 3], f"<{n}>" + "x" * 1900)
+        self.him("tick", items[2])  # the last, and it still has to wake the lane now
+        told, hows = "", []
+        while waiting := self.pending():
+            self.assertLess(len(waiting["text"]), traystore.AT_ONCE + 100)
+            self.confirm()
+            told, hows = told + waiting["text"] + "\n", [*hows, waiting["how"]]
+        self.assertEqual(re.findall(r"<(\d+)>", told), [str(n) for n in range(60)])
+        self.assertEqual(told.count("ticked it"), 1)
+        self.assertGreater(len(hows), 3)
+        self.assertEqual(set(hows), {"wake"})
+
+    def test_a_long_history_is_listed_in_short(self):
+        item = self.file()
+        for n in range(40):
+            self.him("note", item, f"<{n}>" + "x" * 300)
+        (listed,) = self.op("list")["items"]
+        self.assertLess(len(json.dumps(listed)), 3000)
+        self.assertIn("<39>", listed["he_said"][-1])
+        self.assertEqual(listed["he_said"][0], "(show has what he said before)")
+        self.assertEqual(len(self.op("show", id=item)["he_said"]), 40)
 
     def test_what_is_on_its_way_is_not_offered_twice(self):
         a, b = self.file("A"), self.file("B")

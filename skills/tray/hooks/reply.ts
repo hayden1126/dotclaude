@@ -23,8 +23,8 @@ export async function sendBack($: EngineInterface, reply: string): Promise<strin
   if (told.has('deaf'))  // it was told, and still stops there: make sure a tick wakes it
     for (const { id, rev } of verdict.deaf)
       await call($, { action: 'edit', id, rev, waits: true }).catch(err => debug($, 'mark', err))
-  const why = words.objections(verdict)
-  if ([...why.keys()].every(k => told.has(k))) return null
-  for (const k of why.keys()) told.add(k)
-  return words.sendBack(why.values())
+  const why = [...words.objections(verdict)].filter(([k]) => !told.has(k))
+  if (!why.length) return null
+  for (const [k] of why) told.add(k)
+  return words.sendBack(why.map(([, text]) => text))
 }

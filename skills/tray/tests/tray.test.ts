@@ -31,7 +31,7 @@ function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store =
     seen.tools.push(e as ToolSpec)
     return { value: { tool: `mcp__tray__${e.name}` } } as any
   })
-  on('process.run', ($, e) => {
+  on('process.run', async ($, e) => {
     seen.ran.push([...e.argv])
     const ok = (o: object) => ({ value: { exitCode: 0, stdout: JSON.stringify(o), stderr: '',
       isStdoutTruncated: false, isStderrTruncated: false } })
@@ -39,7 +39,7 @@ function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store =
     const input = JSON.parse(e.init?.stdin ?? '{}')
     seen.asked.push(input)
     const say = store[input.action] ?? (input.action === 'turn' ? NOTHING : { ok: 1 })
-    const answer = typeof say === 'function' ? (say as any)(input) : say
+    const answer = await (typeof say === 'function' ? (say as any)(input) : say)
     return answer instanceof Error ? { deny: answer.message } : ok(answer)
   })
   const said: object[] = []
@@ -204,6 +204,37 @@ test('after a call that hangs, the store is left alone for 30 seconds', async ($
   expect(seen.asked.length).toBeGreaterThan(1)
 })
 
+test('a store that fails while he clears the chat: the old news isn\'t finished in the new one', async ($, on) => {
+  const store = newsStore()
+  let fail = () => {}
+  const seen = engine(on, { store: { ...store,
+    again: () => new Promise<Error>(done => { fail = () => done(new Error('slow')) }) as any } })
+  on('session.load', () => ({ id: 'cleared' }) as any)
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  await request($, seen, `hello ${seen.entered[0]!.context[0]}`)
+  await complete($, 'error')
+  await seen.clock.advance(60_000)  // told again, and that call hangs
+  seen.request = ''
+  await ($ as any).session.load({ reason: 'clear' })
+  fail()
+  await seen.clock.settle()
+  await $.prompt.submit({ text: 'new', ...TYPED })
+  await complete($, 'answer')
+  expect(asked(seen, 'finished')).toEqual([])
+})
+
+test('a long list is cut, and says how to see the rest', async ($, on) => {
+  const items = [...Array(400).keys()].map(id => ({ id, scope: 'lane-a', kind: 'step', state: 'open',
+    rev: 1, title: 't'.repeat(120), answer: null, he_said: [] }))
+  const seen = engine(on, { store: { turn: (i: any) => ({ ...NOTHING, items: i.list ? items : null }) } })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  const text = seen.entered[0]!.context[0]!
+  expect(text.length).toBeLessThan(31_000)
+  expect(text).toMatch(/- and \d+ more: call tray with action list\n\(tray /)
+})
+
 test('his words are escaped wherever they appear, also a hidden line break', async ($, on) => {
   const item = { id: 7, scope: 'lane-a', kind: 'step', state: 'answered', rev: 2, title: 'Run it',
     answer: 'a\u2028b\u202ec', he_said: ['Hayden wrote: d\u0085e \u{e0001}'] }
@@ -228,6 +259,16 @@ test('switched off while it runs: the tool goes, and nothing more is added', asy
   await $.prompt.submit({ text: 'hello', ...TYPED })
   await seen.clock.advance(3_600_000)
   expect(seen.asked).toEqual([])
+  expect(seen.bells).toBe(1)
+})
+
+test('switched off while a dead bell waits: no new one starts', async ($, on) => {
+  const seen = engine(on, { store: { turn: { off: true } } })
+  await start($)
+  seen.ring({ exit: { code: 1, signal: null } })
+  await seen.clock.settle()
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  await seen.clock.advance(3_600_000)
   expect(seen.bells).toBe(1)
 })
 

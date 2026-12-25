@@ -48,12 +48,15 @@ BREAKAGES = {
         "\"and actor<>'Hayden'\"", "\"and what='added'\""),
     "a new session isn't told what the last one left halfway": (
         '        d.execute("update follow set told=min(told,done) where scope=?", (scope,))\n', ""),
+    "a dead turn's news stays told if an earlier session finished it": (
+        "told=min(told,done,:after)", "told=min(told,done)"),
     "a finished turn isn't noted": ("max(done,:last), done)", "done, done)"),
     "the undo of a tick it had heard doesn't wake": (
         "    if unheard and acts <=", "    if acts <="),
     "the undo of a tick a turn died on doesn't wake": (
         'news[0]["seq"] > f["heard"]', 'news[0]["seq"] > f["done"]'),
-    "a turn that died isn't told again": ("told=min(told,done)\"}[", "told=told\"}["),
+    "a turn that died isn't told again": (
+        "told=min(told,done,:after)", "told=told"),
     "an undo never wakes": ('"question", "untick"}:', '"question"}:'),
     "the lead's text repeats what a session finished": (
         '        if row["state"] == "open":\n            handled',

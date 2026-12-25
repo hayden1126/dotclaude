@@ -58,8 +58,24 @@ const line = (i: Item) => `- T${i.id} (${i.scope}, ${i.kind}, ${i.state}, rev ${
   + (i.answer ? `, answered ${quoted(i.answer)}` : '')
   + (i.he_said.length ? `, he said ${quoted(i.he_said)}` : '')
 
-export const openItems = (items: Item[]) =>
-  items.length ? `Open on the Tray:\n${items.map(line).join('\n')}` : ''
+/** Characters of the list in one text: Claude Code cuts one at 100,000, and its mark is at the end. */
+const LIST_MAX = 30_000
+
+export function openItems(items: Item[]): string {
+  if (!items.length) return ''
+  const lines = ['Open on the Tray:']
+  let size = 0
+  for (const [n, item] of items.entries()) {
+    const text = line(item)
+    size += text.length + 1
+    if (n && size > LIST_MAX) {
+      lines.push(`- and ${items.length - n} more: call tray with action list`)
+      break
+    }
+    lines.push(text)
+  }
+  return lines.join('\n')
+}
 
 export const news = (text: string) => `${text}\n${WITHDRAW}`
 

@@ -55,6 +55,10 @@ CLAUDES = ("add", "edit", "withdraw", "list", "show")
 TITLE_MAX = 120
 BODY_MAX = 20_000  # characters of an item's details, as JSON
 BODY_KEYS = ("text", "copy", "options")
+# Claude Code cuts what goes along with a prompt at 100,000 characters, and the plugin's mark, which
+# says that the text got in, is at its end.
+WORDS_SHOWN = 2_000  # characters of one thing he wrote; `show` has it all
+AT_ONCE = 30_000     # characters of news in one message; the rest follows
 SAID = {"tick": "Hayden ticked it",
         "untick": "Hayden took that back, so it is open again",
         "answer": "Hayden answered",
@@ -306,7 +310,10 @@ def event_line(row: sqlite3.Row, event: sqlite3.Row) -> str:
     """One act on one line, told as he saw the item then, and saying so if its text has changed."""
     his = event["actor"] == "Hayden"
     did = SAID[event["what"]] if his else f"{lane_name(event['actor'])} handed it over"
-    words = f": {quoted(event['data'])}" if event["data"] else ""
+    data = event["data"] or ""
+    words = f": {quoted(data[:WORDS_SHOWN])}" if data else ""
+    if len(data) > WORDS_SHOWN:
+        words += f" (cut here: show T{row['id']} has all {len(data)} characters)"
     since = ""
     if his and event["words"] != row["words"]:
         since = (f" (that was about an older text; now rev {row['rev']}, {row['state']}, "
@@ -319,10 +326,15 @@ def event_line(row: sqlite3.Row, event: sqlite3.Row) -> str:
 class Waiting(NamedTuple):
     """What an item's lane hasn't been told yet."""
 
-    mark: str  # <item>/<after>/<last>, what a caller confirms: the news from after one event to one
     item: int
+    after: int  # the last event the lane was told
     how: str
     lines: list[tuple[int, str]]  # (event, its line)
+
+    @property
+    def mark(self) -> str:
+        """<item>/<after>/<last>, what a caller confirms: the news from after one event to one."""
+        return f"{self.item}/{self.after}/{self.lines[-1][0]}"
 
 
 def guide_finished(d: sqlite3.Connection, guide: int) -> bool:
@@ -367,8 +379,7 @@ def waits_for(d: sqlite3.Connection, scope: str, skip: list[str] | tuple = ()) -
             continue
         row = d.execute("select * from item where id=?", (f["item"],)).fetchone()
         how = how_to_tell(d, row, f["need"], news, news[0]["seq"] > f["heard"])
-        out.append(Waiting(f"{row['id']}/{f['told']}/{news[-1]['seq']}", row["id"], how,
-                           [(e["seq"], event_line(row, e)) for e in news]))
+        out.append(Waiting(row["id"], f["told"], how, [(e["seq"], event_line(row, e)) for e in news]))
     return out
 
 
@@ -377,11 +388,19 @@ def strongest(waiting: list[Waiting]) -> str:
 
 
 def bundle(waiting: list[Waiting]) -> dict | None:
-    """What waits, as one message: the lines in the order he did them, also across items."""
+    """What waits, as one message: the lines in the order he did them, also across items. The oldest
+    first when it is too long for one, and the rest waits on, as urgent as before."""
     if not waiting:
         return None
-    lines = sorted(line for w in waiting for line in w.lines)
-    return {"seqs": [w.mark for w in waiting], "how": strongest(waiting),
+    lines, size = [], 0
+    for line in sorted(line for w in waiting for line in w.lines):
+        size += len(line[1]) + 1
+        if lines and size > AT_ONCE:
+            break
+        lines.append(line)
+    last = lines[-1][0]
+    parts = [w._replace(lines=[line for line in w.lines if line[0] <= last]) for w in waiting]
+    return {"seqs": [w.mark for w in parts if w.lines], "how": strongest(waiting),
             "text": "\n".join(text for _, text in lines)}
 
 
@@ -440,6 +459,11 @@ def left_alone(d: sqlite3.Connection, at: At) -> str:
             empty[row["scope"]] = nobody_in(d, at, row["scope"])
         if news and empty[row["scope"]]:
             out += [event_line(row, e) for e in news]
+    size = 0
+    for n, line in enumerate(out):
+        size += len(line) + 1
+        if n and size > AT_ONCE:
+            return "\n".join([*out[:n], f"- and {len(out) - n} more like these: list has the items"])
     return "\n".join(out)
 
 
@@ -546,8 +570,21 @@ def his_words(d: sqlite3.Connection, item: int, words: int) -> list[str]:
     return [f"{SAID[row['what']]}: {row['data']}" for row in rows]
 
 
+def in_short(said: list[str]) -> list[str]:
+    """The newest of what he said, as much as a list has room for."""
+    out, size = [], 0
+    for text in reversed(said):
+        size += len(text)
+        if size > WORDS_SHOWN:
+            out.append(text[:WORDS_SHOWN] + "... (cut here: show has it all)" if not out
+                       else "(show has what he said before)")
+            break
+        out.append(text)
+    return out[::-1]
+
+
 def open_items(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
-    """The lane's open items; the lead's are all of its repo's, unless own."""
+    """The lane's open items; the lead's are all of its repo's, unless own. His words in short."""
     whole_repo = at.is_lead and not own
     wakes = {w.item for w in waits_for(d, at.scope) if w.how == "wake"}
     rows = d.execute("select id, item.scope, kind, title, state, rev, answer, words, need as waits "
@@ -556,7 +593,9 @@ def open_items(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
                      "order by item.scope<>?, item.scope, id",
                      (at.scope, whole_repo, f"{at.key}/%", at.scope)).fetchall()
     return [{**dict(row), "scope": lane_name(row["scope"]), "waits": bool(row["waits"]),
-             "wakes": row["id"] in wakes, "he_said": his_words(d, row["id"], row["words"])}
+             "answer": row["answer"] and in_short([row["answer"]])[0],
+             "wakes": row["id"] in wakes,
+             "he_said": in_short(his_words(d, row["id"], row["words"]))}
             for row in rows]
 
 
@@ -664,7 +703,7 @@ def mark_as(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
         return {"reader": False}
     sets = {"confirm": "told=iif(told>=:after, max(told,:last), told), heard=max(heard,:last)",
             "finished": "done=iif(done>=:after, max(done,:last), done)",
-            "again": "told=min(told,done)"}[request["action"]]
+            "again": "told=min(told,done,:after)"}[request["action"]]
     for mark in needed(request, "seqs"):
         item, after, last = map(int, mark.split("/"))
         d.execute(f"update follow set {sets} where item=:item and scope=:scope",

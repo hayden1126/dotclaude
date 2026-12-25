@@ -232,9 +232,8 @@ class Story:
             self.land(lane)
         for marks, new in self.unended[lane]:
             self.op(lane, action="again", seqs=marks)
-            for i in new:
-                if self.items[i].lane == lane:
-                    self.items[i].heard &= self.items[i].ended
+            for i, numbers in new.items():
+                self.items[i].heard -= numbers
         self.unended[lane] = []
 
     def turn(self, lane, *_):
