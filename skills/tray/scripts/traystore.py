@@ -895,12 +895,17 @@ def shown_items(d: sqlite3.Connection, where: str, *args) -> list[dict]:
 
 def board(d: sqlite3.Connection, at: At) -> dict:
     """All that a lane's pane draws, in one reading: its items, what closed lately, whether its
-    session listens, and for the lead every lane that has an item."""
+    session listens, and for the lead every lane that has an item. What closed on a lane is the lead's
+    too when he did something on it, since he may have done it there. Words he never sent stay."""
     d.execute("begin")
     try:
         items = shown_items(d, "state<>'closed' and item.scope=? order by id", at.scope)
-        closed = shown_items(d, "state='closed' and item.scope=? and (select max(t) from event "
-                             "where event.item=id)>? order by seq desc limit ?", at.scope, time.time() - RECENT, CLOSED_SHOWN)
+        whose = "item.scope=?"
+        if at.is_lead:
+            whose = (f"({whose} or item.scope like '{at.key}/%' and (text is not null or exists("
+                     "select 1 from event where event.item=id and actor='Hayden')))")
+        closed = shown_items(d, f"state='closed' and {whose} and (text is not null or (select max(t) "
+                             "from event where event.item=id)>?) order by text is null, seq desc limit ?", at.scope, time.time() - RECENT, CLOSED_SHOWN)
         lanes = {}
         if at.is_lead:
             for item in shown_items(d, "state<>'closed' and item.scope like ? and item.scope<>? "

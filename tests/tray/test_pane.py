@@ -268,6 +268,37 @@ class InTmux(unittest.TestCase):
             pane.look_at_files(0)
             self.assertIn("second", "".join(pane.view.rows(pane.board, 52, 30)))
 
+    def test_what_there_is_nothing_of_is_not_copied(self):
+        path = Path(self.tmp, "empty")
+        path.write_text("")
+        self.file("With a file", body={"file": str(path)})
+        with mock.patch.dict(os.environ, TMUX=f"{self.server},0", TMUX_PANE=self.claude,
+                             XDG_CONFIG_HOME=self.tmp):
+            pane = traypane.Pane(self.d, self.at, self.claude, self.claude, mock.Mock())
+            pane.view.rows(traystore.board(self.d, self.at), 52, 30)
+            pane.do_copy(1)
+            self.assertIn("is empty", pane.view.message)
+            pane.do_text("x" * 13_000, ("command",))
+            self.assertIn("too long", pane.view.message)
+            pane.too_long(1, "x", "ssh pc cat " + "y" * 13_000, True)
+            self.assertIsNone(pane.view.command)
+        self.assertIsNone(pane.to_copy)
+        pane.screen.copy.assert_not_called()
+
+    def test_what_the_store_missed_as_he_typed_is_stored_later(self):
+        item = self.file("Run it")
+        tray = self.tray("Two")
+        self.see(tray, "Run it")
+        self.keys(tray, "Down", "a")
+        time.sleep(0.5)
+        self.d.execute("begin immediate")
+        self.keys(tray, "-l", "late")
+        time.sleep(2.5)
+        self.d.execute("rollback")
+        self.attend()
+        self.wait(lambda: self.d.execute("select text from draft where item=?", (item,)).fetchone(),
+                  "it was never stored", 12)
+
     def test_a_strip_opens_with_a_click_and_shows_what_was_closed(self):
         item = self.file("Old thing")
         tray = self.tray("x")
@@ -284,6 +315,7 @@ class InTmux(unittest.TestCase):
         self.wait(lambda: self.trays() == {tray: 3} and self.shows() == "empty", "not a strip again")
         self.keys(tray, "m")
         self.see(tray, "2 recently closed")
+        time.sleep(trayview.STILL)
         self.keys(tray, "-l", "h\x1b[B\x1b[Bu")  # all in one read
         self.wait(lambda: self.item(item)["state"] == "open", "the older one wasn't opened again")
 
@@ -381,11 +413,38 @@ class InTmux(unittest.TestCase):
 
     def test_one_that_hangs_is_started_again_in_its_place(self):
         tray = self.tray("x")
-        pid = int(self.show("#{pane_pid}", tray))
+        self.tmux("respawn-pane", "-k", "-t", tray, "sleep", "600")  # it says nothing any more
+        self.wait(lambda: self.shows() == "gone", "it still counts", 20)
         self.assertEqual(self.open().returncode, 0)
-        self.wait(lambda: int(self.show("#{pane_pid}", tray)) != pid, "the same process")
         self.wait(lambda: self.shows() == "open", "not open")
         self.assertEqual(list(self.trays()), [tray])
+
+    def test_one_that_is_well_is_left_alone(self):
+        """After a sleep of the machine it may look gone for a moment."""
+        tray = self.tray("x")
+        pid = self.show("#{pane_pid}", tray)
+        self.assertEqual(self.open().returncode, 0)
+        time.sleep(0.5)
+        self.assertEqual(self.show("#{pane_pid}", tray), pid)
+
+    def test_an_old_process_leaves_the_place_of_the_new_one_alone(self):
+        """Both run in the same pane, since a respawn keeps its id."""
+        with mock.patch.dict(os.environ, TMUX=f"{self.server},0", TMUX_PANE=self.claude):
+            old, new = (mock.Mock(pid=n) for n in (1, 2))
+            old, new = (traypane.place_name(self.claude, p.pid) for p in (old, new))
+        self.assertTrue(traystore.pane_beat(self.d, self.at.scope, old, "b", "open", True))
+        self.assertTrue(traystore.pane_beat(self.d, self.at.scope, new, "b", "open", True))
+        traystore.pane_left(self.d, self.at.scope, old)
+        self.assertIsNotNone(traystore.pane_row(self.d, self.at.scope))
+
+    def test_a_folder_with_an_odd_name(self):
+        work = os.path.join(self.tmp, "a #{pane_id};")
+        os.mkdir(work)
+        self.tmux("respawn-pane", "-k", "-t", self.claude, "-c", work.replace("#", "##")[:-1] + "\\;",
+                  "sleep", "600")
+        self.wait(lambda: self.show("#{pane_current_path}") == work, "the test's own folder")
+        tray = self.tray("x")
+        self.wait(lambda: self.show("#{@tray_cwd}", tray) == work, self.show("#{@tray_cwd}", tray))
 
     def test_the_lane_moves_to_another_tab_and_the_old_tray_closes(self):
         old = self.tray("x")

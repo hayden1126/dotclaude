@@ -4,6 +4,7 @@ Nothing an item says goes to the terminal unchecked: safe() is the only way in f
 import base64
 import codecs
 import contextlib
+import functools
 import os
 import re
 import sys
@@ -55,12 +56,16 @@ def safe(text: str, keep: str = "") -> str:
     return "".join(c for c in text if c in keep or c.isprintable())
 
 
+@functools.cache
+def cell(c: str) -> int:
+    """How many cells one character takes."""
+    if unicodedata.category(c) in ("Mn", "Me"):
+        return 0
+    return 2 if unicodedata.east_asian_width(c) in "WF" else 1
+
+
 def width(text: str) -> int:
-    """How many cells it takes."""
-    if text.isascii():
-        return len(text)
-    return sum(0 if unicodedata.category(c) in ("Mn", "Me")
-               else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+    return len(text) if text.isascii() else sum(map(cell, text))
 
 
 class Keys:

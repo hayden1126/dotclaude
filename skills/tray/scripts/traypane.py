@@ -29,6 +29,7 @@ NO_TMUX = 3        # exit code of `open`: no tmux here, so there will be no pane
 WIDTHS = (52, 60, 44)  # columns, in the order the width key steps through
 STRIP = 3          # columns of a minimized Tray
 NARROW = 100       # a window with fewer columns gets the strip
+BACK = 1.5         # seconds `open` waits for a Tray that is there to say so
 LOOK = 0.5         # seconds between looks at the store
 ASK = 1.0          # seconds between looks at Claude's pane while the tab shows this one's title
 ASK_IDLE = 5.0     # and otherwise
@@ -63,7 +64,8 @@ def tmux(*args: str) -> str:
 # ---- beside Claude ----------------------------------------------------------------------------
 def open_pane(at: str) -> int:
     """Put the Tray of `at` beside the Claude whose environment this runs in. A Tray that is there
-    already but that nobody hears from is started again in its place."""
+    already but that nobody hears from is started again in its place. After a sleep of the machine,
+    nobody has heard from a healthy one either, so it gets a moment."""
     claude = os.environ.get("TMUX_PANE", "")
     if not (traystore.pane_here() and PANE_ID.fullmatch(claude)):
         return NO_TMUX
@@ -81,12 +83,31 @@ def open_pane(at: str) -> int:
             start += ["-e", f"{name}={os.environ[name]}"]
     start += [SELF, "draw", at, claude]
     was = next((pane for pane, _, beside in panes if beside == claude), None)
+    if was and is_heard(traystore.At.read(at).scope, traystore.pane_here(claude)):
+        return 0
     if was:
         tmux("respawn-pane", "-k", "-t", was, *start)
     else:
         width = STRIP if int(panes[0][1]) < NARROW else WIDTHS[0]
         tmux("split-window", "-h", "-d", "-l", str(width), "-t", claude, *start)
     return 0
+
+
+def is_heard(scope: str, beside: str) -> bool:
+    """Whether the Tray beside that Claude says within BACK seconds that it is there."""
+    end = time.monotonic() + BACK
+    with contextlib.closing(traystore.connect(traystore.store_path())) as d:
+        while traystore.pane_shows(d, scope, beside) == "gone":
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.1)
+    return True
+
+
+def place_name(pane: str, pid: int) -> str:
+    """What a Tray calls itself in the store. With its process, since a respawned pane keeps its id
+    and the old process may still be on its way out."""
+    return f"{traystore.pane_here(pane)} {pid}"
 
 
 class Place(NamedTuple):
@@ -167,7 +188,7 @@ class Pane:
         screen: trayterm.Screen,
     ):
         self.d, self.at, self.me, self.claude, self.screen = d, at, me, claude, screen
-        self.name, self.beside = traystore.pane_here(me), traystore.pane_here(claude)
+        self.name, self.beside = place_name(me, os.getpid()), traystore.pane_here(claude)
         self.switch = traystore.Switch(at.config)
         self.keys = trayterm.Keys()
         self.settings = settings()
@@ -192,13 +213,15 @@ class Pane:
         t = time.monotonic()
         if not self.switch.on():
             return "switched off"
-        is_due = t - self.beat >= traystore.BEAT
+        is_due = traystore.now() - self.beat >= traystore.BEAT  # the store's clock runs in a sleep
         with self.trouble():
             stamp = self.d.execute("PRAGMA data_version").fetchone()[0]
             if stamp != self.stamp or is_due:
                 self.board, self.stamp = traystore.board(self.d, self.at), stamp
         if self.board and self.board["attended"]:
             self.read = t
+        for item, text in self.view.unsaved().items() if is_due else ():
+            self.do_draft(item, text)
         if t - max(self.read, self.began) > UNREAD:
             return "nobody reads for the lane"
         if t - self.asked >= (ASK if self.place and self.place.is_active else ASK_IDLE):
@@ -261,7 +284,7 @@ class Pane:
                                               is_first=self.shown is None)
             finally:
                 self.d.execute("PRAGMA synchronous=FULL")
-            self.beat, self.shown = time.monotonic(), shown
+            self.beat, self.shown = traystore.now(), shown
             return is_mine
         return True
 
@@ -280,6 +303,7 @@ class Pane:
         want = {"@claude_star": place.star, "@tray_cwd": place.folder}
         with contextlib.suppress(TmuxFailed):
             for name, value in want.items():
+                value = re.sub(r";\Z", r"\;", value)  # tmux takes a last ; as the end of a command
                 if self.copied.get(name) != value:
                     tmux("set-option", "-p", "-t", self.me, *(
                         [name, value] if value else ["-u", name]))
@@ -347,7 +371,7 @@ class Pane:
     def do_copy(self, number: int) -> None:
         """What an item gives him to paste: its text, or else its file, or else the file's path."""
         item = self.view.item(number)
-        text, command = trayview.body_text(item, "copy"), None
+        text = trayview.body_text(item, "copy")
         if not text:
             path, folders = item["body"]["file"], self.folders(item)
             try:
@@ -361,14 +385,19 @@ class Pane:
                 if seen and seen.file and seen.file.stamp != file.stamp:
                     return self.view.said(number, "its file has just changed. Look at it again, "
                                                   "then copy it.")
-                text, command = file.text, trayfile.copy_command(path, self.settings.host)
+                text = file.text
+                if not text:
+                    return self.view.said(number, "its file is empty, so nothing was copied.")
                 if not trayterm.fits(text):
-                    return self.too_long(number, text, command, True)
+                    return self.too_long(number, text, trayfile.copy_command(
+                        path, self.settings.host), True)
         self.do_text(text, ("copy", number))
 
     def too_long(self, number: int, text: str, command: str | None, is_file: bool) -> None:
         size = f"{len(text.encode()):,} bytes" if text else f"over {trayfile.READ_MAX:,} bytes"
         why = f"too long to copy from here ({size}, and {trayterm.COPY_MAX:,} get through)."
+        if command and not trayterm.fits(command):
+            command = None
         if command:
             why += (" This copies the whole file from a terminal tab on your computer, as the file is "
                     "at that moment.")
@@ -381,7 +410,8 @@ class Pane:
     def do_text(self, text: str, target: tuple) -> None:
         """To his clipboard."""
         if not trayterm.fits(text):
-            return self.too_long(target[1], text, None, False)
+            return self.view.say("It is too long to copy from here.") if len(target) == 1 \
+                else self.too_long(target[1], text, None, False)
         with contextlib.suppress(TmuxFailed):  # it can't say: then try
             if tmux("show-options", "-sv", "set-clipboard").strip() != "on":
                 return self.view.say("Not copied: tmux's set-clipboard option isn't on.")
@@ -413,7 +443,7 @@ class Pane:
                 events = self.keys.feed(data)
             else:
                 events = self.keys.late()
-            for event in events:  # each on what the one before left, also when they come together
+            for event in settled(events):  # each on what the one before left, also when they come together
                 if self.on(event) and (why := self.look()):
                     return why
                 self.draw()
@@ -427,6 +457,12 @@ class Pane:
         if self.to_copy:
             return max(0.0, min(LOOK, self.to_copy[0] - time.monotonic()))
         return LOOK
+
+
+def settled(events: list) -> list:
+    """Without the places his pointer only passed: each would cost a drawing."""
+    is_move = lambda e: isinstance(e, trayterm.Mouse) and e.what == "move"
+    return [e for e, then in zip(events, [*events[1:], None]) if not (is_move(e) and is_move(then))]
 
 
 def wake_on(*signals: int) -> int:
@@ -452,7 +488,7 @@ def draw_pane(at_text: str, claude: str) -> int:
                 Pane(d, at, me, claude, screen).run()
         finally:
             with contextlib.suppress(sqlite3.Error):
-                traystore.pane_left(d, at.scope, traystore.pane_here(me))
+                traystore.pane_left(d, at.scope, place_name(me, os.getpid()))
     return 0
 
 

@@ -363,6 +363,25 @@ class ThePane(Store):
         self.him("answer", item, "the customer's")
         self.assertEqual(drafts(), ["", ""])
 
+    def test_the_lead_keeps_what_he_did_there_on_a_lanes_item_that_closed(self):
+        ticked, typed, theirs = self.file("Ticked"), self.file("Typed on"), self.file("Not his")
+        self.him("tick", ticked)
+        traystore.keep_draft(self.d, typed, "wait")
+        for item in (ticked, typed, theirs):
+            self.op("withdraw", id=item, rev=self.rev(item), reason="done")
+        self.assertEqual({i["title"] for i in self.board("main")["closed"]}, {"Ticked", "Typed on"})
+        self.assertEqual(self.board("y")["closed"], [])
+        self.file("Other repo", key=TWO)
+        self.assertEqual(self.board("main", TWO)["closed"], [])
+
+    def test_unsent_words_stay_whatever_closed_since(self):
+        item = self.file("Typed on")
+        traystore.keep_draft(self.d, item, "wait")
+        for number in (item, *(self.file(f"n{n}") for n in range(traystore.CLOSED_SHOWN + 2))):
+            self.op("withdraw", id=number, rev=1, reason="done")
+        self.d.execute("update event set t=t-? where item=?", (traystore.RECENT + 9, item))
+        self.assertIn("wait", [i["draft"] for i in self.board()["closed"]])
+
     def test_the_latest_act_is_the_one_with_the_highest_seq(self):
         one, two = self.file("One"), self.file("Two")
         self.him("tick", two)

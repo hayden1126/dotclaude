@@ -1,6 +1,7 @@
 """What the Tray draws and what a key or click on it means (skills/tray/scripts/trayview.py)."""
 import re
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -253,6 +254,68 @@ class Clicks(Drawn):
         self.time += trayview.STILL + 0.01
         self.assertEqual(self.view.on(Mouse("press", x, y)), [("item", "tick", 2, 1), ("leave",)])
 
+    def test_nor_does_one_after_several_moves_or_new_words(self):
+        first = item(1, "One", waits=False)
+        self.draw(board(first))
+        x, y = self.find("☐")
+        for more in ([item(5)], [item(5), item(6)]):  # each draws a frame with 5 under his pointer
+            self.draw(board(first, *more))
+            self.time -= 0.9
+        self.assertEqual(self.view.on(Mouse("press", x, y)), [])
+        self.time += 1
+        self.draw(board(item(1, "Old words")))
+        self.time += 1
+        self.draw(board(item(1, "New words", rev=2)))
+        self.time -= 0.9
+        self.assertEqual(self.view.on(Mouse("press", *self.find("☐"))), [])
+        self.view.on(Key("down"))
+        self.assertEqual(self.view.on(Text(" ")), [])
+        self.time += 1
+        self.assertEqual(self.view.on(Text(" ")), [("item", "tick", 1, 2)])
+
+    def test_nor_does_the_second_click_of_two_on_a_row_that_unfolds(self):
+        self.draw(board(item(1, "One", text="Details"), item(2, "Two")))
+        x, y = self.find("Two")
+        self.view.act(("open", 1))
+        self.draw()
+        self.time -= 1
+        self.assertNotEqual(self.view.hit(self.view.hits, x, y), ("open", 2))
+        self.assertEqual(self.view.on(Mouse("press", *self.find("☐", 1))), [])
+
+    def test_the_boxes_share_all_the_rows_there_are(self):
+        items = [*(item(n, f"Step {n}") for n in range(20)),
+                 *(item(n, f"Note {n}", "note") for n in range(20, 40))]
+        for lines in range(16, 60):
+            self.draw(board(*items), (52, lines))
+            self.assertEqual(self.text[-2].strip()[0], "╰", lines)  # down to the row over the hints
+        self.draw(board(*items), (52, 13))
+        self.assertEqual([size for size, _ in self.view.heights.values()], [3, 2])
+        self.draw(board(*items, lanes={f"l{n}": [item(n + 50, lane=f"l{n}")] for n in range(9)}), (52, 17))
+        self.assertEqual([size for size, _ in self.view.heights.values()], [2, 2, 2])
+        for lines, want in ((14, 3), (13, 2), (10, 2), (9, 1), (6, 1), (5, 0)):
+            self.draw(size=(52, lines))
+            self.assertEqual(len(self.view.heights), want, lines)
+
+    def test_a_row_scrolled_away_with_the_wheel_is_no_longer_selected(self):
+        self.draw(board(*(item(n, f"Item {n:02}") for n in range(20))), (52, 16))
+        self.press("down")
+        at = self.find("Item 00")
+        for _ in range(3):
+            self.view.on(Mouse("wheel down", *at))
+            self.draw()
+        self.assertEqual((self.view.selected, self.press("x")), (None, []))
+
+    def test_typing_brings_the_field_back_on_the_screen(self):
+        self.draw(board(*(item(n, f"Item {n:02}") for n in range(20))), (52, 16))
+        self.press("down", "a")
+        at = self.find("Item 00")
+        for _ in range(4):
+            self.view.on(Mouse("wheel down", *at))
+            self.draw()
+        self.assertNotIn("Item 00", "\n".join(self.text))
+        self.type("here")
+        self.assertIn(" here", "\n".join(self.text))
+
     def test_the_pointer_lights_what_a_click_would_press(self):
         self.draw(board(item(1, copy="ls")))
         cold = self.colours[3]
@@ -340,6 +403,47 @@ class Keys(Drawn):
         self.press("esc", "tab", "tab")
         self.assertEqual(self.view.selected, ("lane", "a"))
         self.assertEqual(self.press("u"), [("item", "untick", 3, 1)])
+
+    def test_keys_reach_nothing_that_is_not_on_the_screen(self):
+        shown = board(item(1), item(2))
+        for size in ((3, 40), (52, 5)):
+            with self.subTest(size=size):
+                self.draw(shown, (52, 40))
+                self.press("down")
+                self.draw(shown, size)
+                self.assertEqual([self.view.on(Text(c)) for c in "x ua"], [[]] * 4)
+                self.assertIsNone(self.view.field)
+        self.draw(shown, (52, 40))
+        self.press("down", "a")
+        self.draw(shown, (3, 40))
+        self.assertIsNone(self.view.field)  # what he had typed is a draft
+        self.draw(shown, (52, 40))
+        self.press("down", "a")
+        self.draw(shown, (52, 4))
+        self.assertIsNone(self.view.field)
+        full = board(*(item(n) for n in range(9)), *(item(n, kind="note") for n in range(10, 19)),
+                     lanes={"a": [item(20)], "b": [item(21, lane="b")]})
+        for lines in range(1, 30):
+            self.view.selected = None
+            self.draw(full, (52, lines))
+            for _ in range(30):
+                self.press("down")
+                if self.view.selected:
+                    self.assertIn(self.view.selected[-1],
+                                  [t[-1] for row in self.view.hits for *_, t in row])
+
+    def test_the_h_of_a_word_is_no_way_to_an_undo(self):
+        self.draw(board(item(1, state="ticked"), closed=[item(4, state="closed", reason="done")]))
+        self.assertEqual(self.press("h", "u"), [])
+
+    def test_keys_that_come_together_start_the_text_he_writes(self):
+        self.draw(board(item(1)))
+        self.assertEqual(self.view.on(Text("ayes")), [])  # nothing is selected
+        self.press("down")
+        self.assertEqual(self.view.on(Text("ayes")), [("draft", 1, "yes")])
+        self.assertEqual(self.view.field, 1)
+        self.press("esc")
+        self.assertEqual(self.view.on(Text("xx")), [])
 
     def test_h_with_nothing_closed_does_nothing(self):
         self.draw(board(item(1)))
@@ -530,6 +634,38 @@ class Says(Drawn):
         self.assertEqual(self.draw().count(" copied "), 1)
         self.click(" copy ")
         self.assertNotIn(" copied ", "\n".join(self.text))
+
+    def test_a_list_with_nothing_in_it_is_nothing_to_copy(self):
+        self.assertNotIn("copy", self.draw(board(item(1, copy=[""]), item(2, copy=""))))
+        self.assertIn("copy", self.draw(board(item(1, copy=["a", "b"]))))
+
+    def test_rows_are_filled_to_their_end(self):
+        self.assertEqual(trayview.chop("x" * 92, 46), ["x" * 46] * 2)
+        self.assertEqual(trayview.chop("你" * 5, 5), ["你你", "你你", "你"])
+
+    def test_long_texts_do_not_hold_it_up(self):
+        """0.1 s at most here takes under 10 ms on the PC it was written on."""
+        self.view.opened.add(("open", 1))
+        for text in ("x" * 200_000 + "é", "é" * 200_000, "a\n" * 100_000, "é b " * 50_000):
+            self.draw(board(item(1, text=text[:20_000], copy=text)))
+            start = time.perf_counter()
+            for _ in range(5):
+                self.draw()
+            self.assertLess((time.perf_counter() - start) / 5, 0.1)
+
+    def test_a_closed_item_of_a_lane_says_whose_it_was(self):
+        self.view.opened.add(("closed",))
+        text = self.draw(board(lane="lead", closed=[
+            item(1, "Its own", state="closed", reason="done", lane="main"),
+            item(2, "Theirs", state="closed", reason="done", lane="roles")]))
+        self.assertIn("   Its own", text)
+        self.assertIn("   roles: Theirs", text)
+
+    def test_what_the_store_missed_is_named(self):
+        self.draw(board(item(1), item(2, draft="same")))
+        self.view.keep(1, "missed")
+        self.view.keep(2, "same")
+        self.assertEqual(self.view.unsaved(), {1: "missed"})
 
     def test_what_makes_it_wide(self):
         for shown, want in ((board(), False), (None, False), (board(item(1)), True),

@@ -53,7 +53,8 @@ Tray is switched off, and when no session has read for the lane for 30 seconds. 
   takes back the latest.
 - **Keep at hand:** notes, with nothing to tick.
 - **Lanes,** on the lead's Tray only: each lane that needs him, with its first item and a count.
-- What was closed in the last 3 days, 10 at most, each with its reason and an arrow.
+- What was closed in the last 3 days, 10 at most, each with its reason and an arrow. The lead's Tray also has
+  the closed items of its lanes that he did something on.
 
 **Its size.** 52 columns, or 60 or 44 with `w`. With nothing on it, and in a window of fewer than 100
 columns, it is a strip of 3 columns with the count. `m`, or a click on the strip, opens and shrinks it. In
@@ -71,24 +72,26 @@ those two cases it stays open until the window's width crosses 100 or the last i
 | `x` | Take it off the Tray |
 | `u` | Take back the last tick or answer, or the one selected |
 | `h`, `w`, `m` | Recently closed, width, size |
-| Esc | Back to Claude |
+| Esc | Stops writing, then gives up the selected row, then goes back to Claude |
 
 Ctrl-C and Ctrl-D never close it. A click that finishes something gives the focus back to Claude, and the
 letters that change an item do nothing until a row is selected with the arrows, so words meant for Claude
-don't tick or remove anything. A click where the rows moved less than 0.4 seconds ago counts for nothing.
+don't tick or remove anything. Only what is on the screen can be selected. A click or key counts for
+nothing where the rows moved, or the item's words changed, less than 0.4 seconds ago.
 
 **What he types** is stored with each key, so it outlives the pane. When the item changes meanwhile, Enter
 first shows him that. When it is closed meanwhile, his words stay under "recently closed", marked as not
-sent.
+sent, however long ago that was.
 
 **Copying** goes through the terminal (OSC 52), so it reaches the computer he sits at. It needs tmux's
 `set-clipboard on`, which `tmux/base.conf` sets, and the pane says so when it isn't. 12,000 bytes get
-through at most, since mosh cuts a longer copy without a word. For a longer file the pane shows an
-`ssh <host> cat <path> | pbcopy` line for a terminal on that computer, which copies the file as it is at
-that moment.
+through at most, since mosh cuts a longer copy without a word. For a longer file the pane says so and, when
+`host` is set (below), shows an `ssh <host> cat <path> | pbcopy` line for a terminal on that computer. That
+line copies the file as it is at that moment.
 
 **A file** is read only when it is a regular text file of at most 200,000 bytes inside the checkout of the
-item's lane or the main one. Any other shows and copies as a path. A file that changed since it was drawn
+item's lane or the main one. A longer one there counts as too long to copy. Any other shows and copies as
+a path. A file that changed since it was drawn
 isn't copied until he has seen the new text.
 
 **When he can't see it,** the plugin tells the session to name items in the chat as well: the Tray is

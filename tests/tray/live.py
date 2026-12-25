@@ -1095,10 +1095,12 @@ def pane_after_a_pass(world, check):
     s = world.session().start().reads()
     s.file(kind="step", title="ONE")
     tray, pid = s.shows("open"), s.pid
+    of_tray = lambda: world.tmux("display", "-p", "-t", tray, "#{pane_pid}")
+    process = of_tray()
     s.restart()
     s.ready().reads()
     time.sleep(8)
-    check("the same Tray after a restart", (s.tray, s.pid != pid) == (tray, True), s.tray)
+    check("the same Tray after a restart", (s.tray, of_tray(), s.pid != pid) == (tray, process, True), s.tray)
     s.shows("open")
     s.world.tmux("kill-pane", "-t", s.pane)
     s.wait(lambda: tray not in world.tmux("list-panes", "-a", "-F", "#{pane_id}").split(), 5,
