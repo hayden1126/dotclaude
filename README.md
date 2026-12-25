@@ -791,7 +791,7 @@ need nothing extra.
   what you type to open the PC's tmux, over ssh or mosh (default: `ssh <ssh Host>`). The installer
   sends a test file that the PC checks but doesn't keep, and installs nothing if that fails. Then it
   adds an iTerm2 profile, `PC` (`--name` for another name), that types that command and gives Ctrl+V
-  the upload. Open the PC's tab from the Profiles menu: other profiles keep their own Ctrl+V, and so
+  the upload. Open the PC's tab from the menu bar (Profiles > PC): other profiles keep their own Ctrl+V, and so
   does an ssh typed in one of their tabs. A copied file goes first, then text (a plain Ctrl+V, even
   when a picture was copied with it), then an image. Several files, a folder, a file over 50 MB or
   an unreachable PC gives a notification and types nothing. Notifications show under Script Editor,

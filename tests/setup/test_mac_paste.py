@@ -298,7 +298,7 @@ class Install(MacPaste):
         self.assertFalse(os.path.islink(self.path(self.DEST, "pc-paste-key")))
         self.assertEqual((profile["Name"], profile["Initial Text"], profile["Custom Command"],
                           profile["Shortcut"]), ("PC", "ssh " + HOST, "No", ""))
-        self.assertIn("Profiles", p.stdout)
+        self.assertIn("menu bar: Profiles > PC", p.stdout)
         self.assertEqual(self.inbox(), {})        # the check upload isn't kept
         self.assertIn("receive --check", self.lines("ssh.log")[0][-1])
 

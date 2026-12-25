@@ -103,7 +103,8 @@ for to in $staged; do mv -f "${to:h}/.${to:t}.new" "$to" || die "can't write $to
 trap 'exit 1' HUP INT PIPE TERM
 
 print -r -- "Installed. The PC would keep an upload as $kept"
-print -r -- "Open the PC's tab from iTerm2's Profiles menu: $name. Ctrl+V sends only from there."
+print -r -- "Open the PC's tab from the menu bar: Profiles > $name (Settings > Profiles only edits it)."
+print -r -- "Ctrl+V sends only from that tab: an ssh typed in any other tab doesn't have the key."
 [[ $old == "$host" ]] || print -r -- "Close any tab opened from that profile before: its Ctrl+V \
 now sends to $host, not to the PC it shows."
 osascript -e 'on run argv' -e 'display notification (item 1 of argv) with title "Paste to PC"' \
