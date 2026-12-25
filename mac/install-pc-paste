@@ -63,8 +63,14 @@ fi
 [[ -n $host ]] || usage "which ssh Host?"
 
 tmp=$(mktemp -d) || die "can't make a temporary folder"
-trap 'rm -rf "$tmp"' EXIT
-trap 'exit 1' HUP INT TERM
+staged=()    # files written beside their place, not yet renamed into it
+clean_up() {
+  local to
+  rm -rf "$tmp"
+  for to in $staged; do rm -f "${to:h}/.${to:t}.new"; done
+}
+trap clean_up EXIT
+trap 'exit 1' HUP INT PIPE TERM
 
 # iTerm2 runs the key's command through sh -c, so the path is quoted for that
 osascript -l JavaScript "$src/profile.js" "${(qq)key}" "$name" "${open:-ssh $host}" \
@@ -80,16 +86,10 @@ mkdir -p "$dest" "$profiles" || die "can't make $dest and $profiles"
 
 # Every new file is written beside its place first, then all are renamed, so a failed write leaves
 # the old install whole. iTerm2 skips dotfiles, and one malformed profile file stops it loading any.
-staged=()
-give_up() {
-  local to
-  for to in $staged; do rm -f "${to:h}/.${to:t}.new"; done
-  die "can't write $1"
-}
 stage() {    # stage <mode> <from> <to>
   local new=${3:h}/.${3:t}.new
   staged+=("$3")
-  cp "$2" "$new" && chmod "$1" "$new" || give_up "$3"
+  cp "$2" "$new" && chmod "$1" "$new" || die "can't write $3"
 }
 stage 755 "$src/pc-paste-key" "$key"
 stage 644 "$src/clipboard.js" "$dest/clipboard.js"
@@ -97,7 +97,9 @@ stage 644 "$tmp/host" "$dest/host"
 stage 644 "$tmp/pc-paste.json" "$profiles/pc-paste.json"
 old=$host
 [[ -f $dest/host ]] && old=$(<"$dest/host")
-for to in $staged; do mv -f "${to:h}/.${to:t}.new" "$to" || give_up "$to"; done
+trap '' HUP INT PIPE TERM    # not between two renames
+for to in $staged; do mv -f "${to:h}/.${to:t}.new" "$to" || die "can't write $to"; done
+trap 'exit 1' HUP INT PIPE TERM
 
 print -r -- "Installed. The PC would keep an upload as $kept"
 print -r -- "Open the PC's tab from iTerm2's Profiles menu: $name. Ctrl+V sends only from there."

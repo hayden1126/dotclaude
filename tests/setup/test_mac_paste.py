@@ -377,6 +377,33 @@ class Install(MacPaste):
         with open(self.path(self.DEST, "host")) as f:
             self.assertEqual(f.read(), HOST + "\n")
 
+    def test_an_interrupted_install_leaves_nothing_half_done(self):
+        def stub(name, text):
+            with open(self.path("stubs", name), "w") as f:
+                f.write("#!/bin/sh\n" + text)
+            os.chmod(self.path("stubs", name), 0o755)
+        # while the new files are being written: as if it had not run
+        stub("chmod", 'kill -TERM $PPID; exec /bin/chmod "$@"\n')
+        self.assertNotEqual(self.install(HOST).returncode, 0)
+        self.assertEqual((self.tree("home"), os.listdir(self.path("scratch"))), ([], []))
+        # while they are being renamed: all of them land
+        os.unlink(self.path("stubs", "chmod"))
+        stub("mv", 'kill -TERM $PPID; exec /bin/mv "$@"\n')
+        self.install(HOST)
+        self.assertEqual(len(self.tree("home")), 4)
+        self.assertEqual([n for n in self.tree("home") if n.endswith(".new")], [])
+
+    def test_output_nobody_reads_leaves_no_temp_folder(self):
+        read, write = os.pipe()
+        os.close(read)
+        mac = {"version": "3.7.10", "defaults": self.DEFAULTS}
+        with os.fdopen(write, "w") as out:
+            subprocess.run([self.path("mac", "install-pc-paste"), HOST], stdout=out, timeout=60,
+                           stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                           env={**self.env, "FAKE_MAC": json.dumps(mac)})
+        self.assertEqual(os.listdir(self.path("scratch")), [])
+        self.assertEqual(len(self.tree("home")), 4)
+
     def test_changing_the_host_says_to_close_open_tabs(self):
         # an open tab's key reads the new Host at once, while the tab still shows the old PC
         self.assertNotIn("Close", self.installed(HOST)[0].stdout)
