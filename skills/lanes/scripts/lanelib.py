@@ -1919,6 +1919,25 @@ def read_record(repo: "Repo", lane_id: str) -> dict:
     return lane
 
 
+PARKED_MAX = 1 << 20  # bytes of a parked flag parked_stamp reads
+
+
+def parked_stamp(repo: "Repo", lane: dict) -> str | None:
+    """When the lane was parked (its flag at Repo.parked_path), or None. A flag that won't read,
+    or whose lane, created stamp or path isn't the record's, counts as none: it fails toward
+    the lane holding its cap slot, and no later lane of that id inherits an old flag."""
+    try:
+        rec = json.loads(read_head(repo.parked_path(lane["id"]), PARKED_MAX) or b"null")
+    except (ValueError, RecursionError):  # json recurses on nesting
+        return None
+    if not (isinstance(rec, dict) and rec.get("lane") == lane["id"]
+            and rec.get("created") == lane.get("created")
+            and rec.get("path") == os.path.realpath(lane["path"])
+            and isinstance(rec.get("parked"), str)):
+        return None
+    return rec["parked"]
+
+
 def worktree_problem(repo: "Repo", path: str, lanes: list[dict]) -> str | None:
     """Why sandbox-off code must not act in path (a lane's cwd for `open` and the setup, the
     copy's destination, what `done` archives and removes), or None. Sandboxed Bash can write a

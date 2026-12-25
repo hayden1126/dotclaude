@@ -21,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import types
 import unittest
 from unittest import mock
@@ -1491,6 +1492,33 @@ class ConfigTrust(LanesRepo):
         self.assertIn("push-ok = true\n", self.read(cfg))
         self.lane("init", "--no-push-ok")
         self.assertIn("push-ok = false\n", self.read(cfg))
+
+    def test_init_sets_tray_only_when_asked(self):
+        # The switch skills/tray reads: one per repo, off when never set, a TOML boolean.
+        (cfg,) = self.config_files()
+
+        def config():
+            return tomllib.loads(self.read(cfg))
+        self.assertNotIn("tray", config())
+        out = self.lane("init", "--tray")
+        self.assertIn("  tray = true\n", out)
+        self.assertIs(config()["tray"], True)
+        self.assertIn("  tray = true\n", self.lane("init", "--cap", "3"))  # kept, and printed
+        self.assertIs(config()["tray"], True)
+        self.assertIn("  tray = false\n", self.lane("init", "--no-tray"))
+        self.assertIs(config()["tray"], False)
+
+    def test_init_without_tray_prints_and_writes_nothing_about_it(self):
+        (cfg,) = self.config_files()
+        head = f"# lanes config, written by `lane init`; flat keys only.\n# repo: {self.common}\n"
+        printed = (f"lanes config: {cfg}\n  root = {self.root}\n  setup = \n"
+                   "  ports = 5191-5199\n  cap = 8\n  base = origin/main\n  locks = \n")
+        out = self.lane("init")
+        self.assertTrue(out.startswith(printed), out)
+        self.assertNotIn("tray", out.removeprefix(printed).replace(self.root, ""))
+        self.assertEqual(self.read(cfg), head +
+                         f'root = "{self.root}"\nsetup = ""\nports = "5191-5199"\ncap = 8\n'
+                         'base = "origin/main"\nlocks = ""\n')
 
     def test_init_sets_and_removes_the_status_limit(self):
         # The opt-in handoff-check's size check reads: per device, out of the repo (Hayden,

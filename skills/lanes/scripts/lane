@@ -2,10 +2,10 @@
 """lane: parallel Claude sessions, one git worktree ("lane") each, with single-writer records.
 
   lane init [--root DIR] [--setup CMD] [--ports A-B] [--block N] [--cap N] [--locks A,B]
-            [--autopass | --no-autopass] [--next-rebase | --no-next-rebase] [--model M]
-            [--effort E] [--trial-link P,Q] [--trial-locks A,B] [--heavy LOCK:PATTERNS ...]
-            [--short-run SECS] [--lock-tickets A,B] [--shared-locks A[=N],B]
-            [--status-limit N]
+            [--autopass | --no-autopass] [--next-rebase | --no-next-rebase] [--tray | --no-tray]
+            [--model M] [--effort E] [--trial-link P,Q] [--trial-locks A,B]
+            [--heavy LOCK:PATTERNS ...] [--short-run SECS] [--lock-tickets A,B]
+            [--shared-locks A[=N],B] [--status-limit N]
   lane new <id> [--branch B] [--reuse-branch] [--claim N ...] [--goal T] [--files T]
                [--overlaps T] [--done-when T] [--constraints T]
   lane adopt <path> [--id SLUG]
@@ -1723,6 +1723,8 @@ def cmd_init(args) -> None:
             cfg["autopass"] = args.autopass
         if args.push_ok is not None:  # unset means off (hooks/push_guard.py)
             cfg["push-ok"] = args.push_ok
+        if args.tray is not None:  # unset means off (skills/tray/scripts/traystore.py)
+            cfg["tray"] = args.tray
         if args.next_rebase is not None:  # unset means merge (next_adopt)
             cfg["next_rebase"] = args.next_rebase
         for key in PICKS:  # empty means no flag at `open`: the pin, or the default effort
@@ -2550,20 +2552,7 @@ def main_lines(rows: list[dict]) -> list[str]:
             for row in rows if row["base_overlaps"]]
 
 
-def parked_stamp(repo: Repo, lane: dict) -> str | None:
-    """When the lane was parked (its flag at Repo.parked_path), or None. A flag that won't read,
-    or whose lane, created stamp or path isn't the record's, counts as none: it fails toward
-    the lane holding its cap slot, and no later lane of that id inherits an old flag."""
-    try:
-        rec = json.loads(lanelib.read_head(repo.parked_path(lane["id"]), PROOF_MAX) or b"null")
-    except (ValueError, RecursionError):  # json recurses on nesting
-        return None
-    if not (isinstance(rec, dict) and rec.get("lane") == lane["id"]
-            and rec.get("created") == lane.get("created")
-            and rec.get("path") == os.path.realpath(lane["path"])
-            and isinstance(rec.get("parked"), str)):
-        return None
-    return rec["parked"]
+parked_stamp = lanelib.parked_stamp  # the Tray reads the flag by it too
 
 
 def holds_slot(repo: Repo, lane: dict, live: list[dict] | None) -> bool:
@@ -12549,6 +12538,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--push-ok", dest="push_ok", action=argparse.BooleanOptionalAction,
                    default=None, help="the standing push OKs hooks/push_guard.py checks: a "
                    "private repo's lead branch, and a shared lane's own lane/<id> branch (off when never set)")
+    p.add_argument("--tray", action=argparse.BooleanOptionalAction, default=None,
+                   help="the Tray, a list of what waits on Hayden, for the lead and every lane "
+                        "of this repo (off when never set)")
     p.add_argument("--device", metavar="NAME",
                    help="this device's name in the coordination repo, its branch device/NAME; "
                         "every repo's lanes share it ('' with --machine-wide for none)")
