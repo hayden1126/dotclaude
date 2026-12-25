@@ -411,6 +411,8 @@ OTHER_RULES = [
     Rule("Bash(lane init *--status-limit*)", "sets or lifts handoff-check's size limit, so a "
          "session could opt itself out", ["lane init --status-limit 0",
                                           "lane init --cap 3 --status-limit=500"]),
+    Rule("Bash(lane init *--tray*)", "gives every session of the repo the tray tool, and its bell "
+         "outside the sandbox", ["lane init --tray", "lane init --cap 3 --tray"]),
     Rule("Bash(lane done *--abandon*)", "closes a lane with unmerged work",
          ["lane done chart-fix --abandon"]),
     Rule("Bash(codex-delegate *--network*)", "opens the network to the delegated codex",
@@ -479,6 +481,7 @@ SKILL_ASKS = {"lane init --root": "moves where lanes live; the lead runs it once
                                         "Hayden okays it once per device",
               "lane init --status-limit": "opts a repo in to handoff-check's size check, or "
                                           "out; Hayden okays it once per repo and device",
+              "lane init --tray": "turns the Tray on for a repo; Hayden okays it once per repo",
               "claude stop": "ends a background session that lane done refuses to close",
               "gh pr merge": "a merge waits on Hayden's click (CLAUDE.md Boundaries)",
               "lane done --abandon": "closes unmerged or kept-open work, never in the lead's "

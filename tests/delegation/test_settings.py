@@ -1101,11 +1101,26 @@ class Baseline(unittest.TestCase):
                     "lane init --push-ok", "lane init --cap 3 --push-ok",
                     "lane init --coord-repo https://github.com/o/r",
                     "lane init --device pc --coord-repo=git@github.com:o/r",
-                    "lane init --status-limit 0", "lane init --status-limit=120"):
+                    "lane init --status-limit 0", "lane init --status-limit=120",
+                    "lane init --tray", "lane init --cap 3 --tray"):
             self.assertTrue(matching("ask", raw), raw)
         # Naming the device or the person sends nothing anywhere new.
         self.assertFalse(matching("ask", "lane init --device pc --person Hayden"))
         self.assertFalse(matching("ask", "lane init --no-push-ok"))  # turning it off is safe
+        self.assertFalse(matching("ask", "lane init --no-tray"))
+
+    def test_the_tray_needs_no_deny_rule_of_its_own(self):
+        # Its plugin and store program run outside the sandbox (docs/tray.md). The links setup.sh
+        # makes, their target in the checkout and the store are each under a rule that was here.
+        deny = S["permissions"]["deny"]
+        self.assertIn("Edit(~/.claude/skills/**)", deny)  # the plugin's link
+        self.assertIn("Edit(~/.local/**)", deny)  # the `tray` link, the store, the switch
+        deny_write = S["sandbox"]["filesystem"]["denyWrite"]
+        for path in ("~/dotclaude/skills", "~/dotclaude/hooks"):
+            self.assertIn(path, deny_write)
+        # Sandboxed Bash writes only what allowWrite adds to its own folders: never the state dir.
+        for path in S["sandbox"]["filesystem"].get("allowWrite", []):
+            self.assertFalse(path.startswith("~/.local"), path)
 
     def test_memory_is_committed_at_session_start_and_stop(self):
         # Every SessionStart source (a /clear too) and every Stop: Bash edits to memory are

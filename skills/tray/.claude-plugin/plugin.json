@@ -1,0 +1,6 @@
+{
+  "name": "tray",
+  "version": "1.0.0",
+  "description": "The Tray: a list of what waits on Hayden, kept beside the chat. Off unless the repo turned it on",
+  "author": { "name": "hayden1126" }
+}

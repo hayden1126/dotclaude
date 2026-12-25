@@ -2,10 +2,10 @@
 """lane: parallel Claude sessions, one git worktree ("lane") each, with single-writer records.
 
   lane init [--root DIR] [--setup CMD] [--ports A-B] [--block N] [--cap N] [--locks A,B]
-            [--autopass | --no-autopass] [--next-rebase | --no-next-rebase] [--model M]
-            [--effort E] [--trial-link P,Q] [--trial-locks A,B] [--heavy LOCK:PATTERNS ...]
-            [--short-run SECS] [--lock-tickets A,B] [--shared-locks A[=N],B]
-            [--status-limit N]
+            [--autopass | --no-autopass] [--next-rebase | --no-next-rebase] [--tray | --no-tray]
+            [--model M] [--effort E] [--trial-link P,Q] [--trial-locks A,B]
+            [--heavy LOCK:PATTERNS ...] [--short-run SECS] [--lock-tickets A,B]
+            [--shared-locks A[=N],B] [--status-limit N]
   lane new <id> [--branch B] [--reuse-branch] [--claim N ...] [--goal T] [--files T]
                [--overlaps T] [--done-when T] [--constraints T]
   lane adopt <path> [--id SLUG]
@@ -118,7 +118,8 @@ counts too, lanelib.kept_flag) or that has an unclosed `<!--` or a stray `-->` (
 either anyway), and, when there is something to end, a failing `handoff-check --closing`.
 A close refused after a signal, or one that couldn't record its proof (nothing signalled), leaves
 the lane `closing`, which `open` refuses: rerun `done`, which keeps the pane shells the first run
-proved. With nothing to end, a refused close leaves the lane as it was.
+proved. With nothing to end, a refused close leaves the lane as it was. Just before the
+removal, the lane's Tray items go to the lead (tray_to_lead; `handover` does the same).
 
 `park` ends a finished lane's sessions as `done` does, from the main checkout only, and keeps
 its worktree, branch, record and claims. Its flag lives beside the config
@@ -177,6 +178,8 @@ from lanelib import Repo, git, lock, now_iso, shown, write_json  # noqa: E402
 TEMPLATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..",
                         "templates", "LANE.md")
 HOOKS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "hooks")
+TRAY_SCRIPTS = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "tray",
+                            "scripts")
 INSTALL_STATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..",
                              "install-state.py")
 STATUS = re.compile(r"[a-z][a-z_-]{0,19}")  # a session file's status word
@@ -1723,6 +1726,8 @@ def cmd_init(args) -> None:
             cfg["autopass"] = args.autopass
         if args.push_ok is not None:  # unset means off (hooks/push_guard.py)
             cfg["push-ok"] = args.push_ok
+        if args.tray is not None:  # unset means off (skills/tray/scripts/traystore.py)
+            cfg["tray"] = args.tray
         if args.next_rebase is not None:  # unset means merge (next_adopt)
             cfg["next_rebase"] = args.next_rebase
         for key in PICKS:  # empty means no flag at `open`: the pin, or the default effort
@@ -1970,6 +1975,9 @@ def cmd_new(args) -> None:
                 # Registered the moment the worktree exists, so a failure below leaves a lane
                 # that `adopt` finishes or `done --abandon` removes, never an orphan worktree.
                 lanelib.write_lane_json(repo, args.id, lane)
+                # Now, and in no `adopt` that finishes the lane: what is filed from here on is this
+                # lane's own.
+                tray_leftovers(repo, args.id)
                 # Before anything else is written in the tree. .worktreeinclude's copies come
                 # after, from the main checkout, which no lane's sandbox can write.
                 verify_new(repo, lane, vstore, config, start, label)
@@ -2143,6 +2151,7 @@ def cmd_adopt(args) -> None:
         except OSError as e:
             raise LaneError(f"could not seed {lanelib.record_path(lane)}: {e}")
         lanelib.write_lane_json(repo, lane_id, lane)
+    tray_leftovers(repo, lane_id)
     say(f"adopted lane {lane_id}: branch {lane['branch']}, {lanelib.ports_text(lane)}")
     say(f"  record {lanelib.record_path(lane)}")
     check_worktree(lane, seed_ask=False)
@@ -2550,20 +2559,7 @@ def main_lines(rows: list[dict]) -> list[str]:
             for row in rows if row["base_overlaps"]]
 
 
-def parked_stamp(repo: Repo, lane: dict) -> str | None:
-    """When the lane was parked (its flag at Repo.parked_path), or None. A flag that won't read,
-    or whose lane, created stamp or path isn't the record's, counts as none: it fails toward
-    the lane holding its cap slot, and no later lane of that id inherits an old flag."""
-    try:
-        rec = json.loads(lanelib.read_head(repo.parked_path(lane["id"]), PROOF_MAX) or b"null")
-    except (ValueError, RecursionError):  # json recurses on nesting
-        return None
-    if not (isinstance(rec, dict) and rec.get("lane") == lane["id"]
-            and rec.get("created") == lane.get("created")
-            and rec.get("path") == os.path.realpath(lane["path"])
-            and isinstance(rec.get("parked"), str)):
-        return None
-    return rec["parked"]
+parked_stamp = lanelib.parked_stamp  # the Tray reads the flag by it too
 
 
 def holds_slot(repo: Repo, lane: dict, live: list[dict] | None) -> bool:
@@ -7344,6 +7340,7 @@ def close_record(repo: Repo,
     judged: tuple[str, str] | None = None,
     verb: str = "done",
     keep_branch: str | None = None,
+    abandon: bool = False,
 ) -> str:
     """Archive the lane's record and remove its worktree, all under install.lock: (a) under the
     lanes lock, re-read lane.json (a SessionEnd hook may have stamped endedAt, which the archive
@@ -7352,7 +7349,9 @@ def close_record(repo: Repo,
     out, then remove_worktree, which can take seconds while every lane's hooks give up on that
     lock after 2 s; (c) under it again, re-read (refused if the record vanished or its path or
     branch changed), rename the archive into place and remove the data dir. A failure anywhere
-    removes the .tmp, so no partial archive is left. Returns the archive's path.
+    removes the .tmp, so no partial archive is left. The lane's Tray items go to the lead just
+    before the removal (tray_to_lead), once nothing is left to refuse: a lane that stays open
+    keeps its items. Returns the archive's path.
 
     Every removal, rename and write here goes by name under a dir fd: lanes/ and lanes/_closed
     opened once at (a), worktrees/ once at (b), each walked from the main checkout with
@@ -7455,6 +7454,9 @@ def close_record(repo: Repo,
                         lanelib.update_lane(repo, lane_id,
                                             lambda x: x.update(handoverBranch=keep_branch))
                 try:
+                    # limit: remove_worktree can still refuse (a registration changed in this
+                    # moment), and the items are the lead's then; the rerun closes the lane.
+                    tray_to_lead(repo, lane_id, verb, abandon)
                     remove_worktree(repo, lane_id, path, wt_fd, verb)
                 except BaseException:
                     # Refused with the tree still at its path (renamed aside only once nothing
@@ -7472,6 +7474,7 @@ def close_record(repo: Repo,
                     raise LaneError(f"git lists no worktree at lane {lane_id}'s path, though the "
                                     "gates found one there, so nothing was removed: `git "
                                     "worktree list` shows what git has")
+                tray_to_lead(repo, lane_id, verb, abandon)
                 # A tree a stopped removal left aside goes even once git dropped the
                 # registration (a prune between the runs).
                 remove_tree(lane_id, path, move=False)
@@ -7733,11 +7736,55 @@ def close_lane(args) -> None:
             end_lane(repo, lane, path, hits)  # its final look only
         sweep_open_sessions(path)
     outside_serves(repo, args.id, path)  # again: one may have left the lane meanwhile
-    archive = close_record(repo, lane, path, state, how, present, heads.get(path))
+    archive = close_record(repo, lane, path, state, how, present, heads.get(path),
+                           abandon=args.abandon)
     closed_cleanup(repo, args.id, path, finishing_fd is not None)
     say(f"lane {args.id} closed ({how}); archived to {archive}")
     delete_branches(repo, branches)
     orphaned_rules(args.id, path)
+
+
+def tray_hand_over(repo: Repo, lane_id: str) -> int:
+    """Move what the Tray's store holds for lane_id to the lead (traystore.hand_over). Returns how
+    many open items moved: 0, with nothing written, when there is no store. Imported here, since
+    a store that fails to load must fail only this."""
+    if TRAY_SCRIPTS not in sys.path:
+        sys.path.insert(0, TRAY_SCRIPTS)
+    return importlib.import_module("traystore").hand_over(repo.key, lane_id)
+
+
+def tray_to_lead(repo: Repo, lane_id: str, verb: str, abandon: bool) -> None:
+    """Hand a closing lane's Tray items, and what Hayden did there that no session heard, to the
+    lead. Items filed before the Tray was switched off move too, but with it off a failure only
+    warns: nobody is told anything then, and a repo that never used it must not be held up by
+    it."""
+    try:
+        moved = tray_hand_over(repo, lane_id)
+    except Exception as e:  # a full disk, a locked store, one a newer dotclaude wrote
+        failed = f"lane {lane_id}'s Tray items could not go to the lead ({type(e).__name__}: {e})"
+        if abandon or repo.config().get("tray") is not True:
+            warn(shown(f"{failed}: they stay in the store, and go to the lead when a lane "
+                       f"{lane_id} is made again"))
+            return
+        way_out = " (--abandon closes it anyway)" if verb == "done" else ""
+        raise LaneError(shown(f"{failed}, so nothing was archived or removed: rerun "
+                              f"`lane {verb} {lane_id}`{way_out}"))
+    if moved:
+        say(f"{moved} open Tray item{'' if moved == 1 else 's'} of lane {lane_id} went to the lead")
+
+
+def tray_leftovers(repo: Repo, lane_id: str) -> None:
+    """For a lane just registered: what an earlier lane of its id left in the Tray's store, because
+    the store failed at its close, goes to the lead, or this lane would take it for its own."""
+    try:
+        moved = tray_hand_over(repo, lane_id)
+    except Exception as e:
+        warn(shown(f"couldn't look for Tray items an earlier lane {lane_id} left behind "
+                   f"({type(e).__name__}: {e}): this lane would list them as its own"))
+        return
+    if moved:
+        say(f"{moved} open Tray item{'' if moved == 1 else 's'} an earlier lane {lane_id} left "
+            "behind went to the lead")
 
 
 def closed_cleanup(repo: Repo, lane_id: str, path: str, marked: bool) -> None:
@@ -12549,6 +12596,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--push-ok", dest="push_ok", action=argparse.BooleanOptionalAction,
                    default=None, help="the standing push OKs hooks/push_guard.py checks: a "
                    "private repo's lead branch, and a shared lane's own lane/<id> branch (off when never set)")
+    p.add_argument("--tray", action=argparse.BooleanOptionalAction, default=None,
+                   help="the Tray, a list of what waits on Hayden, for the lead and every lane "
+                        "of this repo (off when never set)")
     p.add_argument("--device", metavar="NAME",
                    help="this device's name in the coordination repo, its branch device/NAME; "
                         "every repo's lanes share it ('' with --machine-wide for none)")

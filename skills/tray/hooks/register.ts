@@ -1,0 +1,135 @@
+// The Tray's plugin: gives a session the `tray` tool, and brings it what Hayden ticks and answers.
+//
+// Off is the default, and then this module does one thing: as a session starts it asks
+// scripts/tray-store whether the repo has the Tray on (`lane init --tray`). When it hasn't, no
+// other hook, tool, helper or text exists. A session that could never hear an answer (headless, in
+// the background) doesn't even ask, and lists what waits on Hayden in its reply, as before.
+//
+// hooks/delivery.ts holds the rules, hooks/reply.ts the check of each reply, hooks/store.ts the
+// calls to the store, hooks/words.ts every text. docs/tray.md has the design. Built on the 2.1.357
+// mod API.
+import type { EngineInterface, Register } from 'claude-code'
+import {
+  back, call, compacted, debug, idle, isOn, replaced, seen, start, toolEnded, toolStarted,
+  turnEnded, turnStarted, withPrompt,
+} from './delivery.ts'
+import { newTurn, sendBack } from './reply.ts'
+import { SwitchedOff, whereAmI } from './store.ts'
+import * as words from './words.ts'
+
+async function isAttended($: EngineInterface): Promise<boolean> {
+  return (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ATTENDED === '1'
+}
+
+/** The tool's answer to Claude, ids as he sees them (T7). */
+function spoken(answer: any): string {
+  const named = (x: any) => typeof x.id === 'number' ? { ...x, id: `T${x.id}` } : x
+  return words.quoted(answer.items
+    ? { ...answer, items: answer.items.map(named) } : named(answer))
+}
+
+async function useTool($: EngineInterface, e: Record<string, unknown>) {
+  if (!isOn()) return { deny: words.OFF }
+  // The call's own fields only: the engine puts its keys beside them, and the store has actions
+  // that are this plugin's, not Claude's.
+  const input = Object.fromEntries(Object.entries(e).filter(([k]) => words.FIELDS.includes(k)))
+  if (!words.ACTIONS.includes(input.action as string))
+    return { result: `Not done: action must be one of ${words.ACTIONS.join(', ')}` }
+  if (input.action === 'add' && !words.KINDS.includes(input.kind as string))
+    return { result: `Not done: kind must be one of ${words.KINDS.join(', ')}` }
+  try {
+    const answer = await call($, input)
+    return { result: answer.error ? `Not done: ${answer.error}` : spoken(answer) }
+  } catch (err) {
+    debug($, 'tool', err)
+    return { deny: err instanceof SwitchedOff ? words.OFF : words.DOWN }
+  }
+}
+
+export const register: Register = on => {
+  let hasStarted = false  // a second session.start in one process hooks nothing twice
+
+  on('session.start', async ($, e, next) => {
+    if (hasStarted || !e.isInteractive) return next(e)
+    hasStarted = true
+    try {
+      const at = await isAttended($) ? await whereAmI($) : null
+      if (!at) return next(e)
+      await start($, at)
+    } catch (err) {  // no tool, so what waits is listed in the reply
+      debug($, 'start', err)
+      return next(e)
+    }
+
+    on('tool.call', { tool: 'mcp__tray__tray' }, ($, e) => useTool($, e) as any)
+
+    on('tool.call', async ($, e, next) => {
+      if (e.agentId || !isOn()) return next(e)
+      toolStarted($)
+      try {
+        return await next(e)
+      } finally {
+        toolEnded()
+      }
+    })
+
+    on('prompt.submit', async ($, e, next) => {
+      if (e.origin.kind === 'plugin' || !isOn()) return next(e)
+      const mine = await withPrompt($)
+      if (!mine) return next(e)
+      try {
+        const entered = await next({ ...e, context: [...(e.context ?? []), mine.text] })
+        if (entered.drop) back(mine.mark)
+        return entered
+      } catch (err) {
+        back(mine.mark)
+        throw err
+      }
+    })
+
+    on('turn.start', ($, e, next) => {
+      if (!e.agentId) turnStarted()
+      return next(e)
+    })
+
+    on('turn.step', async function* ($, e, next) {
+      if (!e.agentId && isOn()) await seen($).catch(err => debug($, 'request', err))
+      return yield* next(e)
+    })
+
+    on('classic.Stop', async ($, e, next) => {
+      const stop = await next(e)
+      if (!isOn() || stop.block) return stop
+      const block = await sendBack($, e.last_assistant_message ?? '')
+      return block ? { ...stop, block } : stop
+    })
+
+    on('turn.complete', async ($, e, next) => {
+      if (!e.agentId && isOn()) {
+        newTurn()
+        await turnEnded($, e.reason, e.isAborted)
+      }
+      return next(e)
+    })
+
+    on('session.state', ($, e, next) => {
+      if (e.status === 'idle') idle($)
+      return next(e)
+    })
+
+    on('session.compact', async ($, e, next) => {
+      const done = await next(e)
+      if (!e.agentId && e.trigger !== 'precompute' && !('skip' in done && done.skip))
+        compacted()
+      return done
+    })
+
+    on('session.load', async ($, e, next) => {
+      const done = await next(e)
+      if (!('skip' in done && done.skip) && isOn()) await replaced($)
+      return done
+    })
+
+    return next(e)
+  })
+}

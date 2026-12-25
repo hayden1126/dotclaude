@@ -356,5 +356,18 @@ class Swap(unittest.TestCase):
         self.assertFalse(os.path.exists(self.backup))
 
 
+class Modes(unittest.TestCase):
+    def test_what_setup_makes_executable_is_committed_so(self):
+        # setup.sh runs `chmod +x` on these. One committed without the bit would show as an
+        # uncommitted change in the checkout after every install.
+        out = subprocess.run(["git", "ls-files", "-s", "-z", "--", ":(glob)hooks/*.sh",
+                              ":(glob)skills/*/scripts/*", ":(glob)bin/*"],
+                             cwd=REPO, capture_output=True, text=True, check=True).stdout
+        modes = {path: entry.split()[0] for entry, path in
+                 (line.split("\t", 1) for line in out.split("\0") if line)}
+        self.assertIn("skills/lanes/scripts/lane", modes)
+        self.assertEqual([path for path, mode in modes.items() if mode == "100644"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

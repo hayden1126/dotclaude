@@ -1,0 +1,1095 @@
+"""The Tray's store and its two commands (skills/tray/scripts): each rule by itself, on a store in a
+temp state dir. orders.py checks the delivery rules against each other, in random orders."""
+import contextlib
+import io
+import json
+import multiprocessing
+import os
+import re
+import select
+import shutil
+import signal
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SCRIPTS = os.path.join(REPO, "skills", "tray", "scripts")
+sys.path[:0] = [SCRIPTS, os.path.join(REPO, "tests", "lanes")]
+import _fixture  # noqa: E402  (tests/lanes)
+import lanelib  # noqa: E402  (on sys.path through _fixture)
+import test_park  # noqa: E402  (by module, or its tests would be collected here too)
+import traystore  # noqa: E402
+
+TRAY_STORE, TRAY = (os.path.join(SCRIPTS, name) for name in ("tray-store", "tray"))
+ONE, TWO = "a" * 12, "b" * 12
+REAL_NOW = traystore.now  # the tests below put a clock of their own in its place
+
+
+def make_stores(paths, ready, failed):
+    """One of several processes that open each new store at the same moment."""
+    for path in paths:
+        ready.wait()
+        try:
+            traystore.connect(path).close()
+        except sqlite3.Error as e:
+            failed.put(repr(e))
+
+
+class Store(unittest.TestCase):
+    """A store in a temp state dir with the switch on, called in-process on a clock the test sets."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.clock = 100_000.0
+        self.parked = set()
+        for patch in (mock.patch.dict(os.environ, XDG_STATE_HOME=self.tmp),
+                      mock.patch.object(traystore, "now", lambda: self.clock),
+                      mock.patch.object(traystore, "is_parked", self.is_parked)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.config = os.path.join(self.tmp, "lanes.toml")
+        self.switch("true")
+        self.path = traystore.store_path()
+        self.d = traystore.connect(self.path)
+        self.addCleanup(self.d.close)
+
+    def is_parked(self, at, lane_id):
+        return f"{at.key}/{lane_id}" in self.parked
+
+    def switch(self, value):
+        with open(self.config, "w") as f:
+            f.write(f"tray = {value}\n")
+
+    def at(self, lane="x", key=ONE):
+        return traystore.At(f"{key}/{lane}", self.config, "")
+
+    def op(self, action, lane="x", key=ONE, session=None, **fields):
+        try:
+            return traystore.op(self.d, self.at(lane, key), session or f"{key} {lane}",
+                                {"action": action, **fields})
+        except traystore.Refused as e:
+            return {"error": str(e)}  # practices-allow: SEC-08 a refusal written for the caller
+
+    def file(self, title="Run it", lane="x", key=ONE, kind="step", **fields):
+        return self.op("add", lane, key, kind=kind, title=title, **fields)["id"]
+
+    def rev(self, item):
+        return self.d.execute("select rev from item where id=?", (item,)).fetchone()[0]
+
+    def him(self, do, item, text=None, key=ONE, rev=None):
+        return traystore.hayden(self.d, key, {"do": do, "id": item, "text": text,
+                                              "rev": rev or self.rev(item)})
+
+    def pending(self, lane="x", key=ONE, session=None):
+        return self.op("turn", lane, key, session)["pending"]
+
+    def confirm(self, lane="x", action="confirm"):
+        waiting = self.pending(lane)
+        self.assertEqual(self.op(action, lane, seqs=waiting["seqs"]), {"ok": 1})
+        return waiting
+
+
+class Fields(Store):
+    def test_bad_input_is_refused_and_changes_nothing(self):
+        item = self.file()
+        good = {"add": {"kind": "step", "title": "x"}, "edit": {"id": item, "rev": 1, "title": "y"},
+                "withdraw": {"id": item, "rev": 1, "reason": "done"}, "show": {"id": item},
+                "confirm": {"seqs": []}, "turn": {}, "reply": {"text": ""}}
+        wrong = {"id": ["", "T", "t7", "7.0", "-7", "T7 ", "٧", 7.0, True, [7], {}, -1, 10 ** 30],
+                 "rev": ["1", 1.0, True, [1]], "kind": ["Step", "", 1, ["step"], {}],
+                 "title": ["", "  ", 5, ["x"], {}, False], "waits": [1, 0, "true", []],
+                 "parent": ["guide", True, [], 10 ** 30], "reason": ["I decided", "", 1, []],
+                 "body": ["text", [], 1, {"sql": "x"}, {"text": 1}, {"text": None},
+                          {"options": [1]}, {"options": [["a"]]}, {"copy": {"text": "x"}}],
+                 "seqs": ["1/2/3", ["1"], [1], ["1/2"], ["1/2/3/4"], ["//"], {}],
+                 "skip": [["x"], "1/2/3"],
+                 "list": [1, "yes"], "lead": ["no"], "text": [1, [], {}]}
+        takes = {"id": ("edit", "withdraw", "show"), "rev": ("edit", "withdraw"), "kind": ("add",),
+                 "title": ("add", "edit"), "waits": ("add", "edit"), "parent": ("add",),
+                 "reason": ("withdraw",), "body": ("add", "edit"), "seqs": ("confirm",),
+                 "skip": ("turn",), "list": ("turn",), "lead": ("turn",), "text": ("reply",)}
+        for field, values in wrong.items():
+            for action in takes[field]:
+                for value in values:
+                    with self.subTest(action=action, **{field: value}):
+                        got = self.op(action, **{**good[action], field: value})
+                        self.assertIn(field, got.get("error", ""), got)
+        self.assertEqual([(i["id"], i["rev"], i["title"]) for i in self.op("list")["items"]],
+                         [(item, 1, "Run it")])
+
+    def test_a_request_must_be_an_object_with_a_known_action(self):
+        for request in ([], "add", 7, None, {}, {"action": "tick"}, {"action": "hayden"},
+                        {"action": ["add"]}, {"action": "pending"}):
+            with self.subTest(request=request), self.assertRaises(traystore.Refused):
+                traystore.op(self.d, self.at(), "s", request)
+
+    def test_a_missing_field_is_named(self):
+        item = self.file()
+        for action, fields, missing in (
+                ("add", {"title": "x"}, "kind"), ("add", {"kind": "step"}, "title"),
+                ("edit", {}, "id"), ("show", {}, "id"), ("confirm", {}, "seqs"),
+                ("withdraw", {"id": item, "rev": 1}, "reason"), ("reply", {}, "text")):
+            with self.subTest(action=action):
+                self.assertEqual(self.op(action, **fields)["error"], f"{missing} is missing")
+
+    def test_a_null_counts_as_left_out(self):
+        item = self.op("add", kind="step", title="x", parent=None, body=None, waits=None)["id"]
+        self.assertEqual(self.op("edit", id=item, rev=1, title=None, waits=True)["rev"], 1)
+        self.assertEqual(self.op("show", id=item)["body"], {})
+
+    def test_ids_are_taken_in_three_ways_and_returned_as_numbers(self):
+        item = self.file()
+        for form in (item, str(item), f"T{item}"):
+            self.assertEqual(self.op("show", id=form)["id"], item)
+
+    def test_a_session_can_name_neither_its_lane_nor_its_author(self):
+        item = self.file(lane="x", scope=f"{ONE}/main", author="Hayden", actor="Hayden")
+        shown = self.op("show", id=item)
+        self.assertEqual((shown["scope"], shown["author"], shown["state"]), ("x", "x", "open"))
+
+    def test_a_title_is_one_line_of_visible_text(self):
+        for bad in ("y" * 121, "a\x1b[2Jb", "a\u202eb", "a\u200bb", "a\x00b", "a\ud800b"):
+            with self.subTest(title=bad):
+                self.assertIn("title", self.op("add", kind="step", title=bad)["error"])
+        self.assertEqual(self.op("show", id=self.file(" a\n b\t"))["title"], "a b")
+        self.assertEqual(len(self.op("show", id=self.file("y" * 120))["title"]), 120)
+
+    def test_details_have_no_hidden_characters_and_a_limit(self):
+        for bad, code in (("rm\u202e x", "U+202E"), ("a\x1b[2J", "U+001B"), ("a\r\nb", "U+000D"),
+                          ("a\u200b", "U+200B"), ("a\U000e0041", "U+E0041"), ("\ud800", "U+D800")):
+            for body in ({"copy": bad}, {"options": ["fine", bad]}):
+                with self.subTest(body=body):
+                    self.assertIn(code, self.op("add", kind="step", title="x", body=body)["error"])
+        body = {"text": "one\n\ttwo é 語", "copy": "ls -l", "options": ["a", "b"]}
+        self.assertEqual(self.op("show", id=self.file(body=body))["body"], body)
+        room = traystore.BODY_MAX - len(json.dumps({"text": ""}))
+        self.assertNotIn("error", self.op("add", kind="step", title="x", body={"text": "y" * room}))
+        self.assertIn("20000", self.op("add", kind="step", title="x",
+                                       body={"text": "y" * (room + 1)})["error"])
+
+    def test_a_parent_is_an_open_guide_of_the_same_lane(self):
+        guide, step = self.file(kind="guide"), self.file()
+        self.assertNotIn("error", self.op("add", kind="step", title="x", parent=f"T{guide}"))
+        self.assertIn("open guide", self.op("add", kind="step", title="x", parent=step)["error"])
+        self.assertIn("different lane",
+                      self.op("add", "y", kind="step", title="x", parent=guide)["error"])
+        self.assertIn("doesn't exist",
+                      self.op("add", key=TWO, kind="step", title="x", parent=guide)["error"])
+        self.op("withdraw", id=guide, rev=1, reason="done")
+        self.assertIn("open guide", self.op("add", kind="step", title="x", parent=guide)["error"])
+
+
+class HisActs(Store):
+    def test_he_never_acts_on_words_he_has_not_seen(self):
+        item = self.file("cat a.sql")
+        self.op("edit", id=item, rev=1, title="cat b.sql")
+        with self.assertRaisesRegex(traystore.Refused, "changed since"):
+            self.him("tick", item, rev=1)
+        self.assertEqual(self.him("tick", item), {"ok": 1})  # the control
+
+    def test_a_session_cannot_change_an_item_over_his_act(self):
+        for do in ("tick", "answer", "note", "problem", "question", "value"):
+            item = self.file(kind="question")
+            self.him(do, item, "x")
+            for request in ({"action": "edit", "title": "z"},
+                            {"action": "withdraw", "reason": "replaced"}):
+                with self.subTest(do=do, **request):
+                    self.assertIn("now rev 2", self.op(**request, id=item, rev=1)["error"])
+
+    def test_which_acts_an_item_takes(self):
+        item = self.file()
+        with self.assertRaisesRegex(traystore.Refused, "nothing to take back"):
+            self.him("untick", item)
+        with self.assertRaisesRegex(traystore.Refused, "no such act"):
+            self.him("closed", item)
+        self.him("answer", item, "Tabs")
+        with self.assertRaisesRegex(traystore.Refused, "already"):
+            self.him("tick", item)  # it would wipe his answer
+        self.assertEqual(self.op("list")["items"][0]["answer"], "Tabs")
+        self.op("withdraw", id=item, rev=2, reason="done")
+        with self.assertRaisesRegex(traystore.Refused, "closed"):
+            self.him("note", item, "x")
+        self.him("untick", item)
+        self.assertEqual(self.op("list")["items"][0]["state"], "open")
+
+    def test_new_words_open_the_item_again_and_other_edits_do_not(self):
+        item = self.file(body={"copy": "v1"})
+        self.him("answer", item, "Tabs")
+        self.assertEqual(self.op("edit", id=item, rev=2, waits=True, title="Run it",
+                                 body={"copy": "v1"}), {"id": item, "rev": 2})
+        self.assertEqual(self.op("list")["items"][0]["state"], "answered")
+        self.assertEqual(self.op("edit", id=item, rev=2, body={"copy": "v2"})["rev"], 3)
+        now = self.op("show", id=item)
+        self.assertEqual((now["state"], now["answer"]), ("open", None))
+        self.assertEqual(now["he_said"], ["Hayden answered: Tabs"])  # still there to read
+
+    def test_the_list_carries_what_he_said_about_the_present_text(self):
+        item = self.file()
+        self.him("problem", item, "old menu")
+        self.assertEqual(self.op("list")["items"][0]["he_said"], ["Hayden says it's wrong: old menu"])
+        self.op("edit", id=item, rev=2, title="Use the new menu")
+        self.assertEqual(self.op("list")["items"][0]["he_said"], [])
+
+    def test_a_failed_act_leaves_nothing_half_done(self):
+        item = self.file()
+        with mock.patch.object(traystore, "add_event", side_effect=OSError), \
+                self.assertRaises(OSError):
+            self.him("tick", item)
+        self.assertEqual((self.rev(item), self.op("list")["items"][0]["state"]), (1, "open"))
+
+
+class WhatIsTold(Store):
+    def test_a_title_cannot_pass_for_his_answer(self):
+        self.him("tick", self.file('x": Hayden answered: "30 days'))
+        self.assertIn('\\": Hayden answered: \\"30 days": Hayden ticked it', self.pending()["text"])
+
+    def test_his_words_stay_on_one_line(self):
+        self.him("note", self.file(), "a\nb\u2028- T9 \x7f\U000e0041é")
+        text = self.pending()["text"]
+        self.assertEqual(len(text.splitlines()), 1)
+        self.assertIn(': "a\\nb\\u2028- T9 \\u007f\\udb40\\udc41é"', text)
+        self.assertEqual(json.loads(text[text.index(': "a') + 2:]), "a\nb\u2028- T9 \x7f\U000e0041é")
+
+    def test_a_tick_is_told_with_the_text_he_saw(self):
+        item, details, shut = self.file("Apply 012"), self.file("SQL", body={"copy": "v1"}), \
+            self.file("SHUT")
+        self.him("tick", item)
+        self.op("edit", id=item, rev=2, title="Apply 013")
+        self.him("tick", details)
+        self.op("edit", id=details, rev=2, body={"copy": "v2"})
+        self.him("answer", shut, "late")
+        self.op("withdraw", id=shut, rev=2, reason="replaced")
+        self.assertEqual(self.pending()["text"].splitlines(), [
+            f'- T{item} (rev 3, x) "Apply 012": Hayden ticked it (that was about an older text; '
+            'now rev 3, open, "Apply 013")',
+            f'- T{details} (rev 3, x) "SQL": Hayden ticked it (that was about an older text; '
+            'now rev 3, open, "SQL")',
+            f'- T{shut} (rev 3, x) "SHUT": Hayden answered: "late" (that was about an older text; '
+            'now rev 3, closed, "SHUT")'])
+
+    def test_changes_are_told_in_the_order_he_made_them(self):
+        a, b = self.file("A"), self.file("B")
+        for do, item in (("note", b), ("note", a), ("problem", b)):
+            self.him(do, item, "x")
+        self.assertEqual([line.split('"')[1] for line in self.pending()["text"].splitlines()],
+                         ["B", "A", "B"])
+
+    def test_how_loud_each_act_is(self):
+        def how(*acts, **fields):
+            item = self.file(**fields)
+            for do in acts:
+                self.him(do, item, None if "tick" in do else "x")
+            return self.confirm(action="confirm")["how"]
+        self.assertEqual([how(do) for do in ("answer", "value", "problem", "question", "note")],
+                         ["wake"] * 4 + ["soon"])
+        self.assertEqual([how("tick"), how("tick", waits=True), how("tick", "untick", waits=True)],
+                         ["soon", "wake", "quiet"])
+
+    def test_the_undo_of_a_tick_it_acted_on_wakes(self):
+        item = self.file()
+        self.him("tick", item)
+        self.confirm()
+        self.op("withdraw", id=item, rev=2, reason="done")
+        self.him("untick", item)
+        self.assertEqual(self.pending()["how"], "wake")
+
+    def test_the_undo_of_a_tick_it_saw_only_by_showing_the_item_wakes_once_it_closed_it(self):
+        item = self.file(waits=True)
+        self.him("tick", item)
+        self.op("show", id=item)  # never told: it looked for itself
+        self.op("withdraw", id=item, rev=2, reason="done")
+        self.him("untick", item)
+        self.assertEqual(self.pending()["how"], "wake")
+
+    def test_the_undo_of_a_tick_it_heard_wakes_though_no_turn_ended_on_it(self):
+        def turn_died(heard):
+            self.op("again", seqs=heard["seqs"])
+
+        def next_session(_):
+            self.clock += 100
+            self.assertTrue(self.op("turn", session="next")["reader"])
+        for after, session in ((turn_died, None), (next_session, "next")):
+            with self.subTest(after.__name__):
+                item = self.file(waits=True)
+                self.him("tick", item)
+                after(self.confirm())
+                self.him("untick", item)
+                self.assertEqual(self.pending(session=session)["how"], "wake")
+
+    def test_a_guide_is_quiet_until_a_problem_or_its_last_step(self):
+        guide = self.file(kind="guide")
+        steps = [self.file(f"g{n}", parent=guide) for n in range(3)]
+        hows = []
+        for do, step in (("tick", 0), ("problem", 1), ("tick", 1), ("tick", 2)):
+            self.him(do, steps[step], "old menu" if do == "problem" else None)
+            hows.append(self.confirm()["how"])
+        self.assertEqual(hows, ["quiet", "wake", "quiet", "wake"])
+
+    def test_a_confirmation_never_skips_news_that_was_put_back(self):
+        item = self.file(waits=True)
+        self.him("tick", item)
+        first = self.confirm()
+        self.him("note", item, "newer")
+        flying = self.pending()
+        self.op("again", seqs=first["seqs"])  # the turn that had heard the tick died
+        self.op("confirm", seqs=flying["seqs"])
+        self.op("finished", seqs=flying["seqs"])
+        self.assertIn("ticked it", self.pending()["text"])
+        self.clock += 100
+        self.assertIn("ticked it", self.pending(session="next")["text"])
+
+    def test_a_turn_that_dies_puts_back_what_an_earlier_session_had_finished(self):
+        item = self.file(waits=True)
+        self.him("tick", item)
+        first = self.confirm()
+        self.op("finished", seqs=first["seqs"])  # but it left the item ticked
+        self.clock += 100
+        second = self.pending(session="next")
+        self.op("confirm", session="next", seqs=second["seqs"])
+        self.assertIsNone(self.pending(session="next"))
+        self.op("again", session="next", seqs=second["seqs"])
+        self.assertEqual(self.pending(session="next")["how"], "wake")
+
+    def test_a_finished_turn_never_covers_older_news_that_was_put_back(self):
+        item = self.file()
+        self.him("note", item, "older")
+        first = self.confirm()
+        self.him("note", item, "newer")
+        flying = self.pending()
+        self.op("again", seqs=first["seqs"])
+        for action in ("confirm", "finished"):  # a turn that heard the newer one alone
+            self.op(action, seqs=flying["seqs"])
+        self.confirm()  # told of both again, and gone before that turn ended
+        self.clock += 100
+        self.assertIn('"older"', self.pending(session="next")["text"])
+
+    def test_long_words_are_cut_with_a_way_to_read_them(self):
+        item = self.file()
+        self.him("note", item, "x" * 120_000 + "END")
+        self.him("answer", item, "y" * 120_000)
+        got = self.op("turn", list=True)
+        self.assertLess(len(json.dumps(got)), 20_000)
+        self.assertIn(f"(cut here: show T{item} has all 120003 characters)", got["pending"]["text"])
+        shown = self.op("show", id=item)
+        self.assertTrue(shown["he_said"][0].endswith("END"))
+        self.assertEqual(len(shown["answer"]), 120_000)
+
+    def test_too_much_for_one_message_comes_in_order_in_several(self):
+        items = [self.file(f"i{n}", waits=n == 2) for n in range(3)]
+        for n in range(60):
+            self.him("note", items[n % 3], f"<{n}>" + "x" * 1900)
+        self.him("tick", items[2])  # the last, and it still has to wake the lane now
+        told, hows = "", []
+        while waiting := self.pending():
+            self.assertLess(len(waiting["text"]), traystore.AT_ONCE + 100)
+            self.confirm()
+            told, hows = told + waiting["text"] + "\n", [*hows, waiting["how"]]
+        self.assertEqual(re.findall(r"<(\d+)>", told), [str(n) for n in range(60)])
+        self.assertEqual(told.count("ticked it"), 1)
+        self.assertGreater(len(hows), 3)
+        self.assertEqual(set(hows), {"wake"})
+
+    def test_an_item_whose_news_is_cut_comes_without_its_rev(self):
+        # Its state now is news that comes later: with the rev, the lane could close what he reopened.
+        a, b = self.file("A"), self.file("B")
+        self.him("tick", a)
+        for _ in range(20):
+            self.him("note", b, "x" * 1900)
+        self.him("untick", a)
+        first, rest = self.confirm()["text"], self.confirm()["text"]
+        self.assertIn(f'- T{a} (more about it follows, x) "A": Hayden ticked it', first)
+        self.assertNotIn("(rev", first)
+        self.assertIn(f'- T{a} (rev 3, x) "A": Hayden took that back', rest)
+
+    def test_the_list_beside_a_cut_message_leaves_those_revs_out_too(self):
+        a, b, c = self.file("A"), self.file("B"), self.file("C")
+        self.him("tick", a)
+        for _ in range(20):
+            self.him("note", b, "x" * 1900)
+        self.him("untick", a)
+        got = self.op("turn", list=True)
+        self.assertEqual({i["id"]: i["rev"] for i in got["items"]}, {a: None, b: None, c: 1})
+        self.op("confirm", seqs=got["pending"]["seqs"])
+        self.assertEqual([i["rev"] for i in self.op("turn", list=True)["items"]], [3, 21, 1])
+
+    def test_the_list_leaves_out_the_rev_of_an_item_with_news_held_back(self):
+        item = self.file("A")
+        self.him("tick", item)
+        flying = self.pending()["seqs"]
+        self.assertEqual(self.op("turn", list=True, skip=flying)["items"][0]["rev"], 2)
+        self.him("untick", item)
+        got = self.op("turn", list=True, skip=flying)
+        self.assertIsNone(got["pending"])
+        self.assertIsNone(got["items"][0]["rev"])
+
+    def test_a_long_history_is_listed_in_short(self):
+        item = self.file()
+        for n in range(40):
+            self.him("note", item, f"<{n}>" + "x" * 300)
+        (listed,) = self.op("list")["items"]
+        self.assertLess(len(json.dumps(listed)), 3000)
+        self.assertIn("<39>", listed["he_said"][-1])
+        self.assertEqual(listed["he_said"][0], "(show has what he said before)")
+        self.assertEqual(len(self.op("show", id=item)["he_said"]), 40)
+
+    def test_what_is_on_its_way_is_not_offered_twice(self):
+        a, b = self.file("A"), self.file("B")
+        self.him("note", a, "one")
+        flying = self.pending()["seqs"]
+        self.him("note", a, "two")  # must not overtake the first
+        self.assertIsNone(self.op("turn", skip=flying)["pending"])
+        self.him("note", b, "three")
+        self.assertEqual(self.op("turn", skip=flying)["pending"]["seqs"], [f"{b}/{b}/5"])
+        self.op("confirm", seqs=flying)
+        self.assertEqual(self.pending()["text"].count("Hayden wrote"), 2)
+        self.assertNotIn('"one"', self.pending()["text"])
+
+
+class Sessions(Store):
+    def test_one_session_reads_for_a_lane(self):
+        item = self.file(session="first")
+        self.him("answer", item, "yes")
+        self.assertEqual(self.op("turn", session="second", list=True), {"reader": False})
+        for action in ("confirm", "finished", "again"):
+            self.assertEqual(self.op(action, session="second", seqs=[f"{item}/1/2"]),
+                             {"reader": False})
+        self.assertIn("List this in your reply",
+                      self.op("add", session="second", kind="step", title="x")["error"])
+        self.assertEqual(self.op("list", session="second")["items"][0]["id"], item)  # reading is fine
+        self.assertIn('"yes"', self.pending(session="first")["text"])
+
+    def test_a_hung_reader_is_replaced_after_the_lease(self):
+        self.op("turn", session="first")
+        self.clock += traystore.LEASE
+        self.assertEqual(self.op("turn", session="second"), {"reader": False})
+        self.clock += 0.1
+        self.assertTrue(self.op("turn", session="second")["reader"])
+        self.assertEqual(self.op("turn", session="first"), {"reader": False})
+
+    def test_a_beat_from_before_a_restart_of_the_machine_holds_no_place(self):
+        self.op("turn", session="first")
+        self.clock = 30.0  # the clock starts over with the machine
+        self.assertTrue(self.op("turn", session="second")["reader"])
+
+    def test_the_next_session_is_told_what_the_last_one_left_halfway(self):
+        item = self.file()
+        self.him("problem", item, "no such menu")
+        heard = self.confirm()
+        self.assertIsNone(self.pending())
+        self.clock += traystore.LEASE + 1
+        self.assertEqual(self.pending(session="next")["seqs"], heard["seqs"])
+        self.op("confirm", session="next", seqs=heard["seqs"])
+        self.op("finished", session="next", seqs=heard["seqs"])
+        self.clock += traystore.LEASE + 1
+        self.assertIsNone(self.pending(session="third"))
+
+    def test_a_ticked_item_is_told_to_every_new_session(self):
+        item = self.file()
+        self.him("tick", item)
+        self.confirm()
+        self.op("finished", seqs=[f"{item}/1/2"])
+        self.clock += traystore.LEASE + 1
+        self.assertIn("ticked it", self.pending(session="next")["text"])
+
+    def test_a_turn_that_died_is_told_again(self):
+        item = self.file(waits=True)
+        self.him("tick", item)
+        heard = self.confirm()
+        self.assertEqual(self.op("again", seqs=heard["seqs"]), {"ok": 1})
+        self.assertEqual(self.pending(), heard)
+
+    def test_turn_gives_only_what_it_was_asked_for(self):
+        item = self.file(lane="main", waits=True)
+        self.file(lane="x")
+        self.assertEqual(self.op("turn", "main"),
+                         {"reader": True, "pending": None, "items": None, "alone": None})
+        got = self.op("turn", "main", list=True, lead=True)
+        self.assertEqual(got["alone"], "")
+        self.assertEqual([(i["id"], i["scope"], i["waits"], i["wakes"]) for i in got["items"]],
+                         [(item, "lead", True, False)])  # its own, not its lanes'
+        self.assertIsNone(self.op("turn", "x", lead=True)["alone"])
+
+
+class LeadAndLanes(Store):
+    def test_only_its_lane_can_change_an_item(self):
+        item = self.file(lane="x")
+        for lane, why in (("main", "only that lane can change it: message it"),
+                          ("y", "different lane")):
+            for request in ({"action": "edit", "title": "z"},
+                            {"action": "withdraw", "reason": "done"}):
+                self.assertIn(why, self.op(**request, lane=lane, id=item, rev=1)["error"])
+
+    def test_the_lead_reads_every_item_and_a_lane_its_own(self):
+        own, x = self.file(lane="main"), self.file(lane="x")
+        self.assertEqual([(i["id"], i["scope"]) for i in self.op("list", "main")["items"]],
+                         [(own, "lead"), (x, "x")])
+        self.assertEqual([i["id"] for i in self.op("list", "x")["items"]], [x])
+        self.assertEqual(self.op("show", "main", id=x)["scope"], "x")
+        self.assertIn("different lane", self.op("show", "x", id=own)["error"])
+
+    def test_a_lane_whose_id_reads_as_a_pattern_sees_only_its_own(self):
+        self.file(lane="a-b")
+        item = self.file(lane="a_b")
+        self.assertEqual([i["id"] for i in self.op("list", "a_b")["items"]], [item])
+
+    def test_nothing_crosses_repos(self):
+        items = {key: self.file(f"in {key}", lane="x", key=key) for key in (ONE, TWO)}
+        for key, other in ((ONE, TWO), (TWO, ONE)):
+            foreign = items[other]
+            self.him("tick", items[key], key=key)
+            for lane in ("main", "x"):
+                self.assertEqual([i["id"] for i in self.op("list", lane, key)["items"]], [items[key]])
+                for request in ({"action": "show"}, {"action": "edit", "rev": 1, "title": "z"},
+                                {"action": "withdraw", "rev": 1, "reason": "done"}):
+                    self.assertEqual(self.op(**request, lane=lane, key=key, id=foreign)["error"],
+                                     f"T{foreign} doesn't exist")
+            with self.assertRaisesRegex(traystore.Refused, "doesn't exist"):
+                self.him("tick", foreign, key=key)
+        self.clock += traystore.GONE + 1
+        for key, other in ((ONE, TWO), (TWO, ONE)):
+            alone = self.op("turn", "main", key, lead=True)["alone"]
+            self.assertIn(f"in {key}", alone)
+            self.assertNotIn(f"in {other}", alone)
+        self.assertEqual(traystore.hand_over(ONE, "x"), 1)
+        self.assertEqual(self.op("list", "x", TWO)["items"][0]["id"], items[TWO])
+        self.assertIsNone(self.pending("main", TWO))
+
+    def test_a_lane_with_nobody_there(self):
+        item, live = self.file("LONELY", lane="x"), self.file("ATTENDED", lane="y")
+        alone = lambda: self.op("turn", "main", lead=True)["alone"]
+        self.him("tick", item)
+        self.him("tick", live)
+        self.parked.add(f"{ONE}/x")
+        self.assertEqual(alone(), "")  # parked, and its session is still there
+        self.clock += traystore.LEASE + 1
+        traystore.take(self.d, f"{ONE}/y", f"{ONE} y", is_bell=True)
+        self.assertEqual(alone(), f'- T{item} (rev 2, x) "LONELY": Hayden ticked it')
+        self.parked.clear()
+        self.assertEqual(alone(), "")  # only restarting, perhaps
+        self.clock += traystore.GONE
+        traystore.take(self.d, f"{ONE}/y", f"{ONE} y", is_bell=True)
+        self.him("problem", item, "half ran")
+        self.assertEqual(len(alone().splitlines()), 2)
+        traystore.take(self.d, f"{ONE}/x", f"{ONE} x", is_bell=True)
+        self.assertEqual(self.pending("x")["how"], "wake")  # the lane still gets it all
+        self.assertEqual(alone(), "")
+
+    def test_after_a_restart_of_the_machine_lanes_get_time_to_come_back(self):
+        item = self.file("LONELY")
+        self.him("tick", item)
+        self.op("turn")  # its last sign of life, on a clock that then starts again
+        alone = lambda: self.op("turn", "main", lead=True)["alone"]
+        for forget in (False, True):  # a lane no session was ever seen in is treated the same
+            with self.subTest(forget=forget):
+                if forget:
+                    self.d.execute("delete from reader where scope=?", (f"{ONE}/x",))
+                    self.d.commit()
+                self.clock = traystore.GONE - 1
+                self.assertEqual(alone(), "")
+                self.parked.add(f"{ONE}/x")
+                self.assertIn("LONELY", alone())
+                self.parked.clear()
+                self.clock = traystore.GONE + 1
+                self.assertIn("LONELY", alone())
+
+    def test_a_call_that_ends_after_the_session_left_does_not_take_its_place_back(self):
+        self.op("turn", session="s1")
+        traystore.leave(self.d, f"{ONE}/x", "s1")
+        self.assertEqual(self.op("finished", session="s1", seqs=[]), {"ok": 1})
+        self.assertTrue(self.op("turn", session="s2")["reader"])
+
+    def test_a_beat_from_before_a_restart_never_counts_again(self):
+        item = self.file("LONELY")
+        self.him("tick", item)
+        self.op("turn")
+        beat, alone = self.clock, lambda: self.op("turn", "main", lead=True)["alone"]
+        self.clock = beat / 2  # the machine started again since
+        self.assertIn("LONELY", alone())
+        self.clock = beat + 1
+        self.assertIn("LONELY", alone())
+        self.assertTrue(self.op("turn", session="next")["reader"])
+
+    def test_a_closing_lane_leaves_everything_to_the_lead(self):
+        handed, unread, shut = self.file("HANDED"), self.file("UNREAD"), self.file("SHUT")
+        self.him("tick", shut)
+        self.confirm()
+        self.op("withdraw", id=shut, rev=2, reason="done")
+        self.him("tick", handed)
+        self.him("answer", unread, "go")
+        self.assertEqual(traystore.hand_over(ONE, "x"), 2)
+        got = self.pending("main")
+        self.assertEqual(got["how"], "wake")
+        self.assertIn('"HANDED": x handed it over: "ticked"', got["text"])
+        self.assertIn('"UNREAD": Hayden answered: "go"', got["text"])
+        self.assertIn('"UNREAD": x handed it over: "answered, answered go"', got["text"])
+        self.assertNotIn("SHUT", got["text"])
+        self.confirm("main")
+        self.him("untick", shut)
+        self.assertIn('"SHUT": Hayden took that back', self.pending("main")["text"])
+        self.assertNotIn("error", self.op("withdraw", "main", id=handed, rev=2, reason="done"))
+        self.assertEqual(self.op("list", "x")["items"], [])
+        self.assertEqual(traystore.hand_over(ONE, "x"), 0)  # a rerun of `lane done`
+
+    def test_the_lead_itself_cannot_be_closed(self):
+        with self.assertRaises(ValueError):
+            traystore.hand_over(ONE, "main")
+
+
+class Replies(Store):
+    def setUp(self):
+        super().setUp()
+        self.plain, self.waits = self.file("PLAIN"), self.file("NEEDED", waits=True)
+
+    def reply(self, text, **who):
+        return self.op("reply", text=text, **who)
+
+    def assertJudged(self, text, **want):
+        self.assertEqual(self.reply(text), {"reader": True, "unfiled": [], "deaf": [], "stale": [],
+                                            "foreign": [], **want})
+
+    def test_a_list_of_things_that_wait(self):
+        self.assertJudged("Done.\n\n**Waiting on you:**\n- run 012.sql\n- your yes to push x\n"
+                          "- T99, once more\n1. nothing", unfiled=["run 012.sql"], foreign=[99])
+
+    def test_an_item_named_must_wake_and_still_be_open(self):
+        self.assertJudged(f"Waiting on you: T{self.waits}")
+        self.assertJudged(f"Waiting on you: T{self.plain}, T{self.waits}, T{self.plain}",
+                          deaf=[{"id": self.plain, "rev": 1}])
+        self.him("tick", self.waits)
+        self.assertJudged(f"Waiting on you: T{self.waits}")  # the wake is on its way
+        self.confirm()
+        self.assertJudged(f"Waiting on you: T{self.waits}", stale=[self.waits])
+        self.him("note", self.waits, "by the way")  # which wouldn't wake it
+        self.assertJudged(f"Waiting on you: T{self.waits}", stale=[self.waits])
+
+    def test_items_nothing_reaches_it_from(self):
+        theirs, shut = self.file(lane="y"), self.file()
+        self.op("withdraw", id=shut, rev=1, reason="done")
+        self.assertJudged(f"Waiting on you: T{theirs}, T{shut}", foreign=[theirs, shut])
+
+    def test_approvals_and_nothing_are_left_alone(self):
+        for entry in ("nothing", "None.", "n/a", "your approval of T1", "your OK to delete it",
+                      "push T1?", "**Merge** it", "the go-ahead", "--", "Deploy to prod"):
+            with self.subTest(entry=entry):
+                self.assertJudged(f"Waiting on you:\n- {entry}")
+
+    def test_no_list_does_not_open_the_store(self):
+        for text in ("All done.", "", "> Waiting on you: T1", "Waiting on you: nothing"):
+            with self.subTest(text=text), mock.patch.object(traystore, "connect") as connect:
+                got = traystore.run_op(self.at(), "s", json.dumps(
+                    {"action": "reply", "text": text}).encode())
+                self.assertEqual({k: v for k, v in got.items() if k != "reader"},
+                                 {"unfiled": [], "deaf": [], "stale": [], "foreign": []})
+                connect.assert_not_called()
+
+    def test_a_session_that_does_not_read_is_not_judged(self):
+        self.assertEqual(self.reply("Waiting on you: pick a name", session="second"),
+                         {"reader": False, "unfiled": [], "deaf": [], "stale": [], "foreign": []})
+
+
+class TheFile(Store):
+    def test_it_is_his_alone_under_any_umask(self):
+        old = os.umask(0o002)
+        self.addCleanup(os.umask, old)
+        path = os.path.join(self.tmp, "new", "dotclaude", "tray", "tray.db")
+        d = traystore.connect(path)
+        self.addCleanup(d.close)
+        d.execute("insert into reader values('a','b',1)")
+        mode = {name: stat.S_IMODE(os.stat(os.path.join(os.path.dirname(path), name)).st_mode)
+                for name in (".", "tray.db", "tray.db-wal", "tray.db-shm")}
+        self.assertEqual(mode, {".": 0o700, "tray.db": 0o600, "tray.db-wal": 0o600,
+                                "tray.db-shm": 0o600})
+
+    def test_a_tick_is_on_disk_when_its_call_returns(self):
+        pragmas = [self.d.execute(f"PRAGMA {name}").fetchone()[0]
+                   for name in ("journal_mode", "synchronous", "busy_timeout", "user_version")]
+        self.assertEqual(pragmas, ["wal", 2, 2000, 1])
+
+    def test_a_newer_schema_fails_and_says_so(self):
+        self.file()
+        self.d.execute("PRAGMA user_version=2")
+        for call in (lambda: traystore.connect(self.path), lambda: traystore.hand_over(ONE, "x"),
+                     lambda: traystore.connect_to_read(self.path)):
+            with self.assertRaisesRegex(RuntimeError, "a newer dotclaude wrote it"):
+                call()
+
+    def test_eight_that_make_it_at_once_all_get_one(self):
+        # SQLite answers "locked" at once here, whatever its busy timeout (traystore.use_wal)
+        context = multiprocessing.get_context("spawn")
+        ready, failed = context.Barrier(8, timeout=20), context.SimpleQueue()
+        paths = [os.path.join(self.tmp, f"new-{n}", "tray.db") for n in range(30)]
+        makers = [context.Process(target=make_stores, args=(paths, ready, failed))
+                  for _ in range(8)]
+        for maker in makers:
+            maker.start()
+        for maker in makers:
+            maker.join()
+        self.assertTrue(failed.empty(), "" if failed.empty() else failed.get())
+        self.assertEqual([maker.exitcode for maker in makers], [0] * 8)
+
+    def test_a_store_whose_making_was_cut_short_is_made_whole(self):
+        path = os.path.join(self.tmp, "cut", "tray.db")
+        traystore.make_file(path)  # and the process died there
+        with contextlib.closing(traystore.connect(path)) as d:
+            self.assertEqual(d.execute("select count(*) from item").fetchone()[0], 0)
+
+    def test_handing_over_without_a_store_creates_none(self):
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=os.path.join(self.tmp, "none")):
+            self.assertEqual(traystore.hand_over(ONE, "x"), 0)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "none")))
+
+    def test_any_kind_of_busy_counts_as_locked(self):
+        for code, want in ((sqlite3.SQLITE_BUSY, traystore.LOCKED),
+                           (sqlite3.SQLITE_BUSY_RECOVERY, traystore.LOCKED),
+                           (sqlite3.SQLITE_FULL, None)):
+            failure = sqlite3.OperationalError("no")
+            failure.sqlite_errorcode = code
+            with self.subTest(code), mock.patch.object(traystore, "run_op", side_effect=failure), \
+                    mock.patch.object(sys, "stdin", mock.Mock()), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                if want is None:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        traystore.main(["op", self.at().text(), "s"])
+                else:
+                    self.assertEqual(traystore.main(["op", self.at().text(), "s"]), want)
+
+    def test_the_clock_without_boottime_is_the_monotonic_one(self):
+        fake = types.SimpleNamespace(monotonic=lambda: 7.0)
+        with mock.patch.object(traystore, "time", fake):
+            self.assertEqual(REAL_NOW(), 7.0)
+
+
+class Commands(unittest.TestCase):
+    """tray-store as the plugin runs it, with the real clock."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.env = {**os.environ, "XDG_STATE_HOME": self.tmp}
+        self.config = os.path.join(self.tmp, "lanes.toml")
+        self.switch(True)
+
+    def switch(self, on):
+        with open(self.config + ".new", "w") as f:
+            f.write(f"tray = {str(on).lower()}\n")
+        os.replace(self.config + ".new", self.config)
+
+    def at(self, lane):
+        return json.dumps({"scope": f"{ONE}/{lane}", "config": self.config, "common": ""})
+
+    def raw(self, stdin, lane="x", session="s"):
+        return subprocess.run([TRAY_STORE, "op", self.at(lane), session], input=stdin, env=self.env,
+                              capture_output=True, timeout=60)
+
+    def op(self, action, lane="x", session="s", **fields):
+        p = self.raw(json.dumps({"action": action, **fields}).encode(), lane, session)
+        self.assertEqual((p.returncode, p.stderr), (0, b""))
+        (line,) = p.stdout.splitlines()
+        return json.loads(line)
+
+    def him(self, do, item, text=None):
+        path = os.path.join(self.tmp, "dotclaude", "tray", "tray.db")
+        with contextlib.closing(traystore.connect(path)) as d:
+            rev = d.execute("select rev from item where id=?", (item,)).fetchone()[0]
+            traystore.hayden(d, ONE, {"do": do, "id": item, "rev": rev, "text": text})
+
+    def test_what_is_no_request_is_refused_not_a_crash(self):
+        for stdin in (b"", b"{", b"\xff", b"[]", b"[" * 100_000, b"9" * 5000, b'{"action": "tick"}'):
+            p = self.raw(stdin)
+            self.assertEqual((p.returncode, p.stderr), (0, b""), stdin[:20])
+            self.assertEqual(list(json.loads(p.stdout)), ["error"])
+
+    def test_a_failure_is_a_traceback_and_exit_1(self):
+        os.makedirs(os.path.join(self.tmp, "dotclaude", "tray", "tray.db"))
+        p = self.raw(b'{"action": "list"}')
+        self.assertEqual((p.returncode, p.stdout), (1, b""))
+        self.assertIn(b"Traceback", p.stderr)
+
+    def test_a_locked_store_has_an_exit_code_of_its_own(self):
+        self.op("add", kind="step", title="x")  # makes the store
+        with contextlib.closing(traystore.connect(
+                os.path.join(self.tmp, "dotclaude", "tray", "tray.db"))) as d:
+            d.execute("begin immediate")
+            p = self.raw(b'{"action": "turn"}')
+        self.assertEqual((p.returncode, p.stdout), (traystore.LOCKED, b""))
+        self.assertIn(b"the store is locked", p.stderr)
+        with open(os.path.join(REPO, "skills", "tray", "hooks", "store.ts")) as f:
+            self.assertIn(f"const LOCKED = {traystore.LOCKED} ", f.read())
+
+    def test_switched_off_in_mid_session(self):
+        item = self.op("add", kind="step", title="x")["id"]
+        self.switch(False)
+        for action, fields in (("add", {"kind": "step", "title": "y"}), ("turn", {}),
+                               ("withdraw", {"id": item, "rev": 1, "reason": "done"})):
+            self.assertEqual(self.op(action, **fields), {"off": True})
+        os.unlink(self.config)
+        self.assertEqual(self.op("turn"), {"off": True})
+        self.switch(True)
+        self.assertEqual([i["id"] for i in self.op("list")["items"]], [item])
+
+    def test_eight_writers_at_once_on_a_new_store(self):
+        def write(n):
+            return [self.op("add", f"lane-{n}", kind="step", title=f"w{n}-{k}").get("id")
+                    for k in range(10)]
+        with ThreadPoolExecutor(8) as pool:
+            ids = sum(pool.map(write, range(8)), [])
+        self.assertEqual(sorted(ids), list(range(1, 81)))
+        self.assertEqual(len(self.op("list", "main")["items"]), 80)
+
+    # ---- the bell
+    def bell(self, session="s", lane="x"):
+        p = subprocess.Popen([TRAY_STORE, "follow", self.at(lane), session], env=self.env,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for pipe in (p.stdin, p.stdout, p.stderr):
+            self.addCleanup(pipe.close)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        return p
+
+    def hears(self, bell, want, within=20):
+        if not select.select([bell.stdout], [], [], within)[0]:
+            self.fail(f"the bell never said {want}")
+        self.assertEqual(json.loads(bell.stdout.readline()), want)
+
+    def test_the_bell_rings_and_the_next_session_takes_over_at_once(self):
+        items = [self.op("add", kind="step", title="x")["id"] for _ in range(3)]
+        bell = self.bell()
+        self.hears(bell, {"holder": True})
+        for item in items:
+            self.him("tick", item)
+        self.hears(bell, {"ring": "soon"})
+        self.him("problem", items[0], "no")
+        self.hears(bell, {"ring": "wake"})
+        self.assertEqual(self.op("turn", session="next"), {"reader": False})
+        second = self.bell("next")
+        self.hears(second, {"holder": False})
+        bell.stdin.close()
+        self.assertEqual(bell.wait(20), 0)
+        self.assertEqual(bell.stdout.read(), b"")  # three ticks at once rang once
+        self.assertEqual(self.op("turn", session="next")["pending"]["how"], "wake")
+        self.hears(second, {"holder": True})
+
+    def test_a_bell_that_is_told_to_end_gives_up_its_place(self):
+        # Claude Code ends its helpers itself as it exits, often before their stdin closes.
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number.name):
+                bell = self.bell(lane=number.name)
+                self.hears(bell, {"holder": True})
+                bell.send_signal(number)
+                self.assertEqual((bell.wait(20), bell.stderr.read()), (0, b""))
+                self.assertTrue(self.op("turn", number.name, session="next")["reader"])
+
+    def test_the_bell_ends_when_the_switch_goes_off(self):
+        bell = self.bell()
+        self.hears(bell, {"holder": True})
+        self.switch(False)
+        self.hears(bell, {"off": True})
+        self.assertEqual((bell.wait(20), bell.stderr.read()), (0, b""))
+
+
+class TheBell(Store):
+    """The bell's timing, on the test's clock."""
+
+    def setUp(self):
+        super().setUp()
+        self.item = self.file(waits=True)
+        self.other = traystore.connect(self.path)  # his pane: a connection sees only others' writes
+        self.addCleanup(self.other.close)
+        self.bell = traystore.Bell(self.d, f"{ONE}/x", f"{ONE} x")
+
+    def act(self, do, text=None):
+        traystore.hayden(self.other, ONE, {"do": do, "id": self.item, "rev": self.rev(self.item),
+                                           "text": text})
+
+    def said(self, seconds=0.0):
+        """What it says over the next seconds, looking as often as it asks to."""
+        out, end = io.StringIO(), self.clock + seconds
+        with contextlib.redirect_stdout(out):
+            self.clock += self.bell.step()
+            while self.clock < end:
+                self.clock += self.bell.step()
+        return [json.loads(line) for line in out.getvalue().splitlines()]
+
+    def test_changes_made_together_ring_once(self):
+        self.assertEqual(self.said(1), [{"holder": True}])
+        self.act("note", "one")
+        self.assertEqual(self.said(0.2), [])
+        self.act("tick")
+        self.assertEqual(self.said(2), [{"ring": "wake"}])
+
+    def test_it_rings_again_for_a_wake_that_still_waits(self):
+        self.act("tick")
+        self.assertEqual(self.said(2), [{"holder": True}, {"ring": "wake"}])
+        self.assertEqual(self.said(traystore.AGAIN - 4), [])
+        self.assertEqual(self.said(6), [{"ring": "wake"}])
+        self.confirm()
+        self.assertEqual(self.said(2 * traystore.AGAIN), [])
+
+    def test_it_does_not_ring_again_for_a_note(self):
+        self.act("note", "x")
+        self.assertEqual(self.said(2 * traystore.AGAIN), [{"holder": True}, {"ring": "soon"}])
+
+    def test_a_note_just_before_it_looks_again_rings_too(self):
+        self.said(traystore.AGAIN - 0.1)
+        self.act("note", "x")
+        self.assertEqual(self.said(5), [{"ring": "soon"}])
+
+    def test_it_keeps_the_place_and_says_when_it_lost_it(self):
+        self.said(4 * traystore.LEASE)
+        self.assertEqual(self.op("turn", session="next"), {"reader": False})
+        self.clock += traystore.LEASE + 1  # hung
+        self.assertTrue(self.op("turn", session="next")["reader"])
+        self.act("tick")
+        self.assertEqual(self.said(1), [{"holder": False}])
+
+
+class Identity(_fixture.LanesRepo):
+    """`who` and `tray` in a real lanes repo."""
+
+    def setUp(self):
+        super().setUp()
+        self.lane("init", "--tray")
+        self.lane("new", "chart")
+        self.key = lanelib.Repo(self.main, self.common).key
+
+    def store(self, *args, stdin=None):
+        p = subprocess.run([TRAY_STORE, *args], input=stdin, env=self.env, capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        return json.loads(p.stdout)
+
+    def who(self, root):
+        return self.store("who", root)
+
+    def assertOff(self, root, why):
+        got = self.who(root)
+        self.assertEqual(list(got), ["on", "why"])
+        self.assertIs(got["on"], False)
+        self.assertIn(why, got["why"])
+
+    def scope(self, root):
+        got = self.who(root)
+        self.assertIs(got["on"], True, got)
+        return json.loads(got["at"])["scope"]
+
+    def file(self, root, **fields):
+        return self.store("op", self.who(root)["at"], "s", stdin=json.dumps(
+            {"action": "add", "kind": "step", **fields}))["id"]
+
+    def tray(self, *args, cwd=None):
+        return subprocess.run([TRAY, *args], cwd=cwd or self.main, env=self.env,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_who_is_on(self):
+        self.assertEqual(self.scope(self.main), f"{self.key}/main")
+        self.assertEqual(self.scope(self.lane_path("chart")), f"{self.key}/chart")
+
+    def test_who_is_off(self):
+        side, plain = os.path.join(self.tmp, "side"), os.path.join(self.tmp, "plain")
+        self.git("worktree", "add", "-q", "-b", "side", side)
+        self.git("init", "-q", plain)
+        self.assertOff(side, "no registered lane")
+        self.assertOff(plain, "no lanes config")
+        self.assertOff(self.tmp, "not in a git checkout")
+        self.assertOff(os.path.join(self.tmp, "gone"), "not in a git checkout")
+        self.lane("init", "--root", os.path.join(self.tmp, "plain-lanes"), cwd=plain)
+        self.assertOff(plain, "off in this repo")  # on in a different one
+        self.lane("init", "--no-tray")
+        self.assertOff(self.main, "no repo on this machine")
+
+    def test_only_the_boolean_true_counts(self):
+        (config,) = self.config_files()
+        text = self.read(config)
+        # A repo that is on, or the search over all configs would answer before this one is parsed.
+        self.write(os.path.join(os.path.dirname(config), "other-0.toml"), "tray = true\n")
+        for value in ('"yes"', '"true"', "1", "[true]"):
+            self.write(config, text.replace("tray = true", f"tray = {value}"))
+            self.assertOff(self.main, "off in this repo")
+            self.assertFalse(traystore.switched_on(config))
+        self.write(config, text + "broken")
+        self.assertOff(self.main, "TOMLDecodeError")
+        self.assertFalse(traystore.switched_on(config))
+
+    def test_off_is_answered_without_the_lanes_library(self):
+        self.lane("init", "--no-tray")
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import traystore; "
+                "print(traystore.locate(sys.argv[2])); sys.exit('lanelib' in sys.modules)")
+        p = subprocess.run([sys.executable, "-c", code, SCRIPTS, self.main], env=self.env,
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual((p.returncode, p.stdout), (0, "no repo on this machine has the Tray on\n"))
+
+    def test_tray_lists_a_lanes_items_and_the_leads_whole_repo(self):
+        self.assertEqual(self.tray().stdout, "Nothing open on the Tray.\n")
+        self.assertFalse(os.path.exists(os.path.join(self.env["XDG_STATE_HOME"], "dotclaude", "tray")))
+        chart = self.lane_path("chart")
+        ours = self.file(self.main, title='Say "hi"')
+        theirs = self.file(chart, title="Pick", waits=True)
+        with contextlib.closing(traystore.connect(traystore.store_path())) as d:
+            traystore.hayden(d, self.key, {"do": "answer", "id": theirs, "rev": 1, "text": "Tabs"})
+        lane_line = f'T{theirs} answered step "Pick" chart, answered "Tabs"\n'
+        self.assertEqual(self.tray(cwd=chart).stdout, lane_line)
+        self.assertEqual(self.tray().stdout, f'T{ours} open step "Say \\"hi\\"" lead\n' + lane_line)
+        got = json.loads(self.tray("--json").stdout)
+        self.assertEqual([(i["id"], i["scope"]) for i in got["items"]],
+                         [(ours, "lead"), (theirs, "chart")])
+
+    def test_tray_where_it_is_off(self):
+        self.lane("init", "--no-tray")
+        p = self.tray()
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(p.stdout, "The Tray is off here: no repo on this machine has the Tray on.\n")
+        self.assertIs(json.loads(self.tray("--json").stdout)["on"], False)
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes in a read-only dir")
+    def test_tray_with_the_store_read_only(self):
+        self.file(self.main, title="FIRST")
+        folder = os.path.dirname(traystore.store_path())
+        self.assertEqual(os.listdir(folder), ["tray.db"])  # the last connection took its files along
+        self.addCleanup(os.chmod, folder, 0o700)
+        os.chmod(folder, 0o500)
+        p = self.tray()
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, 'T1 open step "FIRST" lead\n', ""))
+        self.assertEqual(os.listdir(folder), ["tray.db"])
+
+        os.chmod(folder, 0o700)
+        d = sqlite3.connect(traystore.store_path())
+        self.addCleanup(d.close)
+        d.execute("update item set title='SECOND'")
+        d.commit()
+        for name in ("tray.db", "tray.db-wal"):  # as a killed process leaves them, less the -shm
+            shutil.copy(os.path.join(folder, name), os.path.join(self.tmp, name))
+        d.close()
+        for name in ("tray.db", "tray.db-wal"):
+            shutil.copy(os.path.join(self.tmp, name), os.path.join(folder, name))
+        os.chmod(folder, 0o500)
+        p = self.tray()
+        self.assertEqual((p.returncode, p.stdout), (0, 'T1 open step "FIRST" lead\n'))
+        self.assertIn("the newest changes may be missing", p.stderr)
+
+
+class RealPark(test_park.ParkBase):
+    """The flag `lane park` itself writes, and what removes it."""
+
+    def test_a_parked_lane_is_read_as_parked(self):
+        repo = lanelib.Repo(self.main, self.common)
+        at = traystore.At(f"{repo.key}/main", repo.config_path, repo.common_dir)
+        self.assertFalse(traystore.is_parked(at, "chart-fix"))
+        self.ready()
+        self.lane("park", "chart-fix")
+        self.assertTrue(traystore.is_parked(at, "chart-fix"))
+        for lane_id in ("gone", "main", "../x"):
+            self.assertFalse(traystore.is_parked(at, lane_id))
+        os.unlink(repo.parked_path("chart-fix"))
+        self.assertFalse(traystore.is_parked(at, "chart-fix"))
+
+
+if __name__ == "__main__":
+    unittest.main()

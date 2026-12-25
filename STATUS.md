@@ -12,10 +12,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): land mac-paste and tray-plumbing as they report;** the first one ready goes first (both change README.md). On a report: read the log, scan the range and PR body, clear the push ask; install go only after the push, one at a time.
-  mac-paste is draft #262 and waits on Hayden's steps on his Mac; then one minor fix with its review, main and the carry, install go, trial with every suite its PR body lists as skipped. tray-plumbing (the Tray's PR 1, switched off) runs every suite, since it changes lanelib.py. tray-spike closes once Hayden's checks there are settled (no commits, so `--abandon`, his yes). Then propose lanes: DG2 first.
+- **Next (lead): land tray-plumbing** (the Tray's PR 1, switched off; it runs every suite, since it changes lanelib.py, and has the suite slot). On its report: read the log, scan the range and PR body, clear the push ask; install go only after the push.
+  tray-spike closes once Hayden's checks there are settled (no commits, so `--abandon`, his yes). Then propose lanes: DG2 first.
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #261 and #263 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #263 guard-fix; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+- **Now:** #249 to #263 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25. Also open: tray-spike (no PR; it interviews Hayden, mocks the Tray).
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -69,6 +69,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - Lane plans that start without Hayden's accept: his yes to the idea; the deploy and database prompt is in (#253).
   Next: check the limits `hooks/outward_guard.py` names, then the ExitPlanMode hook test. Not picked 2026-12-23.
 - The Tray (the shared board; away work folded in): `~/scratch/session-panel/BOARD-2026-12-22.md`, private.
+- Pasted images: Claude Code's corner thumbnail (seen on a Mac without tmux, 2.1.358) in the PC's tmux tab, his yes to a look (2026-12-25). First check that it is missing there, and whether Claude Code turns it off under tmux. Also from #262: a paste over mosh is untested.
 - Reposition the project: no spec. Click a file path in a tmux pane to show it in Explorer or Finder: not researched.
 - exam-prep hubs on Hayden's own domain: future; subdomain, access and migration are his calls.
 - Several Claude accounts on one machine: his fork; first fix the custom `CLAUDE_CONFIG_DIR`
@@ -76,8 +77,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - A per-lane data dir or database name in `lane new` (his pick).
 - A check for em dashes and typed Claude credits in commits and PR text, only for models below Opus
   (Hayden, 2026-12-22, dropped from instr-fixes): build it only if the tier trial shows slips.
-- Try T3 Code as a session UI; model and effort
-  routing (interview paused); a pointer skill for the product-research library.
+- Try T3 Code as a session UI; model and effort routing (interview paused); a pointer skill for the product-research library.
 - Parked: demo-av PR 3 (last); `deck-production` S2 onward; the delegation post to Medium (his read).
 
 **Lane CLI**
