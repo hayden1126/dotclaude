@@ -10,6 +10,7 @@ import orders
 
 SOURCE = os.path.join(orders.REPO, "skills", "tray", "scripts", "traystore.py")
 SEEDS = 1000  # stories a breakage gets: the rarest is caught in about 1 of 280
+FIRST = 100  # of those, what each gets first; the rare ones then share the workers
 CLEAN = 60   # stories the unbroken store passes as the control
 
 # name: (the text it replaces, what with)
@@ -89,13 +90,14 @@ def broken_store(name):
     return store
 
 
-def caught(name):
-    """(name, the first seed whose story breaks a rule or None, what it said)."""
+def caught(job):
+    """(name, the first of the seeds whose story breaks a rule or None, what it said)."""
+    name, seeds = job
     try:
         store = broken_store(name)
     except LookupError as e:
         return name, None, str(e)
-    for seed in range(SEEDS):
+    for seed in seeds:
         try:
             orders.run(seed, store)
         except orders.Broken as e:
@@ -106,10 +108,20 @@ def caught(name):
 class Breakages(unittest.TestCase):
     def test_each_breakage_is_caught(self):
         context = multiprocessing.get_context("spawn")
-        with context.Pool(min(4, os.cpu_count() or 1)) as pool:
-            for name, seed, said in pool.imap_unordered(caught, BREAKAGES):
-                with self.subTest(name):
-                    self.assertIsNotNone(seed, said)
+        with context.Pool(min(6, os.cpu_count() or 1)) as pool:
+            found = {name: (seed, said) for name, seed, said in pool.imap_unordered(
+                caught, [(name, range(FIRST)) for name in BREAKAGES])}
+            rare = [name for name, (seed, _) in found.items() if seed is None]
+            for name, seed, said in pool.imap_unordered(caught, [
+                    (name, range(n, min(n + 25, SEEDS)))
+                    for n in range(FIRST, SEEDS, 25) for name in rare]):
+                if seed is not None:
+                    found[name] = seed, said
+                if all(found[each][0] is not None for each in rare):
+                    break  # leaving the pool ends what is still running
+        for name, (seed, said) in found.items():
+            with self.subTest(name):
+                self.assertIsNotNone(seed, said)
 
     def test_the_unbroken_store_passes(self):
         for seed in range(CLEAN):
