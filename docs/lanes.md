@@ -1004,7 +1004,8 @@ sessions only:
   lane waits for.
 - **The board's `stalled` and `unanswered` flags**: `stalled` is an idle lane whose sessions'
   last Stops the hook found with nothing to wait on (`why` is `block`), with a Next step, no
-  Asks, and not only waiting its merge turn; no record, or gh down, is not stalled.
+  Asks, no open Tray item the lane stops for, and not only waiting its merge turn; no record, gh
+  down, or a Tray that can't be read is not stalled.
   `unanswered` is an idle session whose transcript ends on an unanswered prompt. A compaction
   summary at the end is no prompt: Claude Code compacts idle sessions itself ("Compacted while
   idle").
@@ -1014,6 +1015,12 @@ sessions only:
   reads files only, so it runs sandboxed and can't see whether that session still runs: a
   session killed before its SessionEnd keeps its list showing until a newer one stops. A Stop
   with no reply text keeps the same prompt's earlier list.
+- **With the Tray on** (docs/tray.md), `lane asks` lists each lane's open steps and values from
+  the Tray's store after the record's Asks, and the lead's last. It leaves out notes, what Hayden
+  ticked or answered already, and a chat entry that only names ids. A store that can't be read
+  gives a warning, and the other two sources still show. The record's Asks holds no copy of an
+  item: a copy would go stale each time an item closes. The stop-check hook's reason and the
+  lane-identity text each say one thing more, only where the switch is on.
 
 A replay over 30 days of lane transcripts (6463 stops, 143 lanes) would have blocked 4.3% of
 stops. Of 60 sampled blocks, the false ones were fair waits on someone other than Hayden, which no

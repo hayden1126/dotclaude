@@ -4,9 +4,7 @@ A session often ends a reply with something only Hayden can do: run a migration,
 a value. The reply scrolls away, and the request with it. The Tray keeps those requests as items
 that outlive the reply, the session and a restart, and tells the session when he has dealt with one.
 
-**It is off in every repo until `lane init --tray` turns it on.** The store, the `tray` tool, the
-delivery and the pane beside Claude are here. The rule that tells sessions when to file an item is not
-yet, so leave the Tray off until it is.
+**It is off in every repo until `lane init --tray` turns it on.**
 
 A tick, an answer or a note is information. None of it approves a push, merge, deploy, delete or
 spend: those are asked for in the chat, as before, and every message that brings a session his
@@ -35,6 +33,20 @@ because it doesn't belong there. The last closes the item with that reason, and 
 A tick can be taken back after the item was closed too, which opens it again. Each of these names the
 version of the item he was shown (`rev`), so he never acts on words that changed after he saw them. A
 session that changes the words opens the item again, because his tick was about the old ones.
+
+## When a session files one
+
+Two texts tell it: the rule in `CLAUDE.md` (Voice), which every session loads and which applies where the
+`tray` tool exists, and the tool's own description, which is in each request. Both say the same: a step
+only Hayden can do, and what he will need again, go on the Tray before the reply is written. Progress,
+results and explanations stay in the chat, a request for an approval stays on the chat's "Waiting on you"
+list, and a question goes in the question dialog.
+
+A session that stops for an item marks it `waits` and ends its reply with `Waiting on you: T7`, ids only.
+The stop check and the tab's "needs you" mark read that line as they read a list.
+
+`lane asks` lists what waits on him in every lane, items on the Tray included (`docs/lanes.md`, "Idle
+lanes"). A lane's record keeps no copy of an item.
 
 ## The pane
 
@@ -158,7 +170,8 @@ start again. The lead can read those items and message the lane, but can't chang
 When a reply ends with a "Waiting on you" list, the plugin compares the list with the Tray and may send
 the reply back, at most once per reason in a turn: an entry is on no item, an item it waits for
 isn't marked `waits`, an item is already ticked or answered, or an item is closed or belongs to a different lane. A
-request for an approval belongs in the chat and is never sent back. `hooks/stop_check.py` reads the
+request for an approval belongs in the chat and isn't sent back. The check knows one by its wording, so an
+unusual one can go back once, with a text that says approvals stay in the chat. `hooks/stop_check.py` reads the
 list, so this check and the stop check agree on what a list is.
 
 ## On and off

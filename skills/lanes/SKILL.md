@@ -79,7 +79,10 @@ an unregistered worktree: `lane whoami` tells you which.
    with no model call) for a lane, the lead, a
    person or a job, a running background job, or `park me` to the lead once the lane only
    waits its merge turn (a lane with a next item plans it instead: step 6). The stop-check hook blocks a lane turn that ends with none of these
-   once, unless Hayden's own prompt started it (docs/lanes.md, "Idle lanes"). Put evidence
+   once, unless Hayden's own prompt started it (docs/lanes.md, "Idle lanes"). Where you have the
+   `tray` tool, a step only Hayden can do or a value you need from him is an item on the Tray:
+   end with `Waiting on you: T7`, and don't copy the item into Asks for Hayden. Approvals and
+   decisions stay in the list and in Asks for Hayden. Put evidence
    under `.lane/artifacts/` and cite it in Decisions. Copy it in, don't link it: the mirror and the archive keep a symlink as a link, never what
    it points at, so a linked shot is gone once its target is. When `lane ls` flags your lane
    `overlap`, the lines under the board name the other lane and the files you both change:
@@ -312,7 +315,8 @@ an unregistered worktree: `lane whoami` tells you which.
    lane's word that it is finished: a turn after it (Hayden's prompt, a message), or a reply
    with a Waiting on you list after it, makes `lane done` refuse the lane, since it may still
    be working with him. So ask him anything before that write, never after: an item still
-   open for him goes in the record's Asks for Hayden, and the replies after the write end
+   open for him goes in the record's Asks for Hayden, or stays on the Tray if it is there (the
+   lead gets the lane's items when it closes), and the replies after the write end
    with no Waiting on you list. Once nothing is left after a later turn, end it by writing the
    record again (a `lane note` does) and, with no `Keep open:` line, sending `merged #N` again.
    A `Keep open:` lane only writes the record: `lane done` refuses it anyway, and a second
@@ -735,7 +739,7 @@ resend passes.
 | `lane note "<text>"` | append a timestamped line to your record's State |
 | `lane next start <b>` / `check` / `adopt` / `drop` | from a lane, sandboxed, during the merge wait (Lifecycle, step 6): check `<b>` out from the base in `.lane-next/tree` once HEAD is pushed; exit 1 on files the queued PR changes too; after the merge, switch the lane to `<b>`, merge the base (rebase onto it with init's `--next-rebase`) and remove `.lane-next`, refusing first, with nothing changed, when that would write a path the sandbox won't; remove a clean `.lane-next`, keeping `<b>`, or finish a removal cut short |
 | `lane next wait-release` | from a lane, sandboxed, in the background: in a repo that installs from its checkout (dotclaude, one with installed links into it, or one it can't judge), exit 0 once no installed link points into a lane, nothing holds `install.lock` and, where links read the main checkout, it holds the lane's merge (the lead's sync-main ran, and in dotclaude the reinstall); in any other repo, exit 0 at once; 1 at `--timeout` (default 7000 s) |
-| `lane asks` | every lane's open "Asks for Hayden", one list, then the Waiting on you list in the last reply of each lane's newest session not marked ended, marked `(chat, session <id>)` (read from the stop-check hook's record; runs sandboxed) |
+| `lane asks` | every lane's open "Asks for Hayden", one list, then, with the Tray on, the open steps and values on it (the lead's last), then the Waiting on you list in the last reply of each lane's newest session not marked ended, marked `(chat, session <id>)` (read from the stop-check hook's record; runs sandboxed) |
 | `lane open <id>` | the lane's session in a new tmux window, in plan mode; `--model`/`--effort` override init's defaults for the launch; `--focus` switches to it, or to the live session's window; `--print` shows the tmux command |
 | `lane addr <id>` / `lane addr lead` | `uds:<socket>`, the SendMessage address of the lane's (or the lead's) one live session; refuses on none or several, except that `lead` picks the recorded lead or its resume among several (and refuses with the way to pick when none is). A stopped session (Ctrl+Z) is never an address: the refusal names its window to `fg` it in. `--repo PATH` looks in the lanes repo whose main checkout holds PATH instead of the cwd's, from any dir: a session in another repo reports a dotclaude bug to what `lane addr --repo ~/dotclaude lead` prints. For a session on another device (the lead, when another device's claim is newer; a lane no record here holds that another device lists) it prints a key, `<project>/lead/<device>` or `<project>/<id>`, instead, and on stderr the device and the send rule: send to the live Remote Control row whose name starts `"<key> · "`. That answer works sandboxed. Bare: it must see other processes |
 | `lane lead` | makes the session that runs it the lead (from the main checkout only; Hayden: `! lane lead` at its prompt). On a device with a coordination repo it first fetches and commits the lead's notes (STATUS.md, PLAN.md) that the device with the newest claim published, on the lead branch (`STATUS, PLAN: the lead's notes, taken over at <commit>`, naming no device), when this device's notes (the main checkout's) are unchanged since it last published or pulled them, or equal the base tip's (the commit origin names now, each object rehashed). A sync publishes the notes only while the main checkout is on the lead branch with STATUS.md and PLAN.md committed at its tip; else it warns and keeps the ones published before. It refuses, taking no lead, when both sides changed, when the main checkout isn't on the lead branch (with no local lead branch, the refusal names the `git switch --no-track -c`), when git has no user.name or user.email set (it would guess one from the hostname), when either file has uncommitted changes, or on a tripwire finding in the shared git dir. When the fetch fails, it takes the lead on this device only and stamps no claim; when the sync that publishes the claim fails, it takes the claim back to the one before: rerun it once the sync works. The giving lead runs a bare `lane sync` before it stops. Bare |
@@ -758,7 +762,8 @@ committed or not, since each left the base; the lines under the board name them)
 live session), `stopped` (a session
 there is stopped with Ctrl+Z: `fg` it in its window; it still holds the lane), `stalled` (its
 live sessions are all idle, the stop-check hook found their last Stops with nothing to wait on,
-its record's Next has a step, its Asks for Hayden is empty, and it isn't only waiting its merge
+its record's Next has a step, its Asks for Hayden is empty, no open Tray item is one it stops
+for, and it isn't only waiting its merge
 turn: nothing will wake it; `--json`
 `stalled_why` names the step), `unanswered` (an idle session's transcript ends on a prompt,
 typed, a peer's or a task notice, over two minutes old with no reply; `--json` `unanswered`
@@ -795,7 +800,7 @@ the allow rules.
 | The lane's goal, files, overlaps, done criteria | the record's Brief, written once at creation |
 | Where the lane stands, the next step | the record's State and Next, overwritten at each handoff |
 | A ruling, with who and the evidence | the record's Decisions: `Hayden picked X (2026-10-11); evidence: .lane/artifacts/x.png, session <id>` |
-| What the lane needs from Hayden | the record's Asks for Hayden |
+| What the lane needs from Hayden | the record's Asks for Hayden; where you have the `tray` tool, a step or a value is an item there instead |
 | A merge the lane learned of | `merged #N` to the lead (`lane addr lead`), after the handoff; never a line to Hayden |
 | More PRs to come after a merge | `Keep open: <why>` on one line at the top of the record's Next; `lane done` refuses the lane while it stands |
 | Something that belongs to another lane | your record's Not mine (never that lane's record) |
