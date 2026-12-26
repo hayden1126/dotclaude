@@ -200,6 +200,23 @@ class Forms(Base):
         self.refused("git switch feat", ".claude/skills/x")
         self.refused("git checkout feat", ".claude/skills/x")
 
+    def test_checkout_judges_every_remote_branch_of_the_name(self):
+        for ref in ("origin/feat+x", "origin/both", "fork/both", "origin/fix#1", "origin/a@b"):
+            self.git("update-ref", f"refs/remotes/{ref}", "main")
+        for name in ("feat+x", "both", "'fix#1'", "a@b"):
+            with self.subTest(name=name):
+                self.refused(f"git checkout {name}", ".claude/skills/x")
+                self.refused(f"git checkout -f {name}", ".claude/skills/x")
+        # One of two moves a protected path: which one git takes is up to its config.
+        self.git("update-ref", "refs/remotes/origin/both", "plain")
+        self.refused("git checkout both", ".claude/skills/x")
+        self.git("update-ref", "refs/remotes/fork/both", "plain")
+        self.git("update-ref", "refs/remotes/origin/feat+y", "plain")
+        for command in ("git checkout both", "git checkout feat+y", "git checkout 'feat*'",
+                        "git checkout nosuch+x", "git checkout -- feat+x"):
+            with self.subTest(command=command):
+                self.allowed(command)
+
     def test_an_up_to_date_rebase_writes_nothing(self):
         # lane is main's descendant here, and its own commit touches a protected path: git
         # reports the branch up to date and rewrites nothing.
