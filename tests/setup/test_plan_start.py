@@ -559,10 +559,10 @@ class Lane(LanesRepo):
             self.assertIsNone(self.posted(**change), change)
         self.assertTrue(self.starts())
         told = json.loads(self.read(self.record_file))
-        self.write(self.record_file, json.dumps({**told, "at": time.time() - 3600}))
+        self.write(self.record_file, json.dumps({**told, "at": time.time() - 3600}))  # wall clock
         self.assertIsNone(self.posted())  # the dialog stayed, and he clicked an hour later
         self.assertTrue(self.starts())
-        self.write(self.record_file, json.dumps({**told, "at": time.time() - 10}))
+        self.write(self.record_file, json.dumps({**told, "at": time.time() - 10}))  # wall clock
         self.assertIsNone(self.posted())  # or after a glance
         self.write(self.record_file, "{")
         self.assertIsNone(self.posted())
