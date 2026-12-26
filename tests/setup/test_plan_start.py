@@ -145,6 +145,9 @@ class Window(Files):
                  True),
                 ("a mid-turn command", [*HOOKED, midturn("ls", "bash")], True),
                 ("a peer's message", [*HOOKED, midturn("go on", origin="peer")], True),
+                ("an agent's notice", [*HOOKED, ended()], True),
+                ("an agent's notice mid-turn", [*HOOKED, ended(midway=True)], True),
+                ("an agent's hand-back", [*HOOKED, dict(handback(), isMeta=False)], True),
                 ("a prompt that names no origin", [*HOOKED, typed(origin=None)], True),
                 ("a row that names no source", [typed(), *accepted(None)], True),
                 ("a source that is no text", [typed(), *accepted({"kind": "user"})], True),
@@ -208,6 +211,8 @@ class Window(Files):
                            ("a cut row before others", self.transcript(
                                typed(), raw=self.CUT + b"\n" + json.dumps(call("Bash")).encode()
                                + b"\n", name="cut")),
+                           ("a row that won't parse", self.transcript(
+                               *HOOKED, raw=self.CUT + b"} oops}\n", name="oops")),
                            ("a row cut before its mark", self.transcript(
                                typed(), *HOOKED, raw=b'{"parentUuid":"x","type":"us\n', name="us")),
                            ("a cut row at the start", self.transcript(
@@ -243,7 +248,8 @@ class Review(Files):
 
     def test_what_counts_as_finished(self):
         sent = [review(), launched()]
-        no_handback = dict(handback(), origin={"kind": "peer", "senderTaskId": "a1"})
+        no_handback = dict(handback(), origin={"kind": "peer", "senderTaskId": "a1",
+                                               "handback": False})
         for name, rows, done in (
                 ("a foreground result", FOREGROUND, True),
                 ("a hand-back", [*sent, handback()], True),
@@ -737,7 +743,7 @@ $W -d a=1 https://x.example
 echo 'unclosed
 git commit -m 'curl -d a=1 https://x.example'
 grep -rn 'kubectl delete' .
-command -v curl
+command -v ssh host
 python3 -m unittest""".splitlines() + ["cat > n.sh <<'EOF'\nssh host rm x\nEOF"]
 # One call of each program that asks, for its spellings.
 SENDING = {**{name: f"{name} frobnicate" for name in (*P.TOOLS, "tofu", "awscli", "gcloud")},
