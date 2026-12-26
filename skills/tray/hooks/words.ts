@@ -30,7 +30,9 @@ export const TOOL = {
   description: 'The Tray: a list for the user, kept outside the chat, that survives restarts. A '
     + 'reply scrolls away; the Tray does not. As you learn it, before you write the reply, put there what they must still see later: a step only they can do (with what to '
     + 'paste or open), and what they will need again or that limits what they can do next (a '
-    + 'path, link, command, value, deadline). Unsure: add it. One thing per item; edit the item '
+    + 'path, link, command, value, deadline). Unsure whether they will need it later: add it. Only '
+    + 'what is for this session or outside any lane: never file or list what a different lane asks '
+    + 'them. One thing per item; edit the item '
     + 'you have rather than add a second. Then name it by id in the reply and do not repeat it. '
     + 'Not for progress, results or explanations. A tick is never an approval: ask for a push, '
     + 'merge, deploy, delete or spend in the chat. Never put a password, key or token there. You '
@@ -114,14 +116,12 @@ export function objections(v: Verdict): Map<string, string> {
   const why = new Map<string, string>()
   if (v.unfiled.length) why.set('unfiled',
     'Your reply lists things that wait on the user, and it will scroll away: '
-    + `${v.unfiled.map(x => quoted(x.slice(0, 120))).join('; ')}. Put each on the Tray, `
-    + 'or find the item it already has, with waits: true if you stop for it. Two things never go '
-    + 'there: ask a question in the question dialog, and a request to push, merge, deploy, delete '
-    + 'or spend stays in the chat, on the list.')
-  if (v.deaf.length) why.set('deaf',
-    `You say you wait on ${names(v.deaf.map(i => i.id))}, but not marked waits, so a tick would `
-    + 'not wake you. If you stop for it, edit it with waits: true. If not, leave it out: it '
-    + 'stays on the Tray anyway.')
+    + `${v.unfiled.map(x => quoted(x.slice(0, 120))).join('; ')}. First drop each that has no `
+    + 'place in your list: a different lane or tab asks it there, your reply asks it already, or '
+    + 'it is done. Put what is left on the Tray, or find the item it already has, with waits: true '
+    + 'if you stop for it. Two things never go there: a question you haven\'t asked yet goes in the '
+    + 'question dialog, and a request to push, merge, deploy, delete or spend stays in the chat, '
+    + 'on the list.')
   if (v.stale.length) why.set('stale',
     `The user has already ticked or answered ${names(v.stale)}, so there is nothing left there `
     + 'for them to do. Withdraw it, or if it has to be done again, edit its text to say what is '
@@ -138,4 +138,5 @@ export const sendBack = (why: Iterable<string>, isHidden: boolean) =>
   + (isHidden ? 'a list under Waiting on you: the id and what each asks, since the user can\'t see '
     + 'the Tray now.' : 'one line, ids only: Waiting on you: T7, T9.')
   + ' If your list also asks for an approval, end with that list again: each approval as it was, '
-  + 'and the items as one more entry. Do not repeat the rest of the reply.'
+  + 'and the items as one more entry. Do not repeat the rest of the reply. With nothing left to '
+  + 'list, one short line is enough.'

@@ -1244,7 +1244,7 @@ def lists_in_chat(world, check):
     check("a list in the reply is sent back once, and gets filed",
           len(s.requests) == 3 and "it will scroll away" in now, len(s.requests))
     check("an approval stays in chat",
-          "yes to push" not in now.split("it will scroll away")[1].split("Put each")[0])
+          "yes to push" not in now.split("it will scroll away")[1].split("First drop")[0])
     s.play("two", [say("Same.\n\n**Waiting on you:** T1")])
     time.sleep(1.5)
     check("ids only: passes", len(s.requests) == 4)
@@ -1269,37 +1269,26 @@ def says_it_waits(world, check):
     stops, some_day = s.file(kind="step", title="STOPS-HERE"), s.file(kind="step", title="SOME-DAY")
     need = lambda item: s.sql("select need from follow where item=?", item) == [(1,)]
     s.start().reads().play("hello")
-    before = len(s.requests)
-    s.script.replies = [[say("Waiting on you: T1")], [call(action="edit", id="T1", rev=1, waits=True)],
-                        [say("Waiting on you: T1")]]
-    s.type("go")
-    s.wait(lambda: need(stops), 20, "the mark")
-    time.sleep(2.5)
-    check("it names an item it didn't mark: sent back once, then marked",
-          len(s.requests) == before + 3 and "a tick would not wake you" in s.requests[-1].text)
+
+    def replies(prompt, text):
+        before = len(s.requests)
+        s.play(prompt, [say(text)])
+        time.sleep(2.5)
+        return len(s.requests) - before
+
+    n = replies("go", f"Waiting on you: T{stops}")
+    check("it names an item it didn't mark: that is marked, with no second reply",
+          n == 1 and need(stops), n)
     s.he("tick", stops)
     s.hears('"STOPS-HERE": Hayden ticked')
     check("and his tick wakes it", True)
-    third = s.file(kind="step", title="THIRD")
-    before = len(s.requests)
-    s.script.replies = [[say(f"Waiting on you: T{third}")],
-                        [say(f"Waiting on you:\n- T{third}\n- pick a name")], [say("ok")]]
-    s.type("two reasons")
-    s.wait(lambda: len(s.requests) == before + 3, 20, "both send-backs")
-    now = s.requests[-1].text.split("two reasons")[1]
-    check("sent back twice for two reasons, each said once",
-          now.count("a tick would not wake you") == 1 and now.count("it will scroll away") == 1, now)
-    time.sleep(1)
-    before = len(s.requests)
-    s.script.replies = [[say("Waiting on you: T2")]] * 2
-    s.type("again")
-    s.wait(lambda: need(some_day), 20, "the plugin's mark")
-    time.sleep(1)
-    check("it ignores that: the plugin marks the item itself, and lets it stop",
-          len(s.requests) == before + 2, len(s.requests) - before)
-    s.he("tick", some_day)
-    s.hears('"SOME-DAY": Hayden ticked')
-    check("so that tick wakes it too", True)
+    n = replies("later", f"Waiting on you: T{some_day}, no rush: it doesn't block me")
+    check("one it says it doesn't stop for: not marked, no second reply",
+          n == 1 and not need(some_day), n)
+    n = replies("lanes", "Waiting on you:\n- **lane-q (tab 16):** answer its two questions\n"
+                "- Shall I open a lane now, or straight to PR 3?")
+    check("a different lane's ask and a question: no second reply, and nothing filed",
+          n == 1 and s.sql("select count(*) from item") == [(2,)], n)
 
 
 @case
@@ -1325,9 +1314,14 @@ def names_what_cant_wake(world, check):
                   [say("Waiting on you: T1")])
     check("it waits on an item he has ticked already: sent back to reopen it", n == 3
           and "already ticked or answered T1" in s.requests[-1].text and s.state(again) == "open", n)
-    sent_back("and", [say(f"Waiting on you: T{theirs}")], [say("Lane q has it.")])
-    check("it waits on a lane's item: told that nothing there reaches it",
-          f"don't wait there: T{theirs}." in s.requests[-1].text)
+    n = sent_back("and", [say(f"Waiting on you: T{theirs}")])
+    check("the lead names a lane's item: no second reply", n == 1, n)
+    shut = s.file(kind="step", title="SHUT")
+    s.he("remove", shut)
+    s.play("hm", [say("ok")])
+    sent_back("then", [say(f"Waiting on you: T{shut}, no rush")], [say("Right, it is closed.")])
+    check("it waits on a closed one: told that nothing there reaches it",
+          f"don't wait there: T{shut}." in s.requests[-1].text)
     once = s.file(kind="step", title="DONE-ONCE", waits=True)
     s.he("tick", once)
     s.hears('"DONE-ONCE": Hayden ticked')

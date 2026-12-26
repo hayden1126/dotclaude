@@ -648,7 +648,7 @@ test('from his phone: every prompt brings the open items and asks to list them',
 })
 
 test('a reply that goes back asks for the items in words while he can\'t see the Tray', async ($, on) => {
-  const verdict = { reader: true, unfiled: ['run it'], deaf: [], stale: [], foreign: [] }
+  const verdict = { reader: true, unfiled: ['run it'], stale: [], foreign: [] }
   const seen = engine(on, { store: { reply: verdict } })
   on('classic.Stop', () => ({}))
   await start($)
@@ -657,12 +657,26 @@ test('a reply that goes back asks for the items in words while he can\'t see the
   await says(seen, { holder: true }, { pane: 'open' })
   const back = await stop()
   expect(back).toMatch(/ids only: Waiting on you: T7, T9\./)
-  expect(back).toMatch(/question in the question dialog/)
+  expect(back).toMatch(/First drop each[^.]*a different lane or tab asks it there/)
+  expect(back!.indexOf('drop each')).toBeLessThan(back!.indexOf('Put what is left on the Tray'))
+  expect(back).toMatch(/question you haven't asked yet goes in the question dialog/)
   expect(back).toMatch(/asks for an approval, end with that list again/)
   expect(back).toMatch(/push, merge, deploy, delete or spend stays in the chat/)
   await complete($, 'answer')
   await says(seen, { pane: 'strip' })
   expect(await stop()).toMatch(/what each asks/)
+})
+
+test('a list with nothing wrong ends the turn, and the store alone marks items', async ($, on) => {
+  const seen = engine(on, { store: { reply: { reader: true, unfiled: [], stale: [], foreign: [] } } })
+  on('classic.Stop', () => ({}))
+  await start($)
+  await says(seen, { holder: true }, { pane: 'open' })
+  const { block } = await ($ as any).classic.Stop({ stop_hook_active: false,
+    last_assistant_message: 'Waiting on you: T1' })
+  expect(block).toBeUndefined()
+  expect(seen.asked.filter(a => a.action === 'edit')).toEqual([])
+  expect(seen.asked.filter(a => a.action === 'reply').length).toBe(1)
 })
 
 // ---- a session that stopped

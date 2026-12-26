@@ -1,6 +1,8 @@
 // The check as each reply ends: what waits on Hayden belongs on the Tray, where a tick can reach
 // the session, and not in a list that scrolls away. The store program judges the list with the
-// stop check's own reader (hooks/stop_check.py), so the two agree on what counts as one.
+// stop check's own reader (hooks/stop_check.py), so the two agree on what counts as one. A second
+// reply costs the user more than a slip does, so what could be either way passes, and the store
+// program marks the items the session stops for by itself.
 import type { EngineInterface } from 'claude-code'
 import { call } from './delivery.ts'
 import { isHidden } from './pane.ts'
@@ -22,9 +24,6 @@ export async function sendBack($: EngineInterface, reply: string): Promise<strin
   })
   // The Tray is down, or a different session has it: then the list belongs in the reply.
   if (!verdict?.reader) return null
-  if (told.has('deaf'))  // it was told, and still stops there: make sure a tick wakes it
-    for (const { id, rev } of verdict.deaf)
-      await call($, { action: 'edit', id, rev, waits: true }).catch(err => debug($, 'mark', err))
   const why = [...words.objections(verdict)].filter(([k]) => !told.has(k))
   if (!why.length) return null
   for (const [k] of why) told.add(k)

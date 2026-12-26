@@ -794,12 +794,28 @@ def set_stopped(d: sqlite3.Connection, at: At, session: str, request: dict) -> d
     return {"ok": 1}
 
 
+# A question to him, which the reply asks by listing it: what the session should do or he wants, or one
+# that opens the entry. "Open the page and tell me: does it load?" is a step.
+QUESTION = re.compile(
+    r"\b(?:shall|should|can|may) (?:I|we)\b[^?]*\?|\b(?:do|would|did) you (?:want|like|prefer|mean)\b[^?]*\?"
+    r"|^[\W_]*(?:(?:answer|here|in this|this window|no rush|not urgent)\b[^.?:]{0,40}:[\W_]*)?"
+    r"(?:which|what|where|when|who|how|do|does|did|is|are|was|has|have|will|would|could)\b[^.?]*\?",
+    re.IGNORECASE)
+# "Try it and tell me if it works. If it does, do you want more?": a step comes first.
+STEP_FIRST = re.compile(r"\b(?:tell me|paste)\b[^?]*\.\s[^?]*\?", re.IGNORECASE)
+# "neither holds me up", "no rush": the session names the item and doesn't stop for it.
+HOLDS_NOTHING_UP = re.compile(
+    r"\b(?:neither|none|nothing|not|don't|doesn't|won't)\b[^.;:,]{0,30}\b(?:hold|block|stop|wait)(?:s|ing)?\b"
+    r"|\b(?:no (?:rush|hurry)|not urgent)\b", re.IGNORECASE)
+
+
 def waiting_entries(reply: str) -> list[str]:
     """The entries of a reply's last Waiting on you list that belong on the Tray: not `nothing`,
-    and no request for an approval, which stays in the chat. hooks/stop_check.py reads the list,
-    so the two never disagree on what one is.
-    limit: it knows an approval by its wording, most of them seen in real replies. One worded otherwise goes back
-    to Claude once, with a text that says approvals stay in the chat (words.ts, objections)."""
+    no request for an approval, which stays in the chat, and no question, which the reply asks.
+    hooks/stop_check.py reads the list, so the two never disagree on what one is.
+    limit: it goes by wording, most of it seen in real replies, and lets through what could be either:
+    a value asked for as a question is one. An approval worded otherwise goes back to Claude once,
+    with a text that says approvals stay in the chat (words.ts, objections)."""
     if HOOKS not in sys.path:
         sys.path.insert(0, HOOKS)
     import stop_check
@@ -815,32 +831,65 @@ def waiting_entries(reply: str) -> list[str]:
     # app", "Approve the app (T7)".
     return [entry for entry in stop_check.hayden_waits(reply)
             if re.search(r"^[\W_]*T[0-9]+\b|\(T[0-9]+\)[\W_]*$", entry)
-            or re.search(r"[^\W_]", entry) and not drop.search(entry)]
+            or re.search(r"[^\W_]", entry) and not drop.search(entry)
+            and (STEP_FIRST.search(entry) or not QUESTION.search(entry))]
+
+
+def other_lanes(at: At) -> list[str]:
+    """What the sessions beside this one are called: the repo's lanes and the lead."""
+    try:
+        lib = lanelib()
+        names = [lane["id"] for lane in lib.Repo(os.path.dirname(at.common), at.common).lanes()]
+    except Exception:  # whatever is wrong with the records, a tab's number still tells one
+        names = []
+    return [name for name in ("lead", *names) if name != lane_name(at.scope)]
+
+
+def is_elsewhere(entry: str, lanes: list[str]) -> bool:
+    """Whether an entry only points at what a different lane or tab asks him: it opens with that lane or
+    with `Tab 9 (name)`, or says that it is in one of those. He sees it there, so this session
+    neither files nor repeats it. One that wants him to act or answer in this window is its own.
+    limit: by wording. `Tab 1 or 2: run it` names no lane, so it counts as a step of this session's."""
+    if re.search(r"\b(?:this window|here|tell me)\b", entry, re.IGNORECASE):
+        return False
+    name = "|".join(map(re.escape, lanes))
+    tab = r"tabs? [0-9]+[\W_]*\([\W_]*[a-z]"
+    label = r"[\w.-]+[\W_]*\((?:tab [0-9]+|its own window)\b"
+    return bool(re.search(
+        rf"^[\W_]*(?:(?:in )?(?:the )?(?:lane )?[`*]*(?:{name})(?:'s?\b|[\W_]*[:(])|{tab}|{label})"
+        rf"|\b(?:in|at) (?:{tab}|(?:the )?(?:lane )?[`*]*(?:{name})[`*]*(?:'s)? (?:window|tab)\b)",
+        entry, re.IGNORECASE))
 
 
 def judge(d: sqlite3.Connection, at: At, session: str, entries: list[str]) -> dict:
-    """What is wrong with a reply's list. unfiled: entries with no item. deaf: items it stops for
-    whose tick wouldn't wake it. stale: ones he has ticked or answered already, with nothing on its
-    way that would wake it. foreign: ones that are no open item of this lane, so it would wait there
-    for nothing. One he has just taken off the Tray is neither if that is on its way to wake it."""
+    """What is wrong with a reply's list. unfiled: entries with no item, and none of a different lane's
+    asks. stale: items he has ticked or answered already, with nothing on its way that would wake the
+    session. foreign: ones that are no open item of this lane, so it would wait there for nothing; the
+    lead may name its lanes'. One he has just taken off the Tray is neither if that is on its way to
+    wake it. An item it stops for is marked so here, or a tick wouldn't wake it.
+    deaf is always empty: a session from before this marked them itself, and still reads the key."""
     out = {"reader": True, "unfiled": [], "deaf": [], "stale": [], "foreign": []}
     if not entries:  # reader says nothing here: the store wasn't asked
         return out
     if not take(d, at.scope, session):
         return {**out, "reader": False}
-    mine = {item["id"]: item for item in open_items(d, at, own=True)}
+    named = {entry: [int(n) for n in re.findall(r"\bT([0-9]{1,18})\b", entry)] for entry in entries}
+    if unfiled := [entry for entry in entries if not re.search(r"\bT[0-9]+\b", entry)]:
+        lanes = other_lanes(at)
+        out["unfiled"] = [entry for entry in unfiled if not is_elsewhere(entry, lanes)]
+    d.executemany("update follow set need=1 where item=? and scope=?",
+                  [(number, at.scope) for entry, numbers in named.items() for number in numbers
+                   if not HOLDS_NOTHING_UP.search(entry)])
+    # A closed one of a lane's is no more use to the lead than to the lane.
+    known = {item["id"]: item for item in open_items(d, at, own=False)}
     waking = {w.item for w in waits_for(d, at.scope) if w.how == "wake"}
-    out["unfiled"] = [entry for entry in entries if not re.search(r"\bT[0-9]+\b", entry)]
-    for number in dict.fromkeys(int(n) for entry in entries
-                                for n in re.findall(r"\bT([0-9]{1,18})\b", entry)):
-        item = mine.get(number)
-        if item is None:
-            if number not in waking:
-                out["foreign"].append(number)
+    for number in dict.fromkeys(n for numbers in named.values() for n in numbers):
+        item = known.get(number)
+        if number in waking or item and item["scope"] != lane_name(at.scope):
             continue
-        if not item["waits"]:
-            out["deaf"].append({"id": number, "rev": item["rev"]})
-        if item["state"] != "open" and number not in waking:
+        if item is None:
+            out["foreign"].append(number)
+        elif item["state"] != "open":
             out["stale"].append(number)
     return out
 

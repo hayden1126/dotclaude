@@ -952,9 +952,89 @@ class Replies(Store):
     def reply(self, text, **who):
         return self.op("reply", text=text, **who)
 
-    def assertJudged(self, text, **want):
-        self.assertEqual(self.reply(text), {"reader": True, "unfiled": [], "deaf": [], "stale": [],
+    def assertJudged(self, text, lane="x", **want):
+        self.assertEqual(self.reply(text, lane=lane), {"reader": True, "unfiled": [], "deaf": [], "stale": [],
                                             "foreign": [], **want})
+
+    def waits_for(self, item):
+        return self.d.execute("select need from follow where item=?", (item,)).fetchone()[0] == 1
+
+    def test_what_went_back_on_the_first_day(self):
+        """2026-12-26: three replies went back, and each time he got something worse."""
+        with mock.patch.object(traystore, "other_lanes", lambda at: ["settings-rules"]):
+            self.assertJudged("Waiting on you:\n- **settings-rules (tab 16):** answer its two questions; "
+                              "its plan comes after that.", lane="main")
+        first, second = self.file(lane="main"), self.file(lane="main")
+        self.assertJudged(f"Waiting on you:\n- T{first} and T{second} on your Tray; neither holds me up.\n"
+                          "- May I close lane false-alarms with `lane done false-alarms --abandon`?",
+                          lane="main")
+        self.assertFalse(self.waits_for(first) or self.waits_for(second))
+        self.assertJudged("Waiting on you:\n- Shall I open a lane now for that small PR, with PR 3 after "
+                          "it? Or straight to PR 3?", lane="main")
+
+    def test_what_a_different_lane_asks_is_neither_filed_nor_repeated(self):
+        lanes = ["shop", "docs-2"]
+        with mock.patch.object(traystore, "other_lanes", lambda at: ["lead", *lanes]):
+            for entry in ("Shop: choose **Yes** on the prompt.", "**docs-2:** pick the fix.",
+                          "`shop`: choose the fix.", "Lane shop: choose the fix.",
+                          "Tab 9 (shop): try the page from your phone.",
+                          "**Tab 4 (gone-lane):** answer its question or press Esc.",
+                          "Tab 5 (`gone-lane`): answer it so it can start building.",
+                          "**gone-lane (tab 15 when I last checked):** choose the fix.",
+                          "Answer the permission prompt in tab 11 (gone-lane): it's stopped until you do.",
+                          "Look at tab 11 (shop) and answer what it's asking.",
+                          "In shop's window: accept its plan.", "In the lead's window: pick the order.",
+                          "The question in lane docs-2's window."):
+                with self.subTest(entry=entry):
+                    self.assertJudged(f"Waiting on you:\n- {entry}")
+            for entry in ("Tab 1, 8 or 9: run `apply.py`.", "Shopping list: paste it here.", "Shop page: check it on your phone.",
+                          "docs-20: paste the log.", "Run the page's test and tell `shop` what it shows.",
+                          "Paste the block in tab 3 here.", "Try the shop on your phone.",
+                          "After the restart, type `back` in tab 1 (this window).",
+                          "Tell me whether the block in tab 3 (`Ctrl-b 3`) is orange.",
+                          "In a new tab, run `apply.py`.", "Run `apply.py` in tab 3."):
+                with self.subTest(entry=entry):
+                    self.assertJudged(f"Waiting on you:\n- {entry}", unfiled=[entry])
+
+    def test_a_question_the_reply_asks_is_left_alone(self):
+        for entry in ("Should I plan for a font without icons?", "Which of the two names do you want?",
+                      "**Answer here, no rush:** should I open a small lane for it?",
+                      "Do you want the one-key version, or is this enough? (this window)",
+                      "Here: what time should I have the lanes ready?", "What port is it on?",
+                      "Not urgent, answer in this window: which look is better?"):
+            with self.subTest(entry=entry):
+                self.assertJudged(f"Waiting on you:\n- {entry}")
+
+    def test_an_item_it_stops_for_is_marked_with_no_second_reply(self):
+        for reply in ("Waiting on you: T{}", "Waiting on you:\n- T{}: run it, then tell me",
+                      "Waiting on you:\n- Run it (T{})."):
+            with self.subTest(reply=reply):
+                item = self.file()
+                self.assertJudged(reply.format(item))
+                self.assertTrue(self.waits_for(item))
+                self.assertEqual(self.rev(item), 1)  # or his next click would be refused
+                self.him("tick", item)
+                self.assertEqual(self.pending()["how"], "wake")
+                self.confirm()
+
+    def test_one_it_says_it_does_not_stop_for_is_not_marked(self):
+        for words in ("no rush", "not urgent", "doesn't block me", "neither of them stops me",
+                      "nothing waits for it"):
+            with self.subTest(words=words):
+                item = self.file()
+                self.assertJudged(f"Waiting on you: T{item}, {words}")
+                self.assertFalse(self.waits_for(item))
+        for words in ("I can't go on, it blocks me", "not done yet: the build waits for it"):
+            with self.subTest(words=words):
+                item = self.file()
+                self.assertJudged(f"Waiting on you: T{item}, {words}")
+                self.assertTrue(self.waits_for(item))
+
+    def test_a_tick_before_the_mark_still_wakes_it(self):
+        self.him("tick", self.plain)
+        self.assertEqual(self.pending()["how"], "soon")
+        self.assertJudged(f"Waiting on you: T{self.plain}")
+        self.assertEqual(self.pending()["how"], "wake")
 
     def test_a_list_of_things_that_wait(self):
         self.assertJudged("Done.\n\n**Waiting on you:**\n- run 012.sql\n- your yes to push x\n"
@@ -962,8 +1042,7 @@ class Replies(Store):
 
     def test_an_item_named_must_wake_and_still_be_open(self):
         self.assertJudged(f"Waiting on you: T{self.waits}")
-        self.assertJudged(f"Waiting on you: T{self.plain}, T{self.waits}, T{self.plain}",
-                          deaf=[{"id": self.plain, "rev": 1}])
+        self.assertJudged(f"Waiting on you: T{self.plain}, T{self.waits}, T{self.plain}")
         self.him("tick", self.waits)
         self.assertJudged(f"Waiting on you: T{self.waits}")  # the wake is on its way
         self.confirm()
@@ -976,13 +1055,16 @@ class Replies(Store):
         self.assertJudged(f"Waiting on you: T{self.waits}")  # the wake is on its way
         self.confirm()
         self.assertJudged(f"Waiting on you: T{self.waits}", foreign=[self.waits])
-        self.him("remove", self.plain)  # which doesn't wake it
-        self.assertJudged(f"Waiting on you: T{self.plain}", foreign=[self.plain])
+        self.him("remove", self.plain)  # which wouldn't wake it if it didn't stop for it
+        self.assertJudged(f"Waiting on you: T{self.plain}, no rush", foreign=[self.plain])
+        self.assertJudged(f"Waiting on you: T{self.plain}")
 
     def test_items_nothing_reaches_it_from(self):
         theirs, shut = self.file(lane="y"), self.file()
         self.op("withdraw", id=shut, rev=1, reason="done")
         self.assertJudged(f"Waiting on you: T{theirs}, T{shut}", foreign=[theirs, shut])
+        self.assertJudged(f"Waiting on you: T{theirs}, T{shut}", lane="main", foreign=[shut])
+        self.assertFalse(self.waits_for(theirs))
 
     def test_approvals_and_nothing_are_left_alone(self):
         for entry in ("nothing", "None.", "n/a", "your approval of T1", "your OK to delete it",
@@ -1003,7 +1085,9 @@ class Replies(Store):
         for entry in (f"T{self.plain}: approve the consent screen",
                       f"**Approve** the consent screen (T{self.plain})."):
             with self.subTest(entry=entry):
-                self.assertJudged(f"Waiting on you:\n- {entry}", deaf=[{"id": self.plain, "rev": 1}])
+                self.d.execute("update follow set need=0")
+                self.assertJudged(f"Waiting on you:\n- {entry}")
+                self.assertTrue(self.waits_for(self.plain))
 
     def test_an_approval_asked_in_other_words_stays_in_the_chat(self):
         for entry in ("Yes or no in this window to pushing `fix/axis` and opening a draft PR.",
@@ -1028,7 +1112,8 @@ class Replies(Store):
                       "Tell me whether the page looks OK on the phone.",
                       "Tell me whether the page looks OK to you.",
                       "Run setup.sh and say ok when it finishes.",
-                      "Should I plan for a font without icons?", "Tell me which port can I use.",
+                      "Tell me which port can I use.",
+                      "Try it and tell me if it attaches. If it does, do you want the one-key version?",
                       "Run the installer and say yes to its first prompt.",
                       "Open the page and tell me yes or no: does the chart show?"):
             with self.subTest(entry=entry):
@@ -1390,6 +1475,8 @@ class Identity(_fixture.LanesRepo):
         at = traystore.At(f"{self.key}/main", "", self.common)
         chart, table = self.lane_path("chart"), self.lane_path("table")
         self.assertEqual(traypane.folders_of(at), {"chart": chart, "table": table})
+        self.assertEqual(traystore.other_lanes(at), ["chart", "table"])
+        self.assertEqual(traystore.other_lanes(at._replace(scope=f"{at.key}/table")), ["lead", "chart"])
         elsewhere = os.path.join(self.tmp, "elsewhere")
         os.mkdir(elsewhere)
         with open(os.path.join(self.common, "lanes/table/lane.json"), "w") as f:
