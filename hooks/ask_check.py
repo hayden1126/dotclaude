@@ -6,7 +6,8 @@ It reaches the model as "PreToolUse:AskUserQuestion hook error: <reason>", and t
 in the same turn (probed on 2.1.304 in default and plan mode).
 
 The window is the transcript since the latest of: the last typed prompt, the last answered ask,
-the last approved plan. An ask is risky when any of these holds:
+the last plan Hayden approved (one a hook started showed him nothing, so it ends no window). An
+ask is risky when any of these holds:
   report  a subagent's report is in the window (a completed foreground Agent/Task result, an
           agent's task notification, a hand-back) with at most one Read, Grep, Glob or Bash
           call after the newest one: its claims would reach the user unchecked;
@@ -61,7 +62,8 @@ CHECKLIST = (
 )
 CHECKS = {"Read", "Grep", "Glob", "Bash"}
 REPORTERS = {"Agent", "Task"}
-ANSWERS = {"AskUserQuestion", "ExitPlanMode"}  # a result that isn't an error is the user's
+# A result that isn't an error is the user's; a plan's only when plan_was_haydens says so.
+ANSWERS = {"AskUserQuestion", "ExitPlanMode"}
 TICK = re.compile(r"`([^`\n]{2,60})`")
 TICKS_MAX = 3
 # Narrow on purpose: replayed over 2,516 past asks this list held back 10.0% of them, mostly real
@@ -184,6 +186,13 @@ def result_text(b: dict) -> str:
     return c if isinstance(c, str) else ""
 
 
+def plan_was_haydens(e: dict) -> bool:
+    """lanelib.plan_was_haydens, copied: the window must hold when lanelib can't be imported."""
+    decided = e.get("permissionDecision")
+    return decided is None or (isinstance(decided, dict)
+                               and str(decided.get("source")).startswith("user"))
+
+
 def window(path: str) -> dict:
     """What the window holds: denied (this hook already denied in it), report (a report is in
     it) and checks (Read, Grep, Glob or Bash calls after the newest report)."""
@@ -208,7 +217,8 @@ def window(path: str) -> dict:
             if b.get("type") != "tool_result":
                 continue
             name = names.get(b.get("tool_use_id"))
-            if name in ANSWERS and not b.get("is_error"):
+            if name in ANSWERS and not b.get("is_error") and (
+                    name != "ExitPlanMode" or plan_was_haydens(e)):
                 state = {"denied": False, "report": False, "checks": 0}
             elif name == "AskUserQuestion" and b.get("is_error") and MARKER in result_text(b):
                 state["denied"] = True
