@@ -730,6 +730,16 @@ def resume_text(status_rel: str, in_lane: bool, approved: bool) -> str:
             else f"Read STATUS.md (and PLAN.md if present), then {step}.")
 
 
+# How the prompts `lane open` (open_prompt) and a /pass in a lane (resume_text) type begin. The
+# transcript marks them typed, as it does Hayden's own.
+LAUNCH_OPENINGS = ("Read your lane record ", "You are lane `")
+# The prompts that tools type into a lane, by how each begins: those, and the line a compact pass
+# types first. One Hayden typed himself reads the same, so it counts as a tool's.
+# limit: a /pass outside a lane types another (resume_text), and `lane open --prompt` any text;
+# add the first here if plans ever start without a click outside lanes.
+MACHINE_PROMPTS = (*LAUNCH_OPENINGS, "/compact ")
+
+
 def launch_prompts(lane: dict) -> set[str]:
     """Every prompt a lane's session is launched with when nobody chose one: `lane open`'s, and a
     /pass's that respawns a new session, approved or not. A /pass that compacts keeps its
@@ -3063,6 +3073,17 @@ def waits_on_hayden(text: str) -> bool:
                for line in unquote_heads(text.split("\n"), HAYDEN_WAIT))
 
 
+def plan_was_haydens(rec: dict) -> bool:
+    """Whether an accepted plan's record (ExitPlanMode's result) holds Hayden's own accept, not a
+    hook's or a rule's: Claude Code words the result "User has approved your plan" either way,
+    and only permissionDecision.source tells (`user_temporary` for his click, `hook` for a
+    hook's, 2026-12-26). A record with no permissionDecision, as older versions wrote it, is
+    his; one that names no source is not."""
+    decided = rec.get("permissionDecision")
+    return decided is None or (isinstance(decided, dict)
+                               and str(decided.get("source")).startswith("user"))
+
+
 def turn_kind(rec) -> tuple[bool, str | None]:
     """(whether the transcript record starts a turn, its origin kind or None). A turn is any input
     (Hayden's pick, 2026-11-16): a main-chain user record, or a queued_command attachment (a
@@ -3071,7 +3092,8 @@ def turn_kind(rec) -> tuple[bool, str | None]:
     feedback, a reminder), and a tool's result (one may carry an image beside it), except
     Hayden's answer to a question dialog, his approval of a plan (ExitPlanMode's result, which
     holds the plan; not an agent's, `isAgent`) or his refusal of a tool call, which are his
-    input. An input of a shape not
+    input. A plan that started without his click (plan_was_haydens) is a turn too, of kind
+    "plan-start": he gave nothing, but the work began there. An input of a shape not
     seen yet counts."""
     if not isinstance(rec, dict) or rec.get("isSidechain"):
         return False, None
@@ -3092,7 +3114,7 @@ def turn_kind(rec) -> tuple[bool, str | None]:
             if isinstance(result, dict) and "answers" in result:
                 return True, "answer"
             if isinstance(result, dict) and "plan" in result and result.get("isAgent") is not True:
-                return True, "approval"
+                return True, "approval" if plan_was_haydens(rec) else "plan-start"
             if rec.get("toolDenialKind") == "user-rejected":
                 return True, "refusal"
             return False, None
@@ -3145,60 +3167,92 @@ def turn_text(rec) -> str | None:
     return "\n".join(texts) if texts else None
 
 
-def read_transcript(path: str, since: float | None = None) -> Transcript:
-    """The newest turn (turn_kind) in the transcript at path, and the newest reply (reply_text)
-    that waits on Hayden, newest by stamp, not by line: the wall clock steps. Any such reply
-    counts, not only the last: a turn can go on past a Waiting on you list (a Stop hook's
-    block) with a reply that drops it, and his question is still open. `done` weighs both
-    against the record's last write (Hayden's pick, 2026-11-16, after review round 4). No file is Transcript(None,
-    None): Claude Code writes none before a session's first input. The whole file is read,
-    streamed (0.3 s for a 129 MB transcript, 2026-11-16). Raises TurnUnread when a turn's or a
-    reply's time can't be told: a line that may be one won't parse, one has no readable
-    timestamp, the path is no regular file, or a read fails. Opened without following a link or
+def transcript_records(path: str, wanted):
+    """Yield (line number, record) for each line of the transcript at path that wanted(line)
+    keeps, streamed; nothing when there is no file. Raises TurnUnread when a kept line won't
+    parse, the path is no regular file, or a read fails. Opened without following a link or
     waiting on a FIFO, as read_head is."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
-        return Transcript(None, None)
+        return
     except OSError as e:
         raise TurnUnread(f"can't be opened ({e.strerror or e})")
-    turn = waits = first = began = None
-    turns = after = 0
     try:
         with os.fdopen(fd, "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 raise TurnUnread("is no regular file")
             for n, line in enumerate(f, 1):
-                if not (any(b in line for b in TURN_BYTES) or (
-                        b'"assistant"' in line and REPLY_BYTES.search(line))):
+                if not wanted(line):
                     continue
                 try:
                     rec = json.loads(line)
                 except (ValueError, RecursionError):
                     raise TurnUnread(f"line {n} won't parse, and it may be a turn or a reply")
-                is_turn, kind = turn_kind(rec)
-                text = None if is_turn else reply_text(rec)
-                if not is_turn and text is None:
-                    continue
-                when = parse_iso(rec.get("timestamp"))
-                if when is None:
-                    raise TurnUnread(f"line {n} is a {'turn' if is_turn else 'reply'}, but its "
-                                     "timestamp can't tell when")
-                if is_turn:
-                    turns += 1
-                    if since is not None and when > since:
-                        after += 1
-                    if turns == 1:
-                        first = turn_text(rec)
-                    if began is None or when < began:
-                        began = when
-                    if turn is None or when > turn[0]:
-                        turn = (when, kind)
-                elif HAYDEN_WAIT.search(text) and waits_on_hayden(text) and (waits is None or when > waits):
-                    waits = when
+                yield n, rec
     except OSError as e:
         raise TurnUnread(f"can't be read ({e.strerror or e})")
+
+
+def may_be_turn(line: bytes) -> bool:
+    return any(b in line for b in TURN_BYTES)
+
+
+def read_transcript(path: str, since: float | None = None) -> Transcript:
+    """The newest turn (turn_kind) in the transcript at path, and the newest reply (reply_text)
+    that waits on Hayden, newest by stamp, not by line: the wall clock steps. Any such reply
+    counts, not only the last: a turn can go on past a Waiting on you list (a Stop hook's
+    block) with a reply that drops it, and his question is still open. `done` weighs both
+    against the record's last write (Hayden's pick, 2026-11-16, after review round 4). No file is
+    Transcript(None, None): Claude Code writes none before a session's first input. The whole
+    file is read,
+    streamed (0.3 s for a 129 MB transcript, 2026-11-16). Raises TurnUnread when a turn's or a
+    reply's time can't be told: transcript_records can't read it, or one has no readable
+    timestamp."""
+    turn = waits = first = began = None
+    turns = after = 0
+    for n, rec in transcript_records(path, lambda line: may_be_turn(line) or (
+            b'"assistant"' in line and REPLY_BYTES.search(line))):
+        is_turn, kind = turn_kind(rec)
+        text = None if is_turn else reply_text(rec)
+        if not is_turn and text is None:
+            continue
+        when = parse_iso(rec.get("timestamp"))
+        if when is None:
+            raise TurnUnread(f"line {n} is a {'turn' if is_turn else 'reply'}, but its "
+                             "timestamp can't tell when")
+        if is_turn:
+            turns += 1
+            if since is not None and when > since:
+                after += 1
+            if turns == 1:
+                first = turn_text(rec)
+            if began is None or when < began:
+                began = when
+            if turn is None or when > turn[0]:
+                turn = (when, kind)
+        elif HAYDEN_WAIT.search(text) and waits_on_hayden(text) and (waits is None or when > waits):
+            waits = when
     return Transcript(turn, waits, turns, first, began, after)
+
+
+def plan_unclicked(path: str) -> bool:
+    """Whether the newest accepted plan in the transcript at path started without Hayden's click
+    and he has given no input of his own since: a prompt he typed (not one a tool typed,
+    MACHINE_PROMPTS) or a dialog he answered. A slash or ! command and a refused call say
+    nothing about the plan, so they don't count. By file order, since the wall clock steps.
+    False with no file; raises TurnUnread as transcript_records does."""
+    unclicked = False
+    for _, rec in transcript_records(path, may_be_turn):
+        is_turn, kind = turn_kind(rec)
+        if not is_turn:
+            continue
+        if kind == "plan-start":
+            unclicked = True
+        elif kind in ("approval", "answer") or kind == "human" and not (
+                turn_text(rec) or "").lstrip().startswith(MACHINE_PROMPTS):
+            unclicked = False
+    return unclicked
 
 
 def last_turn(path: str) -> tuple[float, str | None] | None:

@@ -200,6 +200,7 @@ TURN_WORDS = {"human": "Hayden's prompt", "peer": "a message from another sessio
               "answer": "Hayden's answer to a question dialog",
               "refusal": "Hayden's refusal of a tool call",
               "approval": "Hayden's approval of a plan",
+              "plan-start": "a plan that started without Hayden's click",
               None: "an input with no origin: a ! or slash command, or an interrupt"}
 # The end of a turn_gate refusal no message to the lane can clear.
 HAYDEN_ONLY = ("No message to the lane clears this: the lead asks Hayden, and `--abandon` closes "
