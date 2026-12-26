@@ -72,6 +72,14 @@ class Drawn(unittest.TestCase):
             self.draw()
         return acts
 
+    def take(self, acts):
+        """The store takes what a key asked for."""
+        for kind, *what in acts:
+            if kind == "item":
+                self.view.saved(*what[:2])
+        self.draw()
+        return acts
+
     def type(self, text):
         for c in text:
             self.view.on(Text(c))
@@ -386,10 +394,10 @@ class Keys(Drawn):
         self.assertIn(("open", 1), self.view.opened)
         self.press("left", "left")
         self.assertNotIn(("open", 1), self.view.opened)
-        self.assertEqual(self.press(" "), [("item", "tick", 1, 1)])
+        self.assertEqual(self.take(self.press(" ")), [("item", "tick", 1, 1)])
         self.assertEqual(self.view.selected, ("open", 2))
         self.assertEqual(self.press("c"), [])  # it has nothing to copy
-        self.assertEqual(self.press("x"), [("item", "remove", 2, 1)])
+        self.assertEqual(self.take(self.press("x")), [("item", "remove", 2, 1)])
         self.assertEqual(self.view.selected, ("open", 3))
         self.assertEqual(self.press(" "), [])  # a note
         self.press("esc")
@@ -401,13 +409,86 @@ class Keys(Drawn):
             with self.subTest(key=key):
                 self.draw(shown)
                 self.press("esc", "down")
-                self.assertEqual(self.press(key), [("item", do, 1, 1)])
+                self.assertEqual(self.take(self.press(key)), [("item", do, 1, 1)])
                 for _ in range(20):  # over 2 seconds, also with the item gone from the screen
                     self.time += 0.1 - 1
                     self.assertEqual(self.press(key), [])
                 self.time += trayview.STILL
-                self.assertEqual(self.press(key), [("item", do, 2, 1)])
+                self.assertEqual(self.take(self.press(key)), [("item", do, 2, 1)])
                 self.time += trayview.STILL
+
+    def test_a_second_try_after_a_refusal_is_for_the_same_item(self):
+        self.draw(board(item(1), item(2)))
+        for key, do in ((" ", "tick"), ("x", "remove")):
+            self.press("esc", "down")
+            self.assertEqual(self.press(key), [("item", do, 1, 1)])
+            self.view.said(1, "Not saved, try again")
+            self.assertEqual(self.press(key), [])  # too soon after that for him to have read it
+            self.assertEqual(self.press(key), [("item", do, 1, 1)])
+            self.view.said(1, "Not saved, try again")
+            self.time += 1
+
+    def test_a_key_pressed_twice_while_the_store_is_slow_acts_on_one_item(self):
+        self.draw(board(item(1), item(2)))
+        self.press("down")
+        acts = self.view.on(Text("x"))
+        self.time += 1.5  # the second x waits in the terminal meanwhile
+        self.view.saved(*acts[0][1:3])
+        self.assertEqual(self.view.on(Text("x")), [])
+
+    def test_a_field_opens_whatever_he_did_just_before(self):
+        """With none, the words he goes on with would be keys."""
+        self.draw(board(item(1, "Old"), item(2)))
+        self.press("down", "down")
+        self.take(self.view.on(Text(" ")))
+        self.time -= 1
+        self.assertEqual(self.view.on(Text("a")), [])
+        self.assertEqual(self.view.field, 1)
+        self.press("esc")
+        self.draw(board(item(1, "New", rev=2), item(2, state="ticked", rev=2)))
+        self.time -= 1
+        self.view.on(Text("arun"))
+        self.assertEqual((self.view.field, self.view.drafts[1]), (1, "run"))
+        self.draw()
+        self.assertEqual(self.press("enter"), [])  # he hasn't read the new words
+        self.assertIn("changed while you wrote", "\n".join(self.text))
+
+    def test_words_that_come_in_pieces_are_no_keys(self):
+        self.draw(board(item(1), item(2)))
+        self.press("down")
+        for text in ("fi", "x", " ", "u"):
+            self.assertEqual(self.view.on(Text(text)), [], text)
+            self.time += 0.1
+        self.time += trayview.STILL
+        self.assertEqual(self.view.on(Text(" ")), [("item", "tick", 1, 1)])
+
+    def test_u_held_or_pressed_twice_takes_back_one(self):
+        self.draw(board(item(1), item(2, state="ticked"), item(3, state="ticked")))
+        self.press("down")
+        self.assertEqual(self.take(self.view.on(Text("u"))), [("item", "untick", 3, 1)])
+        self.time -= 1
+        self.draw(board(item(1), item(2, state="ticked"), item(3, rev=2)))
+        self.time -= 1
+        for _ in range(10):
+            self.assertEqual(self.view.on(Text("u")), [])
+            self.time += 0.1
+        self.time += trayview.STILL
+        self.assertEqual(self.view.on(Text("u")), [("item", "untick", 2, 1)])
+
+    def test_u_as_the_last_one_is_closed_takes_back_no_other(self):
+        for before, after, want in (
+                (board(item(1), item(2, state="ticked"), item(3, state="ticked")),
+                 board(item(1), item(2, state="ticked")), 2),
+                (board(lanes={"a": [item(1), item(2, state="ticked"), item(3, state="ticked")]}),
+                 board(lanes={"a": [item(1), item(2, state="ticked")]}), 2)):
+            self.draw(before)
+            self.press("esc", "tab")
+            self.draw(after)
+            self.time -= 0.9
+            self.assertEqual(self.view.on(Text("u")), [])
+            self.time += trayview.STILL
+            self.assertEqual(self.view.on(Text("u")), [("item", "untick", want, 1)])
+            self.time += 1
 
     def test_u_takes_the_last_one_back_or_the_one_he_is_on(self):
         self.draw(board(item(1), item(2, state="ticked"), item(3, state="ticked"),
@@ -464,6 +545,11 @@ class Keys(Drawn):
         self.assertEqual(self.view.field, 1)
         self.press("esc")
         self.assertEqual(self.view.on(Text("xx")), [])
+
+    def test_the_last_row_names_no_key_for_what_is_only_under_the_pointer(self):
+        self.draw(board(item(1, "Run it")))
+        self.view.on(Mouse("move", *self.find("Run it")))
+        self.assertIn("↑↓ move · Tab box", self.draw())
 
     def test_h_with_nothing_closed_does_nothing(self):
         self.draw(board(item(1)))
@@ -581,10 +667,50 @@ class Typing(Drawn):
         self.assertNotIn("not sent", self.draw(board(item(1, rev=2))))
         self.press("a")
         self.type("kept")
+        self.view.missed.add(1)  # the store was locked, say
         self.press("esc")
-        self.assertIn("✎ kept", self.draw(board(item(1, rev=2))))  # the store was locked, say
+        self.assertIn("✎ kept", self.draw(board(item(1, rev=2))))
+        self.view.missed.discard(1)
+        self.view.keep(1, "missed")
+        self.view.missed.add(1)
+        self.draw(board())  # with the item gone there is nothing to try again
+        self.assertEqual(self.view.missed, set())
+        self.view.keep(1, "kept")
         self.draw(board(item(1, rev=2, draft="kept")))
         self.assertIn("✎ from elsewhere", self.draw(board(item(1, rev=2, draft="from elsewhere"))))
+
+    def test_he_goes_on_with_a_text_in_a_different_tray(self):
+        """A lane's items are on the lead's Tray too, and the field here is still open."""
+        for more, state, message in (("abc and more", "open", False), ("", "answered", True)):
+            with self.subTest(state=state):
+                self.view.field, self.view.drafts = None, {}
+                self.draw(board(item(1)))
+                self.press("esc", "down", "a")
+                self.type("abc")
+                self.view.on(Key("blur"))
+                self.draw(board(item(1, draft="abc")))
+                text = self.draw(board(item(1, state=state, draft=more, rev=2)))
+                self.assertEqual(self.view.unsaved(), {})
+                self.assertEqual("closed while you wrote" in text, message)
+                self.assertNotIn("Your words are kept", " ".join(text.split()))
+                self.view.on(Key("focus"))
+                if state == "open":
+                    self.assertEqual(self.view.on(Text("!")), [("draft", 1, "abc and more!")])
+                else:
+                    self.assertEqual(self.view.on(Text("m")), [("small",)])
+
+    def test_words_kept_before_stay_when_the_item_goes_before_he_types(self):
+        self.draw(board(item(1, draft="before")))
+        self.press("down", "a")
+        self.draw(board())
+        self.assertEqual(self.view.on(Text("!")), [("draft", 1, "before!")])
+
+    def test_what_he_typed_stays_until_the_store_is_read_again(self):
+        self.draw(board(item(1)))
+        self.press("down", "a")
+        self.type("abc")
+        self.press("esc")
+        self.assertIn("✎ abc", self.draw())
 
     def test_editing_in_the_middle(self):
         self.draw(board(item(1)))
@@ -622,20 +748,22 @@ class Typing(Drawn):
         self.draw(board(item(1, "Old words")))
         self.press("down", "a")
         self.type("ok")
-        self.draw(board(item(1, "New words", rev=2)))
-        self.assertEqual(self.press("enter"), [])
-        self.assertIn("changed while you wrote", "\n".join(self.text))
+        self.draw(board(item(1, "New words", rev=2, draft="ok")))
+        for _ in range(20):  # held down, or pressed twice
+            self.assertEqual(self.view.on(Key("enter")), [])
+            self.time += 0.1
+        self.assertIn("changed while you wrote", self.draw())
         self.assertEqual(self.press("enter"), [("item", "note", 1, 2, "ok")])
 
     def test_an_item_closed_as_he_types_keeps_his_words(self):
         self.draw(board(item(1)))
         self.press("down", "a")
         self.type("wait, no")
-        gone = board(closed=[item(1, state="closed", reason="done", rev=2)])
+        gone = board(closed=[item(1, state="closed", reason="done", rev=2, draft="wait, no")])
         self.assertTrue(self.view.has_items(gone))
         text = self.draw(gone)
         self.assertIsNone(self.view.field)
-        self.assertIn("closed while you wrote", text)
+        self.assertIn("closed while you wrote. Your words are kept", " ".join(text.split()))
         self.assertIn("1 recently closed · 1 not sent", text)
         for text in ("h", "m", " x\n"):  # he hasn't seen it yet, and goes on
             self.assertEqual([a for a, *_ in self.view.on(Text(text, is_paste="\n" in text))],
@@ -727,7 +855,8 @@ class Says(Drawn):
     def test_what_the_store_missed_is_named(self):
         self.draw(board(item(1), item(2, draft="same")))
         self.view.keep(1, "missed")
-        self.view.keep(2, "same")
+        self.view.missed.add(1)
+        self.view.keep(2, "other")
         self.assertEqual(self.view.unsaved(), {1: "missed"})
 
     def test_what_makes_it_wide(self):

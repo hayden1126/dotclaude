@@ -28,7 +28,7 @@ import trayview
 NO_TMUX = 3        # exit code of `open`: no tmux here, so there will be no pane
 WIDTHS = (52, 60, 44)  # columns, in the order the width key steps through
 STRIP = 3          # columns of a minimized Tray
-NARROW = 100       # a window with fewer columns gets the strip
+NARROW = 100       # where Claude and the Tray have fewer columns together, it is a strip
 BACK = 1.5         # seconds `open` waits for a Tray that is there to say so
 LOOK = 0.5         # seconds between looks at the store
 ASK = 1.0          # seconds between looks at Claude's pane while the tab shows this one's title
@@ -69,7 +69,7 @@ def open_pane(at: str) -> int:
     claude = os.environ.get("TMUX_PANE", "")
     if not (traystore.pane_here() and PANE_ID.fullmatch(claude)):
         return NO_TMUX
-    fields = "#{pane_id}\t#{window_width}\t#{window_zoomed_flag}\t#{@tray_of}"
+    fields = "#{pane_id}\t#{pane_width}\t#{window_zoomed_flag}\t#{@tray_of}"
     try:
         panes = [line.split("\t") for line in
                  tmux("list-panes", "-t", claude, "-F", fields).splitlines()]
@@ -88,9 +88,11 @@ def open_pane(at: str) -> int:
     if was:
         tmux("respawn-pane", "-k", "-t", was, *start)
     else:
-        width = STRIP if int(panes[0][1]) < NARROW else WIDTHS[0]
+        _, columns, zoomed, _ = next(pane for pane in panes if pane[0] == claude)
         # A zoomed pane of his stays zoomed, with the Tray behind it. In any other window -Z would zoom.
-        zoom = ["-Z"] if panes[0][2] == "1" else []
+        # What room Claude has without the zoom isn't known, so the Tray gets its width afterwards.
+        zoom = ["-Z"] if zoomed == "1" else []
+        width = STRIP if zoom or int(columns) < NARROW else WIDTHS[0]
         tmux("split-window", "-h", "-d", *zoom, "-l", str(width), "-t", claude, *start)
     return 0
 
@@ -115,6 +117,9 @@ def place_name(pane: str, pid: int) -> str:
 class Place(NamedTuple):
     """Where the Tray's pane is, and what it copies from Claude's."""
     window_width: int
+    room: int        # columns that Claude and the Tray have together
+    border: int | None  # Claude's columns, if the Tray's width is set by moving the border between
+    # them: with a pane to the Tray's right, tmux would take and give that one's columns instead
     is_active: bool  # its title is the tab's
     is_zoomed: bool  # one pane fills the window
     star: str
@@ -122,8 +127,10 @@ class Place(NamedTuple):
     folder: str
 
 
-MINE = "#{window_id}\t#{window_width}\t#{pane_active}\t#{window_zoomed_flag}"
-CLAUDES = "#{window_id}\t#{pane_dead}\t#{?@claude_star,1,}\t#{pane_title}\t#{pane_current_path}"
+SIDES = "#{pane_left}\t#{pane_right}\t#{pane_top}\t#{pane_bottom}"
+MINE = "#{window_id}\t#{window_width}\t#{pane_active}\t#{window_zoomed_flag}\t" + SIDES
+CLAUDES = ("#{window_id}\t#{pane_dead}\t" + SIDES
+           + "\t#{?@claude_star,1,}\t#{pane_title}\t#{pane_current_path}")
 
 
 def look_around(me: str, claude: str) -> Place | None:
@@ -132,23 +139,28 @@ def look_around(me: str, claude: str) -> Place | None:
         out = tmux("display-message", "-p", "-t", me, MINE, ";",
                    "display-message", "-p", "-t", claude, CLAUDES)
         mine, _, claudes = out.partition("\n")
-        window, window_width, active, zoomed = mine.split("\t")
+        window, window_width, active, zoomed, *sides = mine.split("\t")
         # The folder last: it may hold anything.
-        beside, is_dead, star, title, folder = claudes.removesuffix("\n").split("\t", 4)
+        beside, is_dead, *its_sides, star, title, folder = claudes.removesuffix("\n").split("\t", 8)
+        columns, left, right, top, bottom = map(int, (window_width, *sides))
+        its_left, its_right, its_top, its_bottom = map(int, its_sides)
     except TmuxSlow:
         raise
     except (TmuxFailed, ValueError):
         return None
     if beside != window or is_dead == "1":
         return None
-    return Place(int(window_width), active == "1", zoomed == "1", star, title, folder)
+    is_beside = its_right + 2 == left and its_top <= bottom and top <= its_bottom
+    return Place(columns, right - its_left + 1 if is_beside else columns,
+                 its_right - its_left + 1 if is_beside and right + 1 < columns else None,
+                 active == "1", zoomed == "1", star, title, folder)
 
 
 def plan(place: Place, wish: str | None, width: int, has_items: bool) -> tuple[int, str]:
     """How wide the Tray should be, and what he can see of it (traystore.SHOWN). wish: the size he
     chose himself, open or strip."""
     is_open = wish == "open"
-    if wish == "strip" or place.window_width < NARROW and not is_open:
+    if wish == "strip" or place.room < NARROW and not is_open:
         return STRIP, "strip"
     if place.is_zoomed and not place.is_active:
         return width, "strip"
@@ -195,12 +207,13 @@ class Pane:
         self.keys = trayterm.Keys()
         self.view = trayview.View(settings())
         self.wish, self.width = None, WIDTHS[0]  # the size he asked for, and how wide open is
-        self.was = None         # whether the window was narrow and the Tray had items
+        self.was = None         # whether there was little room and the Tray had items
         self.board, self.stamp = None, None
         self.place: Place | None = None
         self.copied: dict = {}  # what its own pane has of Claude's
         self.coming: int | None = None  # the width tmux was asked for, until the terminal has it
-        self.fitted = None      # the window's width and the Tray's, when it was last fitted
+        self.fitted = None      # the Tray's width when it was last set, and what else decided on it
+        self.changed: dict[int, float] = {}  # when the file of an item last changed on the screen
         self.shown = None       # as last told to the store
         self.beat = self.asked = self.read = float("-inf")
         self.lanes: dict[str, str] = {}  # each lane's folder
@@ -228,18 +241,17 @@ class Pane:
         if t - self.asked >= (ASK if self.place and self.place.is_active else ASK_IDLE):
             self.asked = t
             try:
-                self.place = look_around(self.me, self.claude)
+                if not self.find_place():
+                    return "no Claude beside it"
             except TmuxSlow:
                 if self.place is None:
                     return None
-            if self.place is None:
-                return "no Claude beside it"
             self.copy_claudes(self.place)
         self.look_at_files(t)
         if self.place is None:
             return None
         has_items = self.view.has_items(self.board)
-        self.keep_wish((self.place.window_width < NARROW, has_items))
+        self.keep_wish((self.place.room < NARROW, has_items))
         width, shown = plan(self.place, self.wish, self.width, has_items)
         self.fit(width)
         if (is_due or shown != self.shown) and not self.tell(shown):
@@ -247,8 +259,8 @@ class Pane:
         return None
 
     def keep_wish(self, now: tuple[bool, bool]) -> None:
-        """Open lasts while what made it a strip does: until the window's width crosses NARROW, or
-        the last item goes."""
+        """Open lasts while what made it a strip does: until the room crosses NARROW, or the last item
+        goes."""
         if self.was and self.wish == "open" and (now[0] != self.was[0] or self.was[1] > now[1]):
             self.wish = None
         self.was = now
@@ -257,8 +269,12 @@ class Pane:
         """The lanes, for the lead's count of them, and the files of the items he has open."""
         if self.at.is_lead:
             self.view.lanes = len(self.folders_by_lane(t))
-        self.view.files = {i["id"]: trayfile.look(i["body"]["file"], self.folders(i))
-                           for i in self.view.open_files(self.board)}
+        was, self.view.files = self.view.files, {
+            i["id"]: trayfile.look(i["body"]["file"], self.folders(i))
+            for i in self.view.open_files(self.board)}
+        for number, seen in self.view.files.items():
+            if number in was and seen != was[number]:
+                self.changed[number] = time.monotonic()
 
     def folders_by_lane(self, t: float) -> dict[str, str]:
         if t - self.lanes_read >= ASK_IDLE:
@@ -313,14 +329,32 @@ class Pane:
             self.screen.write(f"\x1b]2;{trayterm.safe(place.title)}\x1b\\".encode())
             self.copied["title"] = place.title
 
+    def find_place(self) -> bool:
+        """Look at the panes now. False: there is no Claude beside this one. Raises TmuxSlow."""
+        if not (place := look_around(self.me, self.claude)):
+            return False
+        if place.is_zoomed and self.place:  # the sizes are those of the one pane that shows
+            place = place._replace(room=self.place.room, border=self.place.border)
+        self.place = place
+        return True
+
     def fit(self, width: int) -> None:
-        """Set the width when it changes, or the window's does. In between it is his to drag."""
-        want = (self.place.window_width, width)
-        if self.place.is_zoomed or want == self.fitted:
+        """Set the width when it changes, or the window's does, or there is a pane to the right for
+        the first time or no longer. In between it is his to drag."""
+        want = lambda: (self.place.window_width, self.place.border is None, width)
+        if self.place.is_zoomed or want() == self.fitted:
             return
-        self.fitted = want
         with contextlib.suppress(TmuxFailed):
-            tmux("resize-pane", "-t", self.me, "-x", str(width))
+            # The last look is up to ASK_IDLE old. He may have zoomed since, which this would end.
+            if not self.find_place() or self.place.is_zoomed:
+                return
+            self.fitted = want()
+            if self.place.border is None:
+                tmux("resize-pane", "-t", self.me, "-x", str(width))
+            else:
+                left = max(1, self.place.room - 1 - width)
+                tmux("resize-pane", "-t", self.claude, "-x", str(left))
+                width = self.place.room - 1 - left
             self.coming = width
 
     # ---- what he does
@@ -363,8 +397,12 @@ class Pane:
 
     def do_draft(self, item: int, text: str) -> None:
         """What he typed so far. Until the store has it, the view does."""
-        with contextlib.suppress(sqlite3.Error):
+        try:
             traystore.keep_draft(self.d, item, text)
+        except sqlite3.Error:
+            self.view.missed.add(item)
+        else:
+            self.view.missed.discard(item)
         self.stamp = None
 
     def do_leave(self) -> None:
@@ -387,7 +425,9 @@ class Pane:
                 text = path
             else:
                 seen = self.view.files.get(number)
-                if seen and seen.file and seen.file.stamp != file.stamp:
+                if seen and seen.file and seen.file.stamp != file.stamp \
+                        or time.monotonic() - self.changed.get(number, float("-inf")) < trayview.STILL:
+                    self.changed[number] = time.monotonic()
                     return self.view.said(number, "its file has just changed. Look at it again, "
                                                   "then copy it.")
                 text = file.text

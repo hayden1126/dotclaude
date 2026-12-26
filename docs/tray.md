@@ -56,9 +56,10 @@ Tray is switched off, and when no session has read for the lane for 30 seconds. 
 - What was closed in the last 3 days, 10 at most, each with its reason and an arrow. The lead's Tray also has
   the closed items of its lanes that he did something on.
 
-**Its size.** 52 columns, or 60 or 44 with `w`. With nothing on it, and in a window of fewer than 100
-columns, it is a strip of 3 columns with the count. `m`, or a click on the strip, opens and shrinks it. In
-those two cases it stays open until the window's width crosses 100 or the last item goes.
+**Its size.** 52 columns, or 60 or 44 with `w`. With nothing on it, and where Claude and the Tray together
+have fewer than 100 columns, it is a strip of 3 columns with the count. `m`, or a click on the strip, opens
+and shrinks it. In those two cases it stays open until their columns cross 100 or the last item goes. Its
+columns come from Claude's pane and go back to it: a pane to the right of the Tray keeps its own.
 
 **Keys.** Most have a click too:
 
@@ -79,11 +80,14 @@ the focus back to Claude, and so does Enter on a text he began with a click. The
 item do nothing until a row is selected with the arrows, so words meant for Claude don't tick or remove
 anything. Only what is on the screen can be selected. A click counts for nothing where the rows moved less
 than 0.4 seconds ago, and a click or key does on an item whose words changed that recently. A key held down
-or pressed twice ticks or removes one item, not the next one too, unless the keyboard starts repeating
-later than those 0.4 seconds.
+or pressed twice ticks, removes or takes back one item, not the next one too, unless the keyboard starts
+repeating later than those 0.4 seconds. `a` always opens the field, since without one the words he goes on
+with would be keys. The selection moves on once the store has taken a tick or removal, so when that fails, a
+second try is for the same item.
 
 **What he types** is stored with each key, so it outlives the pane. When the item changes meanwhile, Enter
-first shows him that. When it is closed meanwhile, his words stay under "recently closed", marked as not
+first shows him that, and sends only when pressed again after 0.4 seconds. When he goes on with the text in
+a different Tray, such as the lead's, the later words count. When the item is closed meanwhile, his words stay under "recently closed", marked as not
 sent, however long ago that was. What he goes on typing is added to them, until Enter, Esc or a click.
 
 **Copying** goes through the terminal (OSC 52), so it reaches the computer he sits at. It needs tmux's
@@ -94,11 +98,11 @@ line copies the file as it is at that moment.
 
 **A file** is read only when it is a regular text file of at most 200,000 bytes inside the checkout of the
 item's lane or the main one. A longer one there counts as too long to copy. Any other shows and copies as
-a path. A file that changed since it was drawn
-isn't copied until he has seen the new text.
+a path. A file that changed since it was drawn, or
+less than 0.4 seconds ago, isn't copied until he has seen the new text.
 
 **When he can't see it,** the plugin tells the session to name items in the chat as well: the Tray is
-minimized, the window is too narrow, Claude's pane is zoomed, there is no pane, or his last message came
+minimized or has too little room, Claude's pane is zoomed, there is no pane, or his last message came
 from his phone.
 
 **Settings of a device** are in `~/.config/dotclaude/tray.toml`, which only he writes. Both are optional:
@@ -132,7 +136,7 @@ How soon it arrives depends on the act:
 | It arrives | When |
 |---|---|
 | At once, starting a turn if the session is idle | An answer, a tick on an item with `waits` or taking one off the Tray, either taken back after the lane heard of it |
-| At the next tool call of a running turn, or with the next prompt | A note, a tick on any other item or taking one off the Tray |
+| At the next tool call of a running turn, or with the next prompt | A note, a tick on any other item or taking one off the Tray. A tick or removal he took back again before the lane heard of it doesn't hurry the note |
 | With the next prompt | A tick, or taking one off the Tray, taken back before the lane heard of it, a tick on one of several steps of a guide |
 
 The bell is the `follow` process the plugin keeps open: it prints a line when something new waits. It
@@ -146,7 +150,7 @@ start again. The lead can read those items and message the lane, but can't chang
 
 When a reply ends with a "Waiting on you" list, the plugin compares the list with the Tray and may send
 the reply back, at most once per reason in a turn: an entry is on no item, an item it waits for
-isn't marked `waits`, an item is already ticked or answered, or an item belongs to a different lane. A
+isn't marked `waits`, an item is already ticked or answered, or an item is closed or belongs to a different lane. A
 request for an approval belongs in the chat and is never sent back. `hooks/stop_check.py` reads the
 list, so this check and the stop check agree on what a list is.
 

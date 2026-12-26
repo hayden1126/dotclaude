@@ -21,7 +21,7 @@ import trayview  # noqa: E402
 
 TRAY_PANE = str(SCRIPTS / "tray-pane")
 KEY = "0123456789ab"
-PLACE = traypane.Place(window_width=200, is_active=False, is_zoomed=False, star="",
+PLACE = traypane.Place(window_width=200, room=200, border=None, is_active=False, is_zoomed=False, star="",
                        title="", folder="/")
 
 
@@ -33,10 +33,10 @@ class Rules(unittest.TestCase):
                 ({}, "open", False, (52, "empty")),
                 ({}, "strip", True, (3, "strip")),
                 ({}, "strip", False, (3, "strip")),  # its first item wouldn't open it
-                ({"window_width": 100}, None, True, (52, "open")),
-                ({"window_width": 99}, None, True, (3, "strip")),
-                ({"window_width": 99}, None, False, (3, "strip")),
-                ({"window_width": 99}, "open", True, (52, "open")),
+                ({"room": 100}, None, True, (52, "open")),
+                ({"room": 99}, None, True, (3, "strip")),
+                ({"room": 99}, None, False, (3, "strip")),
+                ({"room": 99}, "open", True, (52, "open")),
                 ({"is_zoomed": True}, None, True, (52, "strip")),
                 ({"is_zoomed": True, "is_active": True}, None, True, (52, "open"))):
             with self.subTest(change=change, wish=wish, has_items=has_items):
@@ -263,12 +263,22 @@ class InTmux(unittest.TestCase):
             pane.view.opened.add(("open", 1))
             pane.look_at_files(0)
             self.assertIn("first", "".join(pane.view.rows(pane.board, 52, 30)))
+            self.tmux("set-option", "-s", "set-clipboard", "on")
             path.write_text("second")
             pane.do_copy(1)
             self.assertIsNone(pane.to_copy)
             self.assertIn("has just changed", pane.view.message)
             pane.look_at_files(0)
             self.assertIn("second", "".join(pane.view.rows(pane.board, 52, 30)))
+            pane.do_copy(1)  # pressed twice: he can't have read it yet
+            self.assertIsNone(pane.to_copy)
+            path.write_text("third")
+            pane.look_at_files(0)  # this time it changed before he pressed
+            pane.do_copy(1)
+            self.assertIsNone(pane.to_copy)
+            time.sleep(trayview.STILL)
+            pane.do_copy(1)
+            self.assertEqual(pane.to_copy[1], "third")
 
     def test_what_there_is_nothing_of_is_not_copied(self):
         path = Path(self.tmp, "empty")
@@ -359,6 +369,58 @@ class InTmux(unittest.TestCase):
                               (99, (3, "strip")), (220, (52, "open"))):
             self.tmux("resize-window", "-t", "t", "-x", str(columns))
             self.wait(lambda: (self.trays()[tray], self.shows()) == want, (columns, want))
+
+    def columns(self):
+        rows = self.tmux("list-panes", "-t", self.claude, "-F", "#{pane_id} #{pane_width}").stdout
+        return {pane: int(size) for pane, size in map(str.split, rows.splitlines())}
+
+    def test_a_pane_to_the_right_of_it_keeps_its_columns(self):
+        """And Claude gets its own back: from a strip that opens and closes, and from one killed."""
+        self.tmux("resize-window", "-t", "t", "-x", "240")
+        shell = self.tmux("split-window", "-dh", "-P", "-F", "#{pane_id}", "-t", self.claude,
+                          "sleep", "600").stdout.strip()
+        before = self.columns()
+        room = before[self.claude]
+        for _ in range(2):
+            tray = self.tray()
+            want = {self.claude: room - 4, tray: 3, shell: before[shell]}
+            self.wait(lambda: self.columns() == want, (want, self.columns()))
+            item = self.file("x")
+            want = {self.claude: room - 53, tray: 52, shell: before[shell]}
+            self.wait(lambda: self.columns() == want, (want, self.columns()))
+            self.keys(tray, "w")
+            want = {self.claude: room - 61, tray: 60, shell: before[shell]}
+            self.wait(lambda: self.columns() == want, (want, self.columns()))
+            traystore.op(self.d, self.at, "s", {"action": "withdraw", "id": item, "rev": 1,
+                                                "reason": "done"})
+            self.wait(lambda: self.columns()[tray] == 3, "not a strip again")
+            self.tmux("kill-pane", "-t", tray)
+            self.assertEqual(self.columns(), before)
+        tray = self.tray("y")
+        self.wait(lambda: self.columns()[tray] == 52, "not open")
+        self.tmux("kill-pane", "-t", shell)  # its columns go to the Tray, which passes them on
+        self.wait(lambda: self.columns() == {self.claude: 187, tray: 52}, "not back at 52")
+
+    def test_a_narrow_claude_in_a_wide_window_gets_a_strip(self):
+        self.tmux("split-window", "-dh", "-t", self.claude, "sleep", "600")
+        self.file("x")
+        self.assertEqual(self.open().returncode, 0)
+        self.wait(lambda: self.shows() == "strip", "not a strip")
+        self.assertEqual(self.columns()[self.claude], 86)
+
+    def test_an_item_just_after_he_zoomed_leaves_his_zoom_alone(self):
+        tray = self.tray()
+        self.wait(lambda: self.trays() == {tray: 3}, "not a strip")
+        for _ in range(3):  # wherever its looks at tmux are
+            self.tmux("resize-pane", "-Z", "-t", self.claude)
+            item = self.file("x")
+            time.sleep(1.5)
+            self.assertEqual(self.show("#{window_zoomed_flag}"), "1")
+            self.tmux("resize-pane", "-Z", "-t", self.claude)
+            self.wait(lambda: self.trays() == {tray: 52}, "not open")
+            traystore.op(self.d, self.at, "s", {"action": "withdraw", "id": item, "rev": 1,
+                                                "reason": "done"})
+            self.wait(lambda: self.trays() == {tray: 3}, "not a strip again")
 
     def test_a_width_he_dragged_stays_until_the_window_changes(self):
         tray = self.tray("x")

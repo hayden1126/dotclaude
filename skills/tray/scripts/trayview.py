@@ -170,6 +170,7 @@ class Frame(NamedTuple):
     until: float
     hits: list[list[tuple]]
     revs: dict[int, int]
+    latest: dict[bool, int | None]
 
 
 # Targets that are places to be and not something to press.
@@ -272,7 +273,10 @@ class View:
         self.is_clicked = False  # whether he began with a click
         self.cut: int | None = None  # the item he was typing on when the field went away under him
         self.at = self.rev = 0  # where in his text, and the item's rev as he began
-        self.acted = float("-inf")  # when a key last ticked or removed an item
+        self.missed: set[int] = set()  # items whose draft the store couldn't take
+        self.acted = float("-inf")  # when a key last changed an item
+        self.asked: tuple | None = None  # what a key asked of the store, until it has answered
+        self.warned = float("-inf")  # when Enter last found new words instead of sending
         self.hover = self.selected = None
         self.is_copied: tuple | None = None  # the target of the last copy
         self.message, self.command = "", None  # what the Tray says to him, until his next act
@@ -282,6 +286,7 @@ class View:
         self.hits: list[list[tuple]] = []  # by row
         self.boxes: list[str | None] = []  # by row
         self.revs: dict[int, int] = {}  # each item's rev, as drawn
+        self.latest: dict[bool, int | None] = {}  # what `u` takes back, in the lanes and outside them
         self.frames: list[Frame] = []   # the ones before, for as long as STILL
         self.reveal: tuple | None = None  # a target to scroll to
         self.clock = time.monotonic
@@ -291,10 +296,21 @@ class View:
         self.message, self.command = text, command
 
     def said(self, item: int, text: str, command: str | None = None) -> None:
+        self.answered()
         self.say(f"T{item}: {text}", command)
+
+    def answered(self) -> tuple | None:
+        """The store has answered a key, which can take it a while: what he pressed meanwhile was for
+        the same item, so the guard against a doubled key starts now."""
+        asked, self.asked = self.asked, None
+        if asked:
+            self.acted = self.clock()
+        return asked
 
     def saved(self, do: str, number: int) -> list[tuple]:
         """The store took it. An answer he takes back is his to change, as unsent words."""
+        if self.answered() in (("tick", number), ("remove", number)):
+            self.selected = self.reveal = self.neighbour(number)
         if do in ("answer", "note"):
             self.drafts[number] = ""
         item = self.item(number) if do == "untick" else None
@@ -555,15 +571,16 @@ class View:
 
     # ---- the whole of it
     def rows(self, board: dict | None, columns: int, lines: int) -> list[str]:
-        self.board = board
+        is_news, self.board = board is not self.board, board
         self.stops, self.boxes = [], []
-        last = Frame(self.clock(), self.hits, self.revs)
+        last = Frame(self.clock(), self.hits, self.revs, self.latest)
         self.hits, self.revs = [], {i["id"]: i["rev"] for i in self.all_items(board)}
+        self.latest = {is_lanes: self.last_done(is_lanes) for is_lanes in (False, True)}
         if board:
-            self.forget(board)
+            self.forget(board, is_news)
         rows = self.small(columns, lines) if columns < SMALL else self.full(board, columns, lines)
         self.frames = [f for f in self.frames if last.until - f.until < STILL]
-        if (self.hits, self.revs) != last[1:]:
+        if (self.hits, self.revs, self.latest) != last[1:]:
             self.frames.append(last)
         return rows
 
@@ -698,7 +715,7 @@ class View:
 
     def hints(self, columns: int) -> str:
         """The keys that do something where he is."""
-        kind, *rest = self.selected or self.hover or ("",)
+        kind, *rest = self.selected or ("",)  # no key acts on what is only under the pointer
         if self.cut is not None:
             parts = ["your words are kept", "Esc stop writing"]
         elif self.field is not None:
@@ -727,7 +744,7 @@ class View:
             case Key("blur"):
                 self.hover = self.cut = None
             case Key("focus"):
-                pass
+                self.cut = None  # the item was closed while he was elsewhere, so nothing goes on here
             case Key(name) if self.typing_on() is not None:
                 return self.field_key(name)
             case Text(text) if self.typing_on() is not None:
@@ -813,6 +830,7 @@ class View:
             case "type":
                 self.opened.add(("open", number))
                 self.field, self.at, self.rev = number, len(self.draft(item)), rev
+                self.drafts[number] = self.draft(item)  # also if the item goes before he types
                 self.is_clicked = False
                 self.selected, self.reveal = None, ("typing", number)
                 if item["new"]:
@@ -820,9 +838,9 @@ class View:
         return []
 
     def unsaved(self) -> dict[int, str]:
-        """What he typed that the store doesn't have, as when it was locked."""
-        return {i["id"]: self.drafts[i["id"]] for i in self.all_items(self.board)
-                if self.drafts.get(i["id"], i["draft"]) != i["draft"]}
+        """What he typed that the store couldn't take, as when it was locked. Not all that differs from
+        the store: he may have gone on with the same text in a different Tray."""
+        return {n: self.drafts[n] for n in sorted(self.missed) if n in self.drafts}
 
     def keep(self, item: int, text: str) -> list[tuple]:
         self.reveal = ("typing", item)
@@ -839,18 +857,28 @@ class View:
         if self.field is not None:
             self.cut, self.field = self.field, None
 
-    def forget(self, board: dict) -> None:
-        """What the store has by now is no longer his unsaved text, and the item he is typing on may
-        have gone meanwhile."""
+    def forget(self, board: dict, is_news: bool) -> None:
+        """The store's word counts again for what he typed, unless it couldn't take that or hasn't been
+        read since. The item he is typing on may have gone meanwhile."""
         there = {i["id"]: i["draft"] for i in self.all_items(board)}
-        self.drafts = {n: text for n, text in self.drafts.items()
-                       if n == self.typing_on() or n in there and there[n] != text}
+        kept, number = {}, self.typing_on()
+        for n, text in self.drafts.items():
+            if n not in there:
+                if n == number:
+                    kept[n] = text
+            elif n in self.missed or not is_news:
+                kept[n] = text
+            elif n == number:
+                kept[n] = there[n]
+                if there[n] != text:  # he went on with it in a different Tray
+                    self.at = len(there[n])
+        self.drafts, self.missed = kept, self.missed & kept.keys()
         if self.field is None:
             return
         item = self.item(self.field)
         if item is None or item["state"] != "open":
-            self.said(self.field, "it was closed while you wrote. Your words are kept with it, "
-                                  "not sent." if item else "it is gone")
+            self.said(self.field, "it is gone" if item is None else "it was closed while you wrote."
+                      + (" Your words are kept with it, not sent." if self.draft(item) else ""))
             self.cut_off()
 
     def field_key(self, name: str) -> list[tuple]:
@@ -886,8 +914,8 @@ class View:
         return self.keep(number, text)
 
     def send(self, item: dict, text: str) -> list[tuple]:
-        if self.rev != item["rev"]:
-            self.rev = item["rev"]
+        if self.rev != item["rev"] or self.clock() - self.warned < STILL:  # held, or pressed twice
+            self.rev, self.warned = item["rev"], self.clock()
             self.said(item["id"], "changed while you wrote. Look at it again. Enter sends your "
                                   "words as they are.")
             return []
@@ -930,39 +958,60 @@ class View:
         if text == "h" and self.board and self.board["closed"]:
             self.reveal = self.selected = ("closed",)
             return self.act(("closed",))
-        if not self.selected or self.has_new_words(self.selected):
+        if not self.selected:
             return []
         kind, *rest = self.selected
+        item = self.item(rest[0]) if kind in ("open", "type") else None
+        if text[0] == "a" and item:
+            return self.begin(item, text[1:])
+        if len(text) > 1 or self.clock() - self.acted < STILL:
+            # Held down or pressed twice, for the item before. Or words, and more of them may come.
+            self.acted = self.clock()
+            return []
+        if self.has_new_words(self.selected):
+            return []
         if text == "u" and kind != "closed":  # `h` selects that one, also as part of a word
             return self.undo_last(rest[0] if kind == "at" else None)
-        item = self.item(rest[0]) if kind in ("open", "type") else None
         if not item:
             return []
-        if self.clock() - self.acted < STILL:  # held down or pressed twice, for the item before
-            self.acted = self.clock()
-            return []
-        if text[0] == "a" and len(text) > 1:  # his first words came along with the key
-            return [*self.act(("type", item["id"])), *self.typed(text[1:])]
         if text == "c" and self.copy_chip(item):
             return self.act(("copy", item["id"]))
-        if text == "a":
-            return self.act(("type", item["id"]))
         if text == "x" or text == " " and item["kind"] != "note":
-            acts = self.act(("remove" if text == "x" else "tick", item["id"]))
-            self.selected = self.reveal = self.neighbour(item["id"])
-            self.acted = self.clock()
-            return acts
+            return self.ask("remove" if text == "x" else "tick", item["id"])
         return []
 
+    def begin(self, item: dict, words: str) -> list[tuple]:
+        """The key that opens the field, with his first words if they came along. It always does: with
+        no field, the rest of his words would be keys. If the item changed too short a while ago for him
+        to have read it, Enter says so first."""
+        number = item["id"]
+        seen = next((f.revs[number] for f in self.recent() if number in f.revs), item["rev"])
+        acts = self.act(("type", number))
+        self.rev = seen
+        return [*acts, *self.typed(words)] if words else acts
+
+    def ask(self, do: str, number: int) -> list[tuple]:
+        """A key changes an item. The selection moves on once the store has taken it, so that a second
+        try after a refusal is for the same item."""
+        acts = self.act((do, number))
+        self.asked = do, number
+        return acts
+
+    def last_done(self, is_lanes: bool) -> int | None:
+        """The last thing he ticked or answered, in the lead's lanes or outside them."""
+        lanes = (self.board["lanes"] if is_lanes else [self.board]) if self.board else []
+        done = being_checked([i for lane in lanes for i in lane["items"]])
+        return done[-1]["id"] if done else None
+
     def undo_last(self, number: int | None) -> list[tuple]:
-        """The one he is on, or else the last thing he ticked or answered."""
+        """The one he is on, or else the last one, unless a different one was that a moment ago."""
         if number is None:
-            box = self.stop_of(self.selected)
-            lanes = self.board["lanes"] if box and box.box == "lanes" else [self.board]
-            if not (done := being_checked([i for lane in lanes for i in lane["items"]])):
+            stop = self.stop_of(self.selected)
+            is_lanes = bool(stop) and stop.box == "lanes"
+            number = self.latest[is_lanes]
+            if number is None or any(f.latest.get(is_lanes) != number for f in self.recent()):
                 return []
-            number = done[-1]["id"]
-        return self.act(("undo", number))
+        return self.ask("undo", number)
 
     def neighbour(self, number: int) -> tuple | None:
         """The stop after an item that is about to fold away, or else the one before."""
