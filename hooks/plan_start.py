@@ -586,7 +586,7 @@ DOCKER_PUSH = """push, image push, manifest push, compose push, build: --push, b
     buildx bake: --push, compose build: --push"""
 DOCKER_OUTPUT = re.compile(r"\b(?:type=registry|push=true)\b")  # build's --output, bake's --set
 DOCKER_READS = {"ps", "logs", "images", "inspect", "info", "version", "stats", "top", "events",
-                "ls", "list", "df", "history", "port", "diff", "config"}
+                "ls", "list", "df", "port", "diff", "config"}
 DOCKER_NOUNS = {"builder", "buildx", "config", "container", "context", "image", "manifest",
                 "network", "node", "plugin", "pod", "secret", "service", "stack", "swarm", "system",
                 "volume"}
@@ -803,10 +803,11 @@ def docker(args):
     far = any(v not in DOCKER_HERE if n in name else
               not re.match(r"(?:unix|npipe|fd)://|$", v) and away(v)
               for n, v in given if n in name | address)
-    verb = words[1:2] if {*words[:1]} & DOCKER_NOUNS else words[:1]
+    verb = words[1:] if {*words[:1]} & DOCKER_NOUNS else words
     if words[:1] == ["compose"]:  # `compose -f prod.yml logs web`
-        verb = options(words[1:], "fp", COMPOSE_LONG, stop=True)[1][:1]
-    return "another machine's Docker" if far and not DOCKER_READS & set(verb) else None
+        verb = options(words[1:], "fp", COMPOSE_LONG, stop=True)[1]
+    # No verb, no write: `systemctl status docker`, or a noun alone (`docker-compose config`).
+    return "another machine's Docker" if far and verb and verb[0] not in DOCKER_READS else None
 
 
 def make(args):
@@ -1113,8 +1114,9 @@ SQL_WRITES = re.compile(r"""\b(?:insert|update|delete|merge|upsert|truncate|drop
 
 
 # A statement that writes, wherever it stands in a text that may be no SQL at all; a GraphQL one.
-STATEMENT = re.compile(r"""\b(?:(?:insert|replace|merge)\s+into|delete\s+from
-    |update\s+(?:only\s+)?\S+\s+(?:(?:as\s+)?\w+\s+)?set\b
+STATEMENT = re.compile(r"""\b(?:(?:insert|replace|merge)\s+(?:or\s+\w+\s+|ignore\s+)?into
+    |delete\s+from|update\s+(?:only\s+|or\s+\w+\s+)?\S+\s+(?:(?:as\s+)?\w+\s+)?
+     (?:(?:\w+\s+){0,2}join\s+[^;]{1,100}?\s(?:on|using)\b[^;]{1,300}?\s)?set\b
     |truncate\s|(?:drop|alter|create)\s+(?:or\s+replace\s+)?(?:temp\w*\s+|unique\s+)?
      (?:table|index|view|schema|database|function|procedure|trigger|role|user|policy|type
         |extension|sequence|materialized)\b

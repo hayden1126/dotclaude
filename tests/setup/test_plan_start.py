@@ -830,6 +830,7 @@ export DOCKER_HOST=ssh://me@host; docker ps -aq | xargs docker rm -f
 DOCKER_CONTEXT=prod flock l docker compose up -d
 DOCKER_HOST=ssh://h bash -c "docker compose -f $F up -d"
 DOCKER_HOST=ssh://h watch 'docker rm x'
+docker --context prod buildx history rm --all
 DOCKER_HOST=ssh://h docker-compose -f prod.yml up -d
 bash deploy prod
 bash -s -- deploy < ops.sh
@@ -973,6 +974,8 @@ DOCKER_HOST=ssh://h docker-compose -f prod.yml logs web
 bash -s -- kubectl v1.30 < i.sh
 docker --context prod image ls
 docker --context prod system df
+DOCKER_HOST=ssh://me@h docker ps; systemctl status docker
+DOCKER_HOST=ssh://h docker-compose -f prod.yml config
 docker --context prod compose config
 DOCKER_HOST=ssh://h bash -c "docker compose -f $F ps"
 docker ps -aq | xargs docker rm -f
@@ -1237,12 +1240,15 @@ class Table(unittest.TestCase):
                           {"query": "with d as (delete from t returning 1) select 1"},
                           {"query": "UPDATE t SET a = 1"},
                           {"query": "update users u set a = 1"}, {"query": "UPDATE ONLY t AS u SET a = 1"},
-                          {"query": "replace into t values (1)"}, {"query": "create or replace view v"},
+                          {"query": "replace into t values (1)"}, {"query": "INSERT OR IGNORE INTO t VALUES (1)"},
+                          {"query": "insert ignore into t values (1)"},
+                          {"query": "UPDATE a JOIN b ON a.id=b.id\nSET a.x=1"}, {"query": "create or replace view v"},
                           {"query": "mutation { x }"}, {"method": "POST"}, {"method": 5}, {"method": "update"}, {"method": "get_or_create"}, {"query": "insert\ninto t values (1)"}):
                 with self.subTest(name, given=given):
                     self.assertTrue(P.outside_write(name, given, None))
         for given in ({"sql": "select 1"}, {"query": "select updated_at from t"}, {"query": None},
                       {"query": "how do I update a row, or delete one from a list?"},
+                      {"query": "how do I update a row and join a set of lists?"},
                       {"query": "query { x }"}, {"method": "get"}, {"method": "HEAD"},
                       {"method": "get_comments"}):
             with self.subTest(given=given):
