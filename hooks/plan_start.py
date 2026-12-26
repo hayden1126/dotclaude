@@ -58,7 +58,8 @@ the raw text):
     can't be read, whatever the sandbox, which lets some hosts through;
   - for a call with the sandbox off or with extra hosts, since the sandbox stops the others: ssh,
     sftp, and scp or rsync with a remote side; the tools in TOOLS and gcloud, but for what passes
-    there; a push by docker or podman, or a write to another machine's; a make target named for a
+    there; a push by docker or podman, a write to another machine's that the command itself names,
+    or one of these in a command that a container runs; a make target named for a
     deploy, a release or a publish; and any other program told to do one of those by one of its
     first four words that are no options (told);
   - any of these behind a program that isn't known to take its words as text (TEXT): `flock f curl`;
@@ -76,13 +77,14 @@ reads.
 Accepted limits: a program or an option in a variable or a substitution (`$W`, `$(which curl)`,
 `curl $OPTS`) passes, also when the command itself sets the variable, unless another word of that
 command is a tool above or a verb in WRITING (`$W deploy`), since asking on every variable would ask
-too often. Reading what a command sets changed no answer on 133,829 real commands, and was wrong in
-a new way at each review. Neither are these seen: a tool in neither table whose verb is another
-(`helm upgrade`), a GET that acts (a webhook), a function around curl, a substitution in arithmetic
-or past the twentieth of a heredoc, a script file, an alias, a function, a language's own HTTP
-client, a query that calls a function that writes, a browser tool that submits a form, a spend the
-plan doesn't declare, and a `## Start` that isn't true (the hook sees that a reviewer ran, not what
-it said).
+too often; a variable that names the program is judged only with the sandbox off. Reading what a
+command sets changed no answer on 133,829 real commands, and was wrong in a new way at each review.
+Neither are these seen: a tool in neither table whose verb is another (`helm upgrade`), a GET that
+acts (a webhook), a machine that `docker context use` chose, a substitution in arithmetic or past
+the twentieth of a heredoc, a script file, an alias, a function, a language's own HTTP client, a
+query that calls a function that writes, a browser tool that submits a form, a spend the plan
+doesn't declare, and a `## Start` that isn't true (the hook sees that a reviewer ran, not what it
+said).
 
 tests/setup/test_plan_start.py holds the cases.
 """
@@ -585,6 +587,8 @@ DOCKER_PUSH = """push, image push, manifest push, compose push, build: --push, b
 DOCKER_OUTPUT = re.compile(r"\b(?:type=registry|push=true)\b")  # build's --output, bake's --set
 DOCKER_READS = {"ps", "logs", "images", "inspect", "info", "version", "stats", "top", "events",
                 "ls", "list"}
+COMPOSE_LONG = {"--file", "--project-name", "--profile", "--env-file", "--project-directory",
+                "--ansi", "--progress", "--parallel"}
 DOCKER_HERE = {"", "default", "desktop-linux", "rootless", "colima", "orbstack"}  # contexts
 DOCKER_ENV = {"DOCKER_HOST": "--host", "DOCKER_CONTEXT": "--context"}
 MAKE_TARGET = re.compile(r"deploy|release|publish|(?:^|[-_.])(?:push|apply)$", re.I)
@@ -793,6 +797,8 @@ def docker(args):
     far = any(v not in DOCKER_HERE if n in ("-c", "--context") else
               not re.match(r"(?:unix|npipe|fd)://|$", v) and away(v)
               for n, v in given if n in ("-c", "--context", "-H", "--host"))
+    if words[:1] == ["compose"]:  # `compose -f prod.yml logs`
+        words = options(words[1:], "fp", COMPOSE_LONG, stop=True)[1]
     return "another machine's Docker" if far and not DOCKER_READS & set(words[:2]) else None
 
 
@@ -819,6 +825,8 @@ def gh(args):
         words = og.words_of({"value": {"-R", "--repo"}, "bare": {"--version"}}, args)
         return None if words == [] or words and og.listed(og.entries(GH), words, set()) \
             else "GitHub"
+    if hides_option("gh", args):
+        return HIDDEN
     fields = [v for n, v in given if n in ("-f", "--raw-field", "-F", "--field")]
     path = re.sub(r"^https?://[^/]*", "", words[1] if words[1:] else "").strip("/")
     if path == "graphql":
@@ -905,6 +913,16 @@ def told(name, args):
     return None if og.quiet(name, args) else words[at]
 
 
+HIDDEN = "a place that can't be read (an option in $'...' or braces)"
+
+
+def hides_option(name, args):
+    """Whether one of the words may be an option that can't be read. curl's `-w $'...'` is none."""
+    words = options(args, CURL_SHORT, CURL_LONG)[1] if name == "curl" else args
+    return any(a.startswith("{-") for a in args) \
+        or any(a.startswith(load("bash_words").ANSI) for a in words)
+
+
 def call_writes(name, args, outside, cwd, depth):
     """Where one simple command may write outside this PC, or None. outside: whether the sandbox is
     off or has extra hosts, without which only gh, curl and wget are judged."""
@@ -913,8 +931,8 @@ def call_writes(name, args, outside, cwd, depth):
     name = og.program(name)
     name = name.removesuffix(".exe")
     name = name.lstrip("$=") if name.lstrip("$=") in GATED | {"gh"} else name  # `$"curl"`, `=curl`
-    if name in GATED | {"gh"} and any(a.startswith((load("bash_words").ANSI, "{-")) for a in args):
-        return "a place that can't be read (an option in $'...' or braces)"
+    if name in GATED and hides_option(name, args):
+        return HIDDEN
     if load("bash_words").ANSI in name and outside:
         return "a place that can't be read ($'...' names the program)"
     if EXPANSION.search(name):
@@ -925,11 +943,17 @@ def call_writes(name, args, outside, cwd, depth):
         scripts, inner = nested(name, args)
         found = [script_writes(s, outside, cwd, depth + 1) for s in scripts]
         found += [call_writes(og.program(n), a, outside, cwd, depth + 1) for n, a in inner]
+        if outside and name in SHELLS and not scripts and (word := told(name, args)):
+            return f"wherever `{word}` sends it"  # `bash ops.sh deploy`
         return next(filter(None, found), None)
     if name == "gh":
         return gh(args)
     if name in ("curl", "wget") or outside and name in SENDS:  # some hosts are open to the sandbox
-        return SENDS[name](args)
+        place = SENDS[name](args)
+        at = next((i for i, a in enumerate(args, 1) if a in ("run", "exec")), 0)
+        if place or name != "docker" or not at:
+            return place
+        name, args = "docker run", args[at:]  # a container's command is read as any launcher's
     if name in PLACES:
         return tool(name, args) if outside else None
     if name in SENDS or name in TEXT or set(args[:2]) & INSTALLS:  # `uv add awscli`
@@ -1014,6 +1038,13 @@ def docker_env(command):
             for name, *value in dict.fromkeys(DOCKER_SET.findall(command))]
 
 
+def without(command, docs):
+    """The command less its heredocs' texts, which may hold a `<<` of their own."""
+    for text in filter(None, docs):
+        command = command.replace(text, "\n")
+    return command
+
+
 def script_writes(command, outside, cwd, depth=0):
     """Where a Bash command may write outside this PC, or None."""
     bw, og = reader(), outward()
@@ -1028,7 +1059,7 @@ def script_writes(command, outside, cwd, depth=0):
                or name in ("source", ".") and bw.SUBST in args for name, args, *_ in found):
             bw.calls(command, og.HEADS, cwd, fed)  # what the other commands print, their words
             fed += docs
-        elif docs and re.search(r"<<-?\s*[\w.]", command):  # the shell fills in this text's $(...)
+        elif docs and re.search(r"<<-?\s*[\w.]", without(command, docs)):  # it fills in $(...)
             for text in docs:
                 # An apostrophe or a # hides what follows it, so each $( and `...` is read alone.
                 alone = list(SUBSTITUTION.finditer(text)) if re.search("['#]", text) else []
@@ -1112,6 +1143,11 @@ def sql_reads(text):
 PROSE = {"docs", "doc", "documentation", "search", "web"}
 
 
+def method_reads(method):
+    """Whether a `method` reads: HTTP's, or the server's own (`get_comments`)."""
+    return isinstance(method, str) and (method.upper() in READ_METHODS or verb_reads(method))
+
+
 def connector_reads(name, given):
     """Whether an MCP tool passes: a local server's, a read by its name, a select, or one of the
     reads a delegated agent is allowed (policy.toml)."""
@@ -1125,7 +1161,7 @@ def connector_reads(name, given):
     if any(key in given and not sql_reads(given[key]) for key in ("sql", "statement")) \
             or isinstance(given.get("query"), str) and not PROSE & set(parts(last)) \
             and STATEMENT.search(given["query"]) \
-            or str(given.get("method", "GET")).upper() not in READ_METHODS:
+            or not method_reads(given.get("method", "GET")):
         return False
     if server and verb_reads(last, server):
         return True

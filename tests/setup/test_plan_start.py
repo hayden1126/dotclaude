@@ -675,6 +675,9 @@ gh api graphql -f query="$(cat q.graphql)"
 gh api graphql --input q.json
 gh api graphql --input m.json -f query='{a}'
 gh $'api' -X PUT x
+gh api $'-X' PUT x
+gh api {-X,PUT} x
+gh {-R,o/r} api -X PUT x
 gh api graphql
 gh api /graphql -f query='mutation($x:ID!){a}'
 command gh api -X POST repos/o/r/issues
@@ -727,6 +730,8 @@ cp stubs/gh "$T/bin/"
 [[ $t == gh ]]
 gh pr merge 5
 BODY=$'Done.\\n\\nTests pass.'; gh pr comment 5 --body "$BODY"
+gh pr comment 5 --body $'Done.\\n\\nTests pass.'
+gh -R o/r issue create --title x --body $'a\\nb'
 gh run list --limit 5
 gh run view 5 --log-failed
 gh -R o/r run watch 5 --exit-status
@@ -811,6 +816,12 @@ echo p | xargs kubectl
 "$BIN/kubectl" apply -f x
 docker compose build --push
 docker --context prod compose up -d
+docker --context prod compose -f prod.yml up -d
+docker --context prod compose -f logs up -d
+docker compose run --rm app npx cdk deploy
+docker exec app kubectl delete pod x
+docker run --rm o/i sh -c 'ssh host rm x'
+bash ops.sh deploy
 docker -H ssh://host run x
 make docker-push
 npx cdk deploy --all
@@ -905,13 +916,15 @@ npm --prefix web run release --dry-run
 x=$($W deploy)
 "$T" 4 curl https://x.example
 curl -d a=1 'https://x.example""".splitlines() + [
-    "cat > n.md <<EOF\n$(ssh host rm x)\nEOF", "cat > n.md <<EOF\nIt's: $(ssh host rm x)\nEOF", "cat <<EOF | tee f | sh\nssh host rm x\nEOF",
+    "cat > n.md <<EOF\n$(ssh host rm x)\nEOF", "cat > n.md <<EOF\n$(ssh host rm x)\ncat <<MSG\nEOF",
+    "cat > n.md <<EOF\nIt's: $(ssh host rm x)\nEOF", "cat <<EOF | tee f | sh\nssh host rm x\nEOF",
     "cat > n.md <<EOF\n# Restart with `ssh host rm x`\nEOF",
     "cat > n.md <<EOF\n" + "`date` " * 20 + "it's $(ssh host rm x)\nEOF",
     "cat > n.md <<EOF\n# Log $(ssh host rm x)\nEOF",
     "cat > n.md <<EOF\nThe log:\n$(date), it's $(ssh host rm x)\nEOF",
     "bash <<'EOF'\nssh host rm x\nEOF", "dash <<'EOF'\nssh host rm x\nEOF"]
 OFF_PASSES = """curl https://x.example/a
+curl -s -w $'%{http_code}\\n' https://x.example/a
 curl -sSL -o f -H 'A: b' "$URL"
 curl -X GET https://x.example/a
 curl -I https://x.example/a
@@ -936,6 +949,11 @@ docker build -o type=local,dest=out .
 docker compose build
 docker --context default compose up
 docker --context prod ps
+docker --context prod compose -f prod.yml logs
+docker compose run --rm app npm test
+docker exec db psql -c 'select 1'
+bash ops.sh status
+bash scripts/deploy.sh --dry-run
 docker --context prod container ls
 docker --context desktop-linux compose up
 docker -H unix:///var/run/docker.sock run x
@@ -1012,7 +1030,8 @@ python3 -m unittest""".splitlines() + [
     "cat > n.md <<EOF\n# Restart with \\`ssh host rm x\\`\nEOF",
     "cat > n.sh <<EOF\n# don't print it\nT=\\$(ssh host rm x)\nEOF",
     "cat > n.sh <<'EOF'\nssh host rm x\nEOF", "cat > n.sh <<'EOF'\n$(ssh host rm x)\nEOF",
-    "cat > n.md <<EOF\nssh host rm x, it's `date`\nEOF"]
+    "cat > n.md <<EOF\nssh host rm x, it's `date`\nEOF",
+    "cat > n.sh <<'EOF'\nc=$(ssh host rm x)\ncat <<MSG\n$c\nMSG\nEOF"]
 # One call of each program that asks, for its spellings.
 SENDING = {**{name: f"{name} frobnicate" for name in (*P.TOOLS, "tofu", "terragrunt", "awscli", "gcloud")},
            "curl": "curl -d a=1 https://x.example", "ssh": "ssh host ls", "sftp": "sftp host",
@@ -1120,6 +1139,7 @@ class Table(unittest.TestCase):
                 "document": fill("bash <<EOF\\n", "ls -la x\\n", "EOF"),
                 "spans": fill("", "$(a $(b $(c))) "),
                 "shells": fill("", "echo ls | sh; "),
+                # A reader of variables doubled this value at each line, to 18 GB (it is gone).
                 "append": 'P=x\\n' + 'P="$P:x$P"\\n' * 5000 + 'curl "$P"',
             }
             ends = {}
@@ -1188,12 +1208,13 @@ class Table(unittest.TestCase):
             for given in ({"sql": "delete from t"}, {"statement": "drop table t"}, {"sql": 5},
                           {"query": "with d as (delete from t returning 1) select 1"},
                           {"query": "UPDATE t SET a = 1"}, {"query": "create or replace view v"},
-                          {"query": "mutation { x }"}, {"method": "POST"}, {"method": 5}, {"query": "insert\ninto t values (1)"}):
+                          {"query": "mutation { x }"}, {"method": "POST"}, {"method": 5}, {"method": "update"}, {"method": "get_or_create"}, {"query": "insert\ninto t values (1)"}):
                 with self.subTest(name, given=given):
                     self.assertTrue(P.outside_write(name, given, None))
         for given in ({"sql": "select 1"}, {"query": "select updated_at from t"}, {"query": None},
                       {"query": "how do I update a row, or delete one from a list?"},
-                      {"query": "query { x }"}, {"method": "get"}, {"method": "HEAD"}):
+                      {"query": "query { x }"}, {"method": "get"}, {"method": "HEAD"},
+                      {"method": "get_comments"}):
             with self.subTest(given=given):
                 self.assertIsNone(P.outside_write("mcp__db__query", given, None))
         for text in ("truncate text with ellipsis", "create policy for authenticated users"):
