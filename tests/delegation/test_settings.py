@@ -973,15 +973,20 @@ class Baseline(unittest.TestCase):
 
     @staticmethod
     def edit_denied(path):
-        """Whether an Edit deny rule covers the ~/ path: a rule's * stays within one path part,
-        its /** takes everything below, and it covers what sits under a dir it matches."""
+        """Whether an Edit deny rule covers the path (~/ or absolute): a rule's * stays within
+        one path part, its **/ spans any number of them, its /** takes everything below, and it
+        covers what sits under a dir it matches."""
+        home = "/home/x"
+        path = path.replace("~", home, 1) if path.startswith("~/") else path
         for rule in S["permissions"]["deny"]:
             m = re.fullmatch(r"Edit\((.+)\)", rule)
             if not m:
                 continue
             body = m.group(1)
+            body = home + body[1:] if body.startswith("~/") else body[1:]   # // is the root
             tree = body.endswith("/**")
-            regex = re.escape(body[:-3] if tree else body).replace(r"\*", "[^/]*")
+            regex = (re.escape(body[:-3] if tree else body).replace(r"/\*\*/", "/(?:.*/)?")
+                     .replace(r"\*", "[^/]*"))
             if re.fullmatch(regex + ("/.*" if tree else "(/.*)?"), path):
                 return True
         return False
@@ -1022,9 +1027,23 @@ class Baseline(unittest.TestCase):
         for path in ("~/.claude/projects/-x/memory/MEMORY.md", "~/.claude/plans/x.md",
                      "~/.claude/jobs/x/tmp/y", "~/.claude/keybindings.json",
                      "~/.cache/claude-sandbox/npm/x", "~/dotclaude/README.md",
-                     "~/dotclaude-lanes/x/README.md", "~/code/x/.claude/settings.local.json",
-                     "~/scratch/x", "~/Downloads/x", "~/.claude/settings.machine.json"):
+                     "~/dotclaude-lanes/x/README.md", "~/code/x/.claude/notes.md",
+                     "~/code/x/settings.json", "~/code/x/data.jsonl", "~/scratch/x", "~/Downloads/x", "~/.claude/settings.machine.json"):
             self.assertFalse(self.edit_denied(path), path)
+
+    def test_project_settings_and_transcripts_are_edit_denied(self):
+        # In every project, its lanes and any path on the disk. The rest of a project's .claude,
+        # and memory files beside the transcripts, stay open (the test above and here).
+        for name in ("settings.json", "settings.local.json"):
+            for root in ("~/code/x", "~/code/x-lanes/y", "~/code/x/sub/dir", "/srv/x", ""):
+                self.assertTrue(self.edit_denied(f"{root}/.claude/{name}"), f"{root} {name}")
+            for path in (f"~/code/x/.claude/{name}.md", f"~/code/x/.claude/my-{name}",
+                         f"~/code/x/my.claude/{name}", f"~/code/x/.claude/sub/{name}"):
+                self.assertFalse(self.edit_denied(path), path)
+        for path in ("-x/1.jsonl", "-x/1/subagents/agent-2.jsonl", "1.jsonl"):
+            self.assertTrue(self.edit_denied(f"~/.claude/projects/{path}"), path)
+        for path in ("-x/memory/note.md", "-x/1/tool-results/a.txt", "-x/1/subagents/a.meta.json"):
+            self.assertFalse(self.edit_denied(f"~/.claude/projects/{path}"), path)
 
     def test_every_deny_read_entry_is_edit_denied_too(self):
         # A credential or history file a session can't read is one it mustn't replace either.
