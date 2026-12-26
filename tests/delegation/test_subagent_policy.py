@@ -83,6 +83,11 @@ class Base(unittest.TestCase):
             self.home, "etc", "dotclaude", "policy.local.toml"))
         overlay.start()
         self.addCleanup(overlay.stop)
+        # And the managed settings file, which outranks every tier these tests write.
+        self.managed = os.path.join(self.home, "etc", "claude-code", "managed-settings.json")
+        managed = mock.patch.object(sp.dc, "MANAGED_SETTINGS", self.managed)
+        managed.start()
+        self.addCleanup(managed.stop)
         os.environ["DELEGATION_NO_OVERLAY"] = "1"
         os.makedirs(os.path.join(self.home, ".claude"))
         self.write_settings({"sandbox": BASELINE["sandbox"]})
@@ -322,6 +327,19 @@ class Sandbox(Base):
         with open(os.path.join(self.proj, ".claude", "settings.json"), "w") as f:
             json.dump({"sandbox": {"enabled": False}}, f)
         self.assertDenied(self.bash("ls"), "sandbox-off")
+
+    def test_a_managed_sandbox_setting_outranks_the_project_s(self):
+        os.makedirs(os.path.join(self.proj, ".claude"), exist_ok=True)
+        os.makedirs(os.path.dirname(self.managed))
+        for managed, project in ((True, False), (False, True)):
+            for path, on in ((self.managed, managed),
+                             (os.path.join(self.proj, ".claude", "settings.json"), project)):
+                with open(path, "w") as f:
+                    json.dump({"sandbox": {"enabled": on, "failIfUnavailable": True}}, f)
+            if managed:
+                self.assertIsNone(self.bash("ls"))
+            else:
+                self.assertDenied(self.bash("ls"), "sandbox-off")
 
     def test_project_settings_are_found_from_a_subdirectory(self):
         self.write_settings({})
