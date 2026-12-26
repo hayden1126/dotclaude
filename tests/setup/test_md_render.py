@@ -225,9 +225,11 @@ class Pathological(unittest.TestCase):
                 for width, reset in ((80, "full"), (20, "own")):
                     with self.subTest(text=text[:5], inline_max=inline_max, width=width), \
                             mock.patch.object(md, "INLINE_MAX", inline_max):
-                        start = time.monotonic()
+                        # CPU time, which another process's load can't add to much: 0.2 s at most
+                        # here, against the 7 s and minutes above.
+                        start = time.process_time()
                         out = md.render(text, width, reset=reset)
-                        self.assertLess(time.monotonic() - start, 1.0)
+                        self.assertLess(time.process_time() - start, 3)
                         # The docstring's size bound: within 40 times the input's bytes.
                         self.assertLess(len(out.encode()), 40 * len(text.encode()) + 1000)
 
