@@ -894,6 +894,8 @@ C="/usr/bin/curl -d a=1"; B=http://localhost; $C "$B/x"
 A="-d a=1"; B=http://localhost; curl $A "$B/x"
 B=http://localhost; C="curl -d a=1 $B/x"; bash -c "$C"
 A="-s"; A+=" -X POST"; curl $A https://x.example
+A="-X POST"; O="-s $A"; curl $O https://x.example
+C="ssh me@host rm x"; D="cd /srv && $C"; bash -c "$D"
 [ -n "$DRY_RUN" ] && RUN=echo; $RUN kubectl apply -f k8s/
 [ -n "$B" ] || B=http://localhost:3000; curl -d a=1 "$B/x"
 B=http://localhost:3000; curl -d a=1 "$B/x"
@@ -1081,6 +1083,23 @@ class Table(unittest.TestCase):
                 self.assertIsNone(writes(command, **OFF))
                 self.assertIsNone(writes(command))
 
+    def test_a_command_cut_into_variables_asks_like_the_whole(self):
+        plain = [c.split() for c in GH_ASKS + OFF_ASKS
+                 if not re.search(r"""[$`'"|;&<>{}*()=\\\n]""", c) and len(c) < 200]
+        self.assertGreater(len(plain), 80)
+        for words in plain:
+            for at in range(1, len(words)):
+                first, rest = " ".join(words[:at]), " ".join(words[at:])
+                for command in (f'A=x; A="{first}"; B="{rest}"; [ "$L" ] && B=/tmp/x; $A $B',
+                                f'A="{first}"; [ "$L" ] && A=/tmp/x; B=x; B="{rest}"; $A $B',
+                                f'A="{first}"; B="{words[at]}"; [ "$L" ] && B=http://localhost; '
+                                f'$A "$B" {" ".join(words[at + 1:])}',
+                                f'A="{first}"; B="$A {rest}"; $B',
+                                f'A="{first}"\ncat > n.md <<EOF\nNow $($A {rest})\nEOF',
+                                f'A="{first}"\nbash <<EOF\n$A {rest}\nEOF'):
+                    with self.subTest(command):
+                        self.assertTrue(writes(command, **OFF))
+
     def test_a_sandbox_flag_of_any_odd_type_counts_as_off(self):
         for flag, off in (("True", True), ([True], True), (1, True), ("no", True),
                           (None, False), (False, False), ("false", False), ("", False)):
@@ -1095,6 +1114,7 @@ class Table(unittest.TestCase):
         for start, line in (("", 'V{0}=http://localhost; curl -d a=1 "$V{0}/x"\n'),
                             ("B=http://localhost\n", 'curl -d a=1 "$B/{0}"\n'),
                             ("", "DOCKER_HOST=ssh://h docker ps\n"),
+                            ("x=1\nx=2\nx=3\nx=4\nx=5\n", "v{0}=a; echo $v{0}\n"),
                             ("cat > n <<EOF\n", "it's $(date) line {0}\n")):
             text = (start + "".join(map(line.format, range(4000))))[:60000].rpartition("\n")[0]
             began = time.process_time()
