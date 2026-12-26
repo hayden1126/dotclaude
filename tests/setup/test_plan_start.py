@@ -1097,6 +1097,49 @@ class Table(unittest.TestCase):
             writes(text + ("\nEOF" if "EOF" in start else ""), **OFF)
             self.assertLess(time.process_time() - began, 2.5)  # 0.4 when idle
 
+    def test_the_worst_calls_stay_inside_the_limits(self):
+        """The gate has 4 s and 1 GB (settings.json, plan-start.sh). Each call here ends inside 4 s of
+        CPU time and all of them inside 200 MB (107 when written), or it is one that is known to be
+        stopped, which asks."""
+        child = """if True:
+            import importlib.util, json, resource, signal, sys
+            resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+            spec = importlib.util.spec_from_file_location("p", sys.argv[1])
+            P = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(P)
+            class Late(BaseException): pass
+            def late(*_): raise Late
+            signal.signal(signal.SIGPROF, late)
+            fill = lambda start, part, end="": start + part * ((60000 - len(start + end)) // len(part)) + end
+            calls = {
+                "nested": "$(" * 12000 + "x" + ")" * 12000,
+                "xargs": fill("", "xargs ", "ls"),
+                "next": fill("curl ", "--next http://localhost "),
+                "hosts": "".join(f"DOCKER_HOST=ssh://h{n} docker ps\\n" for n in range(1200)),
+                "documents": fill("", "bash <<EOF\\nls\\nEOF\\n"),
+                "document": fill("bash <<EOF\\n", "ls -la x\\n", "EOF"),
+                "spans": fill("", "$(a $(b $(c))) "),
+                "shells": fill("", "echo ls | sh; "),
+                "append": 'P=x\\n' + 'P="$P:x$P"\\n' * 5000 + 'curl "$P"',
+            }
+            ends = {}
+            for name, command in calls.items():
+                signal.setitimer(signal.ITIMER_PROF, 4)
+                try:
+                    P.outside_write("Bash", {"command": command, "dangerouslyDisableSandbox": True}, "/x")
+                except BaseException as e:
+                    ends[name] = type(e).__name__
+                signal.setitimer(signal.ITIMER_PROF, 0)
+            print(json.dumps([ends, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss]))
+        """
+        p = subprocess.run([sys.executable, "-I", "-c", child, os.path.join(HOOKS, "plan_start.py")],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.stderr, "")
+        ends, peak = json.loads(p.stdout)
+        self.assertLessEqual(ends.items(), {"nested": "Late", "xargs": "RecursionError",
+                                            "next": "RecursionError"}.items())
+        self.assertLess(peak / (1024 if sys.platform == "linux" else 1 << 20), 200)
+
     def test_each_tool_passes_its_table_and_asks_for_the_rest(self):
         og = P.outward()
         self.assertEqual(set(P.PLACES), set(P.TOOLS) | {"gcloud"})
