@@ -80,10 +80,11 @@ too often; a variable that names the program is judged only with the sandbox off
 command sets changed no answer on 133,829 real commands, and was wrong in a new way at each review.
 Neither are these seen: a tool in neither table whose verb is another (`helm upgrade`), a GET that
 acts (a webhook), a command that a container runs (`docker exec app curl`), a machine that `docker
-context use` chose, a substitution in arithmetic or past the twentieth of a heredoc, a script file,
-an alias, a function, a language's own HTTP client, a query that calls a function that writes, a
-browser tool that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't true
-(the hook sees that a reviewer ran, not what it said).
+context use` chose, a substitution in arithmetic, past the twentieth of a heredoc or in a heredoc
+that stands in a substitution itself, what a script file, an alias or a function does, a language's
+own HTTP client, a query that calls a function that writes, a browser tool that submits a form, a
+spend the plan doesn't declare, and a `## Start` that isn't true (the hook sees that a reviewer ran,
+not what it said).
 
 tests/setup/test_plan_start.py holds the cases.
 """
@@ -586,6 +587,8 @@ DOCKER_PUSH = """push, image push, manifest push, compose push, build: --push, b
 DOCKER_OUTPUT = re.compile(r"\b(?:type=registry|push=true)\b")  # build's --output, bake's --set
 DOCKER_READS = {"ps", "logs", "images", "inspect", "info", "version", "stats", "top", "events",
                 "ls", "list"}
+DOCKER_NOUNS = {"builder", "buildx", "config", "container", "context", "image", "manifest", "network",
+                "node", "plugin", "pod", "secret", "service", "stack", "swarm", "system", "volume"}
 COMPOSE_LONG = {"--file", "--project-name", "--profile", "--env-file", "--project-directory",
                 "--ansi", "--progress", "--parallel"}
 DOCKER_HERE = {"", "default", "desktop-linux", "rootless", "colima", "orbstack"}  # contexts
@@ -791,12 +794,12 @@ def docker(args):
         and any(map(DOCKER_OUTPUT.search, args))
     if pushes:
         return "a container registry"
-    given, words = options(args, "Hcl", {"--host", "--context", "--config", "--log-level"},
-                           stop=True)
-    far = any(v not in DOCKER_HERE if n in ("-c", "--context") else
+    name, address = {"-c", "--context", "--connection"}, {"-H", "--host", "--url"}  # podman's too
+    given, words = options(args, "Hcl", {*name, *address, "--config", "--log-level"}, stop=True)
+    far = any(v not in DOCKER_HERE if n in name else
               not re.match(r"(?:unix|npipe|fd)://|$", v) and away(v)
-              for n, v in given if n in ("-c", "--context", "-H", "--host"))
-    verb = words[:2]  # `container ls`
+              for n, v in given if n in name | address)
+    verb = words[1:2] if {*words[:1]} & DOCKER_NOUNS else words[:1]
     if words[:1] == ["compose"]:  # `compose -f prod.yml logs web`
         verb = options(words[1:], "fp", COMPOSE_LONG, stop=True)[1][:1]
     return "another machine's Docker" if far and not DOCKER_READS & set(verb) else None
@@ -893,7 +896,9 @@ def nested(name, args):
         return [], [(args[i], args[i + 1:]) for i in at if i < len(args)]
     args = [a for a in args if not a.startswith("+")]  # `bash +x -c`
     given, words = options(args, "oO", {"--rcfile", "--init-file"}, stop=True)
-    return (words[:1] if "-c" in {n for n, _ in given} else []), []
+    if "-c" in {n for n, _ in given}:
+        return words[:1], []
+    return [], [(words[0], words[1:])] if words else []  # `bash ops.sh deploy` is `./ops.sh deploy`
 
 
 def told(name, args):
@@ -946,8 +951,6 @@ def call_writes(name, args, outside, cwd, depth):
         scripts, inner = nested(name, args)
         found = [script_writes(s, outside, cwd, depth + 1) for s in scripts]
         found += [call_writes(og.program(n), a, outside, cwd, depth + 1) for n, a in inner]
-        if outside and name in SHELLS and not scripts and (word := told(name, args)):
-            return f"wherever `{word}` sends it"  # `bash ops.sh deploy`
         return next(filter(None, found), None)
     if name == "gh":
         return gh(args)

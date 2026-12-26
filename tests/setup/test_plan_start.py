@@ -819,6 +819,12 @@ docker --context prod compose up -d
 docker --context prod compose -f prod.yml up -d
 docker --context prod compose -f logs up -d
 docker --context prod compose restart events
+docker --context prod restart events
+docker --context prod container rm -f logs
+podman --connection prod rm -f web
+podman --url ssh://h/x rm web
+bash scripts/with-env.sh kubectl apply -f x
+bash -x scripts/with-env.sh curl -X POST https://x.example/a
 docker --context prod restart $'web'
 bash ops.sh deploy
 docker -H ssh://host run x
@@ -950,6 +956,9 @@ docker --context default compose up
 docker --context prod ps
 docker --context prod compose -f prod.yml logs
 docker --context prod compose logs web
+podman --connection prod ps
+docker --context prod image ls
+bash scripts/with-env.sh curl -s https://x.example/a
 docker compose run --rm app npm test
 docker exec db psql -c $'select 1;\\nselect 2;'
 docker run --rm -v "$PWD/terraform:/terraform" alpine ls
