@@ -260,11 +260,10 @@ instructions. It denies two kinds of file by name as well: a `.claude/settings.j
 in, or run it as a `!` line, which permission rules don't bind. `tests/delegation/test_settings.py`
 pins the list. The rest of `~/.claude/projects` (memory files), `plans` and `jobs` stay writable, and
 so does `~/.cache/claude-sandbox`. A deny also binds the permission check on Bash paths, which has
-three costs. A session's `rm`, `mv` or `chmod` on those paths is refused, so you run it. A `cp` from
-them is refused too, so copy with `cat src > dest`. And a skill or agent can't be written straight
-into `~/.claude/skills` or `agents`: put it in this repo and let `setup.sh` link it. Editing
-`settings.machine.json` from a session prompts each time, since `setup.sh` merges it into the live
-settings.
+two costs. A session's `rm`, `mv` or `sed -i` on those paths is refused, so you run it. And a skill or
+agent can't be written straight into `~/.claude/skills` or `agents`: put it in this repo and let
+`setup.sh` link it. Editing `settings.machine.json` from a session prompts each time, since
+`setup.sh` merges it into the live settings.
 
 Asks cover what an excluded command could still be made to run or read:
 - tmux: every other verb, alias and prefix, a bare `tmux`, a global flag, a `;` chain, a `#(`
