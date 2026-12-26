@@ -510,7 +510,9 @@ class BashGuard(Fixture):
         os.symlink(self.proj, os.path.join(self.scratch, "l"))
         os.symlink(self.file, os.path.join(self.scratch, "f.md"))
         for command in (f"echo x > {self.scratch}/l/{self.NAME}", f"echo x > {self.scratch}/f.md",
-                        f"cd {self.scratch}/l && echo x > {self.NAME}"):
+                        f"cd {self.scratch}/l && echo x > {self.NAME}",
+                        # A `..` after a link goes up from where the link leads.
+                        f"echo x > {self.scratch}/l/../{os.path.basename(self.proj)}/{self.NAME}"):
             with self.subTest(command=command):
                 self.denied(command)
         # A temp root that is itself a link, as /tmp is on macOS, holds temp files all the same.
@@ -591,6 +593,8 @@ class BashGuard(Fixture):
     def test_a_bash_c_script_reads_the_tmpdir_it_is_given(self):
         self.denied(f"TMPDIR={self.proj} bash -c 'echo x > $TMPDIR/{self.NAME}'")
         self.assertIsNone(self.run_bash(f"D={self.scratch}/a; echo x > $D/../f.md"))
+        self.denied(f"env TMPDIR={self.proj} bash -c 'echo x > $TMPDIR/{self.NAME}'")
+        self.denied(f"nice env A=1 TMPDIR={self.proj} bash -c 'echo x > $TMPDIR/{self.NAME}'")
         self.assertIsNone(self.run_bash("bash -c 'echo x > $TMPDIR/f.md'"))
 
     def test_an_unreadable_commands_tmpdir_write_follows_the_same_rule(self):

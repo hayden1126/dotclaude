@@ -77,6 +77,7 @@ the shim then denies a command that names a delete and passes any other. Errors,
 commands and denies are logged to $XDG_STATE_HOME/dotclaude/delete-guard.log. Of 1,818 sandbox-off
 commands naming a delete in this machine's transcripts (2026-12-25), none failed to parse.
 """
+import functools
 import importlib.util
 import itertools
 import json
@@ -387,7 +388,12 @@ DARWIN_HOME_TREES = ("Library", "Desktop", "Documents", "Downloads", "Applicatio
 
 
 def catastrophic(platform=sys.platform):
-    home = os.path.expanduser("~")
+    return trees_of(os.path.expanduser("~"), platform)
+
+
+@functools.lru_cache(maxsize=None)
+def trees_of(home, platform):
+    """catastrophic() for a home, worked out once: a delete can name thousands of files."""
     tops = {"/", "/tmp", "/var", "/usr", "/etc", "/opt", "/bin", "/lib", "/boot", "/root",
             "/home", "/mnt", "/mnt/c", "/mnt/c/Users", "/srv", "/proc", "/sys", "/dev"}
     dirs = (".claude", ".config", ".local", ".local/share", ".local/state", ".ssh", "code",
@@ -537,12 +543,11 @@ def walk(command, state, exact, depth=0):
             paths = [a for a in args if not a.startswith("-") or a == "-"]
         elif name == "find" and any(deletes_at(args, k) for k in range(len(args))):
             paths = find_roots(args)
-            if FIND_FOLLOWS.intersection(args):  # a root that is a link is gone through
-                paths += [f"{p}/" for p in paths if "$" not in p and "%" not in p]
             filtered = all_filtered(args)
         else:
             continue
-        verdict = check(name, paths, state, filtered, exact)
+        verdict = check(name, paths, state, filtered, exact,
+                        name == "find" and not FIND_FOLLOWS.isdisjoint(args))
         if verdict:
             return verdict
     return None
@@ -639,9 +644,10 @@ def shown_real(target):
     return plain if led == os.path.normpath(os.path.expanduser(target)) else f"{plain}, really {led}"
 
 
-def check(name, paths, state, filtered, exact):
+def check(name, paths, state, filtered, exact, follows=False):
     """A deny for the first untrusted or catastrophic path. A filtered find (the module docstring
-    says which) is only held to the untrusted rules, the cwd's included in the exact walk."""
+    says which) is only held to the untrusted rules, the cwd's included in the exact walk. follows:
+    a find that goes through a root that is a link, so its root is read with a slash too."""
     for p in paths:
         shown = SUBSTITUTION.sub("$(...)", p).replace(SUBSHELL, "$(...)")
         why = problem(p, state)
@@ -654,6 +660,8 @@ def check(name, paths, state, filtered, exact):
         if filtered and not exact:
             continue
         cands = candidates(p, state)
+        if follows:
+            cands += [f"{c}/" for c in cands if c]
         for target in cands:
             if not filtered and is_catastrophic(target):
                 return (f"delete-guard: this sandbox-off {name} would delete {p} "

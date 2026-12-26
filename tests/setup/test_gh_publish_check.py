@@ -346,7 +346,7 @@ class Files(Base):
 
     def test_a_projects_read_deny_rules_refuse_the_file(self):
         for rel in ("private/x.md", "deep/private/x.md", "a/.env", "notes/x.secret.md", "open/b.md",
-                    "notes/deep/x.secret.md"):
+                    "notes/deep/x.secret.md", "my notes/x.md"):
             self.write("proj/" + rel, "x\n")
         home = pwd.getpwuid(os.getuid()).pw_dir
         for rule, hit, miss in (
@@ -360,12 +360,13 @@ class Files(Base):
                 ("notes/*.secret.md", "notes/x.secret.md", "notes/deep/x.secret.md"),
                 ("*.secret.md", "notes/x.secret.md", "open/b.md"),
                 ("**/private/**", "deep/private/x.md", "open/b.md"),
+                ("./my\\ notes/**", "my notes/x.md", "open/b.md"),
                 ("**", "open/b.md", None)):
             for name in ("settings.json", "settings.local.json"):
                 with self.subTest(rule=rule, name=name):
                     path = self.write(f"proj/.claude/{name}", json.dumps(
                         {"permissions": {"deny": [f"Read({rule})", "Bash(rm *)", 5]}}))
-                    self.assertIn("read deny", self.denied(f"gh pr comment 5 -F {hit}"))
+                    self.assertIn("read deny", self.denied(f"gh pr comment 5 -F '{hit}'"))
                     if miss:
                         self.assertIsNone(self.judge(f"gh pr comment 5 -F {miss}"))
                     os.unlink(path)

@@ -334,6 +334,7 @@ def rule_covers(rule, path, *bases):
     of bases (the docs don't say which folder counts), at any depth when x is one name. `*` stays
     in one name and `**` doesn't, a rule for a folder covers what is in it, and `[...]` is read
     as any one character, so a doubt refuses."""
+    rule = re.sub(r"\\(.)", r"\1", rule)  # an escaped space, as in .gitignore
     if rule.startswith("//"):
         bases, rule = ("/",), rule[2:]
     elif rule.startswith("~/"):

@@ -68,7 +68,7 @@ hook's own, or /tmp. Plain /tmp is judged. No shrink rule: the new size can't be
   set more than once, with +=, or through export, local, read and the like with a value, is
   unknown, unless every value is a temp path. $HOME, $PWD and `$_` resolve too, a `for` variable
   over plain words is each of them, `${NAME}` and `${NAME:?word}` read as $NAME (and
-  `${TMPDIR:-word}` as $TMPDIR), any other default is an unknown part, and a relative target in a
+  `${TMPDIR:-word}` as $TMPDIR, with the sandbox off only for the word /tmp), any other default is an unknown part, and a relative target in a
   temp cwd is temp whatever it holds. A path with an unknown part (a variable this can't follow, a
   substitution, a glob) is judged by globbing it, each unknown part a `*`: no existing, non-empty
   file matches, so nothing can be emptied, and it passes. The lexer drops quotes, so a path that
@@ -579,6 +579,9 @@ class Writes:
                     given[var] = self.value(var, value, cwd, vars_)
                 words = words[1:]
             name, args = self.head(words)
+            for w in words[:len(words) - len(args) - 1]:  # `env TMPDIR=x bash -c`
+                if (m := SET.fullmatch(w)) and m.group(1) in TEMP_VARS:
+                    given[m.group(1)] = self.value(*m.groups(), cwd, vars_)
             if name in DECLARES and any(a.split("=")[0] == "OLDPWD" for a in args):
                 prev = ANYWHERE  # `export OLDPWD=x`, `unset OLDPWD`
             if name in CD_COMMANDS:
@@ -832,8 +835,8 @@ class Writes:
         variants = self.variants(word, vars_)
         if variants == [(None, None)]:
             return [UNKNOWN]
-        found = [self.resolve(w, c, values) for w, values in variants if w is not None
-                 for c in cwds]
+        found = [self.resolve(w, c, values, physical=p) for w, values in variants if w is not None
+                 for c in cwds for p in ((False, True) if ".." in w else (False,))]
         return [UNKNOWN] if UNKNOWN in found else list(dict.fromkeys(found))
 
     def prior(self, name, cwds, vars_):
@@ -850,7 +853,8 @@ class Writes:
             return self.value(name, self.env[name], cwds, {})
         return UNSET
 
-    def resolve(self, word, cwd, vars_, new_ok=True, pattern=False, concrete=False):
+    def resolve(self, word, cwd, vars_, new_ok=True, pattern=False, concrete=False,
+                physical=False):
         """The absolute path a target word names, TEMP, NEW or UNKNOWN. cwd may be TEMP or
         UNKNOWN too, after a cd this can't follow into a path. A relative word is TEMP in a temp
         cwd whatever its variables hold. A word with an unknown part (a variable, a
@@ -859,7 +863,8 @@ class Writes:
         (a variable's value), such a path comes back as it is, WILD and all. With concrete (to
         check a dir on disk), a temp path comes back as a path where it can ($TMPDIR as its
         value, when the hook's env has one); a mktemp variable or a temp cwd stays TEMP (it is
-        there), and any other temp variable is UNKNOWN."""
+        there), and any other temp variable is UNKNOWN. With physical, a `..` after a link goes up
+        from where the link leads, as the write itself does."""
         if len(word) > PATH_MAX or "\n" in word:
             return UNKNOWN  # no path: a script or text passed as a word
         m = VAR.match(word)
@@ -914,6 +919,8 @@ class Writes:
         path = re.sub(r"^//+", "/", os.path.normpath(word))  # normpath keeps a leading `//`
         if WILD in path or re.search(r"[*?\[]", path):
             return path if pattern else self.unseen(path) if new_ok else UNKNOWN
+        if physical and WILD not in word:
+            path = os.path.realpath(word)
         return TEMP if temp_path(path, self.env) and not concrete else path
 
     def unseen(self, path):

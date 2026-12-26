@@ -179,7 +179,8 @@ Each level reads commits, never the index or the working tree:
         (paths, and content on either end of each change, so code a PR takes away counts; of a
         .md, only the path).
         Denied once per touched skill and head unless
-        the transcript (or the parent's, for a subagent) holds an Agent or Task call whose
+        the transcript (or the parent's, for a subagent) holds an Agent or Task call, with a
+        result that isn't an error, whose
         prompt has that head's marker, `[practices:review:<sha12>]`, so a review clears only
         the commit it judged; the reason carries each skill's gate lines and the marker in one
         block to paste into a reviewer brief. The head's own marker is read first, with that

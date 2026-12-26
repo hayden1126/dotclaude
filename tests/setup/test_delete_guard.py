@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import _down
 
@@ -600,6 +601,17 @@ class DeleteGuard(unittest.TestCase):
             with self.subTest(command=command, cwd=cwd):
                 self.assertFalse(self.denied(command, cwd))
 
+    def test_a_delete_of_many_files_is_judged_well_inside_the_limit(self):
+        spec = importlib.util.spec_from_file_location(
+            "delete_guard_n", os.path.join(REPO, "hooks", "delete_guard.py"))
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        with mock.patch.object(guard.os.path, "realpath", wraps=os.path.realpath) as real:
+            self.assertIsNone(guard.judge("rm -f " + " ".join(
+                f"/a/b/f{i}" for i in range(500)), "/a/b"))
+        # Counted, not timed: a few per target in each of the two walks, never the whole tree list.
+        self.assertLess(real.call_count, 500 * 5)
+
     def test_an_empty_path_is_no_path_to_rm_and_the_folder_to_find(self):
         for command in ('x=""; rm -f $x notes.txt', 'x=; rm -rf "$x"'):
             with self.subTest(command=command):
@@ -620,6 +632,7 @@ class DeleteGuard(unittest.TestCase):
                              (f"cd {link} && rm -rf ./*", None), ("rm -rf l/*", self.tmp),
                              ("rm -rf ./*", link), (f"find {link}/ -delete", None),
                              (f"find -L {link} -delete", None), ("find -H l -delete", self.tmp),
+                             (f'L={link}; find -L "$L" -delete', None),
                              (f"rm -rf {self.tmp}/data/*", None)):  # a home tree that is a link
             with self.subTest(command=command, cwd=cwd):
                 self.assertTrue(self.denied(command, cwd))
