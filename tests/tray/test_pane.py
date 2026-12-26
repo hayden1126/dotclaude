@@ -655,6 +655,41 @@ class InTmux(unittest.TestCase):
         self.assertEqual(self.trays(), {tray: 52})
         self.assertEqual(self.shows(), "open")
 
+    def test_a_click_on_the_left_edge_makes_it_a_strip_at_every_width(self):
+        item = self.file("Which one?", kind="waiting")
+        tray = self.tray("x")
+        self.see(tray, "Which one?")
+        self.keys(tray, "Down", "a")
+        self.keys(tray, "-l", "half a th")
+        self.see(tray, "half a th")
+        self.keys(tray, "Escape")
+
+        def press(column, row):
+            time.sleep(trayview.STILL + 0.2)
+            self.keys(tray, "-l", f"\x1b[<0;{column};{row}M")
+        for width, column, row in ((52, 1, 1), (60, 2, 30), (44, 1, 16)):
+            with self.subTest(width=width):
+                if width != 52:
+                    self.keys(tray, "w")
+                self.wait(lambda: self.trays() == {tray: width}, f"not {width} wide")
+                press(trayview.EDGE + 1, row)  # right beside the edge
+                time.sleep(0.5)
+                self.assertEqual(self.trays(), {tray: width})
+                press(column, row)
+                self.wait(lambda: self.trays() == {tray: 3}, "not a strip")
+                press(2, row)
+                self.wait(lambda: self.trays() == {tray: width}, "not open again")
+        self.see(tray, "half a th")
+        self.assertEqual(self.item(item)["state"], "open")
+
+    def test_the_number_of_a_tab_by_its_window(self):
+        other = self.tmux("new-window", "-d", "-t", "t:7", "-P", "-F", "#{window_id}", "sleep", "600")
+        self.tmux("new-session", "-d", "-s", "elsewhere", "sleep", "600")
+        with mock.patch.dict(os.environ, TMUX=f"{self.server},0"):
+            self.assertEqual(traypane.tab_numbers(self.claude),
+                             {self.show("#{window_id}"): 0, other.stdout.strip(): 7})
+            self.assertEqual(traypane.tab_numbers("%99"), {})
+
     def test_claude_zoomed_hides_it(self):
         tray = self.tray("x")
         self.tmux("resize-pane", "-Z", "-t", self.claude)

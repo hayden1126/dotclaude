@@ -129,6 +129,13 @@ test('on: the program runs by its own path, and the tool is there from turn one'
   expect(seen.bells).toBe(1)
 })
 
+test('loaded again in a running session: a call that comes before its start waits for it', async ($, on) => {
+  engine(on, { store: { list: { items: [] } } })
+  const early = useTool($, { action: 'list' })
+  await start($)
+  expect(await early).toEqual({ result: '{"items":[]}' })
+})
+
 test('the tool refuses what is not Claude\'s to do, and never forwards a made-up field', async ($, on) => {
   const seen = engine(on, { store: { add: { id: 7, rev: 1 } } })
   await start($)
@@ -648,6 +655,31 @@ test('an Esc is told to the pane, and the next turn takes it back', async ($, on
   await turn($)
   await seen.clock.settle()
   expect(stops(seen)).toEqual(['esc', 'no'])
+})
+
+test('a plan he is asked about is told as its call starts, and taken back unless an Esc has said its own', async ($, on) => {
+  const seen = engine(on)
+  let answer = () => {}
+  on('tool.call', { tool: 'ExitPlanMode' }, () => new Promise<any>(done => { answer = () => done({ result: 'yes' }) }))
+  on('tool.call', { tool: 'Bash' }, () => ({ result: 'ran' }) as any)
+  await start($)
+  const ask = (tool: string) => ($ as any).tool.call({ tool, plan: 'x', command: 'x' })
+  await turn($)
+  await ask('Bash')
+  const first = ask('ExitPlanMode')
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['plan'])
+  answer()
+  await first
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['plan', 'no'])
+  const second = ask('ExitPlanMode')
+  await seen.clock.settle()
+  await complete($, 'aborted')
+  answer()
+  await second
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['plan', 'no', 'plan', 'esc'])
 })
 
 test('a call that broke off may have been taken: the next turn takes it back too', async ($, on) => {

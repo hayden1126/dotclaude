@@ -24,8 +24,9 @@ type Sent = {
   sight?: { before: boolean | null; after: boolean }
   typed: boolean  // it went along with a prompt, which he may take back out of the queue
 }
-/** How the session stopped, until its next turn. The pane says so: a tick may start nothing then. */
-type Stopped = 'no' | 'esc' | 'error'
+/** How the session stopped, until its next turn. The pane says so: a tick may start nothing then.
+ *  plan: it waits for his yes to one, which the lead's Tray shows. */
+type Stopped = 'no' | 'esc' | 'error' | 'plan'
 type Text = { mark: string; text: string }
 /** One that Claude has seen. */
 type Heard = Sent & { mark: string }
@@ -71,7 +72,7 @@ export const isOn = () => session.isOn
 // ---- the session's start, the bell, switching off
 
 /** Turn the Tray on for this session, at its place in the store (whereAmI's answer). pid: Claude's, by
- *  which the Stop hook knows that this is its session (trayreply.py). */
+ *  which the Stop hook knows that this is its session (trayhooks.py). */
 export async function start($: EngineInterface, at: string, pid: string) {
   session.me = { at, session: `${pid}.${session.me.session}` }
   session.dispose = (await $.tool.register(words.TOOL)).dispose
@@ -461,9 +462,14 @@ export async function replaced($: EngineInterface) {
   await inLine(() => recheck($)).catch(err => debug($, 'recheck', err))
 }
 
-export function toolStarted($: EngineInterface) {
+export function toolStarted($: EngineInterface, tool: string) {
   session.tools++
+  // Claude Code's own files don't tell a plan from a permission prompt while it is open.
+  if (tool === 'ExitPlanMode') stoppedBy($, 'plan')
   if (session.rang) look($)
 }
 
-export function toolEnded() { session.tools = Math.max(0, session.tools - 1) }
+export function toolEnded($: EngineInterface) {
+  session.tools = Math.max(0, session.tools - 1)
+  if (session.stopped === 'plan') stoppedBy($, 'no')  // an Esc on the plan may have said its own
+}

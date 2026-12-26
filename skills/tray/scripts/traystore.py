@@ -57,7 +57,7 @@ KINDS = ("step", "waiting", "guide", "note", "question")
 REASONS = ("answered elsewhere", "replaced", "no longer applies", "done")
 NOT_FOR_THE_TRAY = "not for the Tray"  # his own reason, when he removes one
 SHOWN = ("open", "strip", "empty")  # what the pane shows: all of it, a count, or nothing to show
-STOPPED = ("no", "esc", "error")
+STOPPED = ("no", "esc", "error", "plan")
 CLAUDES = ("add", "edit", "withdraw", "list", "show")
 TITLE_MAX = 120
 BODY_MAX = 20_000  # characters of an item's details, as JSON
@@ -787,7 +787,7 @@ def mark_as(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
 
 
 def set_stopped(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
-    """The session's turn broke off, or a new one started: the pane shows which."""
+    """The session's turn broke off, it asks for his yes to a plan, or it goes on: the panes show which."""
     if not take(d, at.scope, session):
         return {"reader": False}
     d.execute("update reader set stopped=? where scope=?", (needed(request, "stopped"), at.scope))
@@ -893,6 +893,12 @@ def board(d: sqlite3.Connection, at: At) -> dict:
     return {"lane": lane_name(at.scope), "items": items, "closed": closed,
             "lanes": [{"lane": lane, "items": its} for lane, its in lanes.items()],
             "attended": 0 <= ago <= LEASE, "stopped": reader["stopped"] if reader else "no"}
+
+
+def planning(d: sqlite3.Connection, at: At) -> set[str]:
+    """The lanes whose session asks for his yes to a plan. One that was killed there still says so."""
+    rows = d.execute("select scope from reader where stopped='plan' and scope like ?", (f"{at.key}/%",))
+    return {lane_name(row["scope"]) for row in rows}
 
 
 # ---- the pane's own row -----------------------------------------------------------------------

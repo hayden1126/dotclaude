@@ -9,11 +9,13 @@ with the Bash sandbox off. test_live.py runs the same cases under unittest."""
 import contextlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from rig import REFUSE, Session, World, bash, call, hold, lanelib, no_real_state, say, traystore
 
@@ -783,6 +785,34 @@ def restarts(world, check):
 
 
 @case
+def installed_again(world, check):
+    """An install links a different checkout while a session runs, so Claude Code loads the plugin again: no
+    call of the tool fails or asks for a permission, and the bell, the pane and his ticks go on."""
+    link = world.home / ".claude/skills/tray"
+    old, new = world.root / "old", world.root / "new"
+    link.rename(old)
+    shutil.copytree(old, new, symlinks=True)
+    with (new / "hooks/words.ts").open("a") as f:
+        f.write("// new\n")
+    link.symlink_to(old)
+    s = world.session().start().reads()
+    item = s.file(kind="step", title="ONE", waits=True)
+    tray, reader = s.shows("open"), s.sql("select session from reader")
+    listed = [call(action="list")]
+    before = s.begin("go", [bash(2)], *[listed] * 30, [say("end")])
+    (world.root / "next").symlink_to(new)
+    (world.root / "next").replace(link)
+    s.wait(lambda: len(s.requests) >= before + 32 and s.requests[-1].done, 30, "all the calls")
+    check("it was loaded again", s.sql("select session from reader") != reader)
+    results = s.requests[-1].text.split("[tool_result]")[2:]
+    check("every call is answered", len(results) == 30 and all('"title":"ONE"' in r for r in results),
+          [r[:200] for r in results if '"title":"ONE"' not in r][:2])
+    s.he("tick", item)
+    s.hears('"ONE": Hayden ticked it')
+    check("a tick arrives, and the pane is the same one", s.tray == tray, s.tray)
+
+
+@case
 def passed(world, check):
     """/pass itself: pass-respawn restarts Claude in its pane once the turn is over. What he does as
     the last reply is written goes along with the resume prompt, or, if it wakes the session, starts
@@ -1124,14 +1154,20 @@ def dialogs_of_lanes(world, check):
     lead = world.session("lead").start().reads()
     tray = lead.shows("empty")
     lane = world.session("lane-d").start("--permission-mode", "plan").reads()
-    world.tmux("move-window", "-d", "-s", lane.pane, "-t", f"{lead.pane}:7")
+    home = world.tmux("display", "-p", "-t", lead.pane, "#{session_name}")
+    world.tmux("move-window", "-d", "-s", lane.pane, "-t", f"{home}:7", check=True)
     screen = lambda: world.tmux("capture-pane", "-p", "-t", tray)
     question = {"question": "Which look?", "header": "Look", "multiSelect": False, "options": [
         {"label": "Plain", "description": "a"}, {"label": "Bold", "description": "b"}]}
     is_open = False
-    for kind, tool in (("question", ("tool", "AskUserQuestion", {"questions": [question]})),
-                       ("permission", ("tool", "Bash", {"command": "touch made-by-the-test"})),
-                       ("plan", ("tool", "ExitPlanMode", {"plan": "1. Do it."}))):
+    for kind, tool, yes in (
+            ("question", ("tool", "AskUserQuestion", {"questions": [question]}), ["Enter"]),
+            ("permission", ("tool", "Bash", {"command": "touch made-by-the-test"}), ["Down", "Enter"]),
+            ("plan", ("tool", "ExitPlanMode", {"plan": "1. Do it."}), ["Enter"])):
+        if kind == "plan":  # it reads the plan from the file it named in its first request
+            plan = Path(re.search(r"/\S+/\.claude/plans/[\w-]+\.md", lane.requests[0].text)[0])
+            plan.parent.mkdir(exist_ok=True)
+            plan.write_text("1. Do it.\n")
         lane.script.replies = [[tool], [say("done")]]
         lane.type(f"now the {kind}")
         if not is_open:
@@ -1145,7 +1181,7 @@ def dialogs_of_lanes(world, check):
         with contextlib.suppress(TimeoutError):
             lead.wait(lambda: row in screen(), 15, row)
         check(f"{kind}: it shows, with its tab", row in screen(), f"{screen()}\n{lane.screen()}")
-        lane.press("Enter")
+        lane.press(*yes)
         with contextlib.suppress(TimeoutError):
             lead.wait(lambda: "lane-d" not in screen(), 10, "its end")
         check(f"{kind}: it goes once answered", "lane-d" not in screen(), f"{screen()}\n{lane.screen()}")

@@ -466,9 +466,10 @@ class ThePane(Store):
     def test_the_board_says_that_the_session_has_stopped(self):
         self.pending()
         self.assertEqual(self.board()["stopped"], "no")
-        for why in ("esc", "error"):
+        for why in ("esc", "error", "plan"):
             self.assertEqual(self.op("state", stopped=why), {"ok": 1})
             self.assertEqual(self.board()["stopped"], why)
+            self.assertEqual(traystore.planning(self.d, self.at()), {"x"} if why == "plan" else set())
         self.op("state", stopped="no")
         self.assertEqual(self.board()["stopped"], "no")
 

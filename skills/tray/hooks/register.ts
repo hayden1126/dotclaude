@@ -2,7 +2,7 @@
 //
 // Off is the default, and then this module does one thing: as a session starts it asks
 // scripts/tray-store whether the repo has the Tray on (`lane init --tray`). When it hasn't, no
-// other hook, tool, helper or text exists. A session that could never hear an answer (headless, in
+// tool, helper or text exists, and no other hook but the one that would answer the tool. A session that could never hear an answer (headless, in
 // the background) doesn't even ask, and lists what waits on Hayden in its reply, as before.
 //
 // hooks/delivery.ts holds the rules, hooks/store.ts the calls to the store, hooks/pane.ts the pane
@@ -50,6 +50,16 @@ async function useTool($: EngineInterface, e: Record<string, unknown>) {
 
 export const register: Register = on => {
   let hasStarted = false  // a second session.start in one process hooks nothing twice
+  let settle = () => {}
+  const settled = new Promise<void>(done => { settle = done })
+
+  // Attached as the module loads, because Claude Code loads it again in a running session when an install
+  // changes it. The tool is still there then, and a call that no hook answers before session.start is
+  // through asks him for a permission.
+  on('tool.call', { tool: 'mcp__tray__tray' }, async ($, e) => {
+    await settled
+    return await useTool($, e) as any
+  })
 
   on('session.start', async ($, e, next) => {
     if (hasStarted || !e.isInteractive) return next(e)
@@ -62,17 +72,17 @@ export const register: Register = on => {
     } catch (err) {  // no tool, so what waits is listed in the reply
       debug($, 'start', err)
       return next(e)
+    } finally {
+      settle()
     }
-
-    on('tool.call', { tool: 'mcp__tray__tray' }, ($, e) => useTool($, e) as any)
 
     on('tool.call', async ($, e, next) => {
       if (e.agentId || !isOn()) return next(e)
-      toolStarted($)
+      toolStarted($, e.tool)
       try {
         return await next(e)
       } finally {
-        toolEnded()
+        toolEnded($)
       }
     })
 

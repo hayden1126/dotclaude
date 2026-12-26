@@ -304,7 +304,8 @@ class Pane:
             if t - self.dialogs_read >= ASK_LANES:
                 self.dialogs_read = t
                 try:
-                    self.view.dialogs = traydialogs.dialogs(self.lanes, lambda: tab_numbers(self.me))
+                    self.view.dialogs = traydialogs.dialogs(
+                        self.lanes, lambda: tab_numbers(self.me), lambda: traystore.planning(self.d, self.at))
                 except Exception:  # as for the lanes: Claude Code's files are its own to change
                     self.view.dialogs = {}
         was, self.view.files = self.view.files, {
