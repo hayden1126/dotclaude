@@ -1307,7 +1307,7 @@ def names_what_cant_wake(world, check):
           and "already ticked or answered T1" in s.requests[-1].text and s.state(again) == "open", n)
     sent_back("and", [say(f"Waiting on you: T{theirs}")], [say("Lane q has it.")])
     check("it waits on a lane's item: told that nothing there reaches it",
-          f"T{theirs} is not an open item of this session" in s.requests[-1].text)
+          f"don't wait there: T{theirs}." in s.requests[-1].text)
     once = s.file(kind="step", title="DONE-ONCE", waits=True)
     s.he("tick", once)
     s.hears('"DONE-ONCE": Hayden ticked')

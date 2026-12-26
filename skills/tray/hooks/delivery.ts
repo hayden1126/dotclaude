@@ -443,12 +443,18 @@ function allBack() {
   back(...session.sent.keys())
 }
 
-/** The context holds a summary: list the open items again. */
+/** The context holds a summary: list the open items again, and say the rest again too. What went along
+ *  with the news before doesn't count any more, so none of it is put back if a text turns out gone. */
 export function compacted() {
   session.fresh = true
   session.shown = null
   session.toldHidden = false
+  for (const texts of [session.sent, session.loose])
+    for (const [mark, x] of texts) texts.set(mark, newsOnly(x))
+  session.heard = session.heard.map(x => ({ mark: x.mark, ...newsOnly(x) }))
 }
+
+const newsOnly = ({ seqs, typed }: Sent): Sent => ({ seqs, typed, listed: false })
 
 /** A clear, a resume or a rewind: a turn that ends in this conversation says nothing about what is
  *  no longer in it. */
@@ -456,8 +462,6 @@ export async function replaced($: EngineInterface) {
   compacted()
   session.sent.clear()
   session.loose.clear()
-  // compacted() has everything else said again: only the news is still to check.
-  session.heard = session.heard.map(({ mark, seqs, typed }) => ({ mark, seqs, typed, listed: false }))
   broke()
   session.hushed = false
   stoppedBy($, 'no')

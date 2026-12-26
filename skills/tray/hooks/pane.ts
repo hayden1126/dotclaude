@@ -15,7 +15,7 @@ const view = {
   shows: null as Shows | null,  // null: not said yet, or a different session has the lane
   since: 0,  // when it came up
   opens: 0,  // attempts since it last stood for a while
-  isDue: false,  // an attempt is on its way
+  attempt: 0,  // the number of the one that may still open it: each new one takes the place of the last
   isMissing: false,  // gone, and opening it hasn't helped
   hasTmux: true,
   onPhone: false,  // his last message came from there
@@ -36,6 +36,7 @@ export async function paneShows($: EngineInterface, at: string, shows: Shows) {
   const now = await $.clock.now()
   if (shows !== 'gone') {
     view.isMissing = false
+    view.attempt++  // none is needed now
     if (!wasUp) view.since = now
     return
   }
@@ -51,11 +52,11 @@ export function forgetPane() {
 }
 
 function openLater($: EngineInterface, at: string) {
-  if (view.isDue || !view.hasTmux) return
-  view.isDue = true
+  if (!view.hasTmux) return
+  const mine = ++view.attempt
   const wait = timing.PANE_AGAIN[Math.min(view.opens, timing.PANE_AGAIN.length - 1)]!
   $.clock.after(wait, () => {
-    view.isDue = false
+    if (view.attempt !== mine) return
     open($, at).catch(err => debug($, 'pane', err))
   })
 }

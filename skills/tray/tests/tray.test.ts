@@ -433,6 +433,21 @@ test('one that stood for a minute is opened again at once', async ($, on) => {
   expect(seen.opened).toBe(2)
 })
 
+test('and so is one whose last attempt was to be followed by one much later', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: true }, { pane: 'gone' })
+  for (const wait of [5_000, 30_000]) { await seen.clock.advance(wait); await seen.clock.settle() }
+  expect(seen.opened).toBe(3)
+  await says(seen, { pane: 'open' })
+  await seen.clock.advance(60_000)
+  await says(seen, { pane: 'gone' })
+  expect(seen.opened).toBe(4)
+  await says(seen, { pane: 'open' })
+  await seen.clock.advance(3_600_000)
+  expect(seen.opened).toBe(4)
+})
+
 test('outside tmux it is tried once', async ($, on) => {
   const seen = engine(on, { open: () => 3 })
   await start($)
@@ -546,6 +561,27 @@ test('a summary took it out of the conversation: it is said again', async ($, on
   await $.prompt.submit({ text: 'two', ...TYPED })
   expect(seen.entered[1]!.context[0]).toMatch(HIDDEN)
 })
+
+for (const [what, isHeard] of [['heard', true], ['still on its way', false]] as const)
+  test(`a summary, with an older word on the pane ${what}: that one doesn't count again`, async ($, on) => {
+    const seen = engine(on)
+    await start($)
+    await says(seen, { holder: true }, { pane: 'strip' })
+    await $.prompt.submit({ text: 'one', ...TYPED })
+    await request($, seen, seen.entered[0]!.context[0]!)
+    await complete($, 'answer')
+    await says(seen, { pane: 'open' })
+    await $.prompt.submit({ text: 'two', ...TYPED })
+    expect(seen.entered[1]!.context[0]).toMatch(AGAIN)
+    if (isHeard) await request($, seen, seen.entered[1]!.context[0]!)
+    await ($ as any).session.compact({ trigger: 'auto',
+      messages: [{ role: 'user', text: 'a summary', toolUses: [] }] })
+    await complete($, 'aborted')
+    seen.request = ''
+    await says(seen, { pane: 'strip' })
+    await $.prompt.submit({ text: 'three', ...TYPED })
+    expect(seen.entered[2]!.context[0]).toMatch(HIDDEN)
+  })
 
 test('what a prompt he took back said about the pane is said again', async ($, on) => {
   const seen = engine(on)

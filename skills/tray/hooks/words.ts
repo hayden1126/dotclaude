@@ -122,8 +122,9 @@ export function objections(v: Verdict): Map<string, string> {
     + 'for them to do. Withdraw it, or if it has to be done again, edit its text to say what is '
     + 'still wrong: that opens it again.')
   if (v.foreign.length) why.set('foreign',
-    `${names(v.foreign)} is not an open item of this session, so nothing the user does there `
-    + 'reaches you. If it belongs to a lane, message the lane.')
+    `Not an open item of this session, so don't wait there: ${names(v.foreign)}. It is closed, `
+    + 'maybe because the user has just taken it off the Tray, or belongs to a different lane. If '
+    + 'you need something from that lane, message it.')
   return why
 }
 
