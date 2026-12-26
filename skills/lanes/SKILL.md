@@ -636,6 +636,8 @@ inherits the lead from it.
             continue
         a = r.get("attachment") if isinstance(r.get("attachment"), dict) else {}
         t = r.get("toolUseResult") if isinstance(r.get("toolUseResult"), dict) else {}
+        d = r.get("permissionDecision")  # who accepted a plan; older rows lack it
+        his = d is None or (isinstance(d, dict) and str(d.get("source")).startswith("user"))
         if r.get("isMeta") or r.get("isSidechain"):
             continue
         text = None
@@ -645,7 +647,8 @@ inherits the lead from it.
             notes = {q: a.get("notes") for q, a in (t.get("annotations") or {}).items()
                      if isinstance(a, dict) and a.get("notes")}
             text = {"answers": t["answers"], "notes": notes} if notes else t["answers"]
-        elif ("plan" in t and t.get("isAgent") is not True) or r.get("toolDenialKind") == "user-rejected":
+        elif (("plan" in t and t.get("isAgent") is not True and his)
+              or r.get("toolDenialKind") == "user-rejected"):
             text = r["message"]["content"]
         if text is not None:
             print(r.get("timestamp"), json.dumps(text))
@@ -654,7 +657,9 @@ inherits the lead from it.
 
     It keeps his typed prompts (also those typed while the lane worked), his question-dialog
     answers with any note he added, plan approvals and refusals of a tool call with his note. It
-    drops what only looks like a turn: skill bodies, other sessions' messages, task notices. Some
+    drops what only looks like a turn: skill bodies, other sessions' messages, task notices, and
+    a plan that a hook started without his click, whose result says "User has approved your
+    plan" all the same: that is never his approval. Some
     lines print as typed but aren't his: the lane's first prompt, which `lane open` sends, and what
     a /pass sends (`/compact ...` and "Read your lane record ..., then continue with the approved
     next step.": its "approved" is the pass's, not a new word of his).
