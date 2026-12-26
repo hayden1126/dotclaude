@@ -577,6 +577,17 @@ class Shim(LanesRepo):
         self.assertIn("`Waiting on you: T7`", on)
         self.assertEqual(on.replace(sc.TRAY, ""), off)
 
+    def test_a_block_looks_the_repo_up_once(self):
+        rows = [notice(), say()]
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(
+                sc.lanes_lib(), "resolve", wraps=sc.lanes_lib().resolve) as resolve:
+            sc.repo_of.cache_clear()
+            lane = sc.lane_of(self.transcript)
+            payload = {"session_id": SID, "prompt_id": PID, "transcript_path": self.transcript,
+                       "last_assistant_message": "Step 1 is committed."}
+            self.assertEqual(sc.explain(payload, lane, rows)[1], "block")
+        self.assertEqual(resolve.call_count, 1)
+
     def test_the_main_checkout_and_a_plain_dir_never_block(self):
         for cwd in (self.main, self.tmp):
             with self.subTest(cwd=cwd):

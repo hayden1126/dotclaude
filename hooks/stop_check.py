@@ -92,7 +92,7 @@ REASON = (MARKER + " This lane turn ends with nothing to wait on: no Waiting on 
 # Said only where the repo has the Tray on (skills/tray). "Where": a headless session has no tool.
 TRAY = (" Where you have the `tray` tool, a step only he can do or a value you need from him goes "
         "on the Tray instead, marked waits, and your reply ends with `Waiting on you: T7`, ids "
-        "only.")
+        "only, beside any approval on that same list.")
 CTX_PAST = ("Context is {n}, past the auto-pass soft tier ({soft}): run the pass skill instead "
             "of starting new work.")
 CTX_SOFT = "If context is past the auto-pass soft tier ({soft}), run the pass skill instead."
@@ -134,8 +134,10 @@ def wait_heading() -> re.Pattern:
                       + r"(?:[\W_]*lists?(?=[*_`]*:|[\W_]*$))?[\W_]*(.*)$", re.IGNORECASE)
 
 
+@functools.cache
 def repo_of(transcript):
-    """The lanelib.Repo the session was launched in, or None. The launch dir is the transcript's
+    """The lanelib.Repo the session was launched in, or None. Kept, since a block asks twice and
+    settings.json ends the hook at 5 s: a second git call could cost the block. The launch dir is the transcript's
     first recorded cwd: the payload's cwd follows a Bash `cd`, so a lead that cd'd into a lane
     would read as that lane."""
     lanelib = lanes_lib()

@@ -37,12 +37,14 @@ session that changes the words opens the item again, because his tick was about 
 ## When a session files one
 
 Two texts tell it: the rule in `CLAUDE.md` (Voice), which every session loads and which applies where the
-`tray` tool exists, and the tool's own description, which is in each request. Both say the same: a step
-only Hayden can do, and what he will need again, go on the Tray before the reply is written. Progress,
-results and explanations stay in the chat, a request for an approval stays on the chat's "Waiting on you"
-list, and a question goes in the question dialog.
+`tray` tool exists, and the tool's own description, which is in each request. By both, a step only Hayden
+can do, and what he will need again, go on the Tray before the reply is written, while progress, results,
+explanations and requests for an approval stay in the chat. The rule adds that a question goes in the
+question dialog, and how a reply ends.
 
 A session that stops for an item marks it `waits` and ends its reply with `Waiting on you: T7`, ids only.
+An approval it needs too is an entry of its own on that same list, since only a reply's last list is read.
+While he can't see the Tray, the plugin asks for what each item says beside its id.
 The stop check and the tab's "needs you" mark read that line as they read a list.
 
 `lane asks` lists what waits on him in every lane, items on the Tray included (`docs/lanes.md`, "Idle
@@ -170,8 +172,8 @@ start again. The lead can read those items and message the lane, but can't chang
 When a reply ends with a "Waiting on you" list, the plugin compares the list with the Tray and may send
 the reply back, at most once per reason in a turn: an entry is on no item, an item it waits for
 isn't marked `waits`, an item is already ticked or answered, or an item is closed or belongs to a different lane. A
-request for an approval belongs in the chat and isn't sent back. The check knows one by its wording, so an
-unusual one can go back once, with a text that says approvals stay in the chat. `hooks/stop_check.py` reads the
+request for an approval belongs in the chat and isn't sent back. The check knows one by its wording, so one
+worded differently can go back once, with a text that says approvals stay in the chat. `hooks/stop_check.py` reads the
 list, so this check and the stop check agree on what a list is.
 
 ## On and off

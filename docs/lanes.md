@@ -95,7 +95,7 @@ writer, and every other place links to it.
 | 6 | How will we build it? | Design | the lane's `.lane/PLAN.md`; cross-lane design goes in the project `PLAN.md` or `docs/` | the lane, or the lead for cross-lane | lane / durable |
 | 7 | What was decided, by whom, and on what evidence? | Rulings | the record's "Decisions": `Hayden picked chip row + preview (2026-10-11); evidence: <artifact path>, session <id>`. Promoted at merge into the PR body; also to memory if it constrains future work | the lane | lane, then durable |
 | 8 | Where does it stand, and what's next? | State + handoff | the record's State and Next. A shift-change note in SBAR order: situation, background, assessment, next step | the lane | lane |
-| 9 | What is this lane blocked on Hayden for? | Asks | the record's "Asks for Hayden" (a design pick, push or merge approval), shown by `lane asks` across lanes, with each lane's chat waits (a Waiting on you list in the last reply of its newest session not marked ended). Each ask has one owner, and the lead's stay in its window ("Who asks what") | the lane; cleared after Hayden answers | living |
+| 9 | What is this lane blocked on Hayden for? | Asks | the record's "Asks for Hayden" (a design pick, push or merge approval), shown by `lane asks` across lanes, with each lane's chat waits (a Waiting on you list in the last reply of its newest session not marked ended) and, with the Tray on, its open items there. Each ask has one owner, and the lead's stay in its window ("Who asks what") | the lane; cleared after Hayden answers | living |
 | 10 | What did a delegate produce? | Report (up) | a subagent's report JSON (the delegation contract); a lane's hand-back is a passing `handoff-check` plus a State summary; the PR body to outsiders | the delegate | ephemeral, then PR |
 | 11 | Proof behind a claim | Evidence | `.lane/artifacts/` (mocks, shots, gate logs), mirrored so it survives `worktree remove`; rulings point here | the lane | archived with the record |
 | 12 | Shared machine resources | Env state | `lane.json` port block, `lane serve`'s listener check, live sessions and `lane lock` holders (derived; a hand-kept "machine state" list drifts) | the CLI | live |
@@ -1016,8 +1016,9 @@ sessions only:
   session killed before its SessionEnd keeps its list showing until a newer one stops. A Stop
   with no reply text keeps the same prompt's earlier list.
 - **With the Tray on** (docs/tray.md), `lane asks` lists each lane's open steps and values from
-  the Tray's store after the record's Asks, and the lead's last. It leaves out notes, what Hayden
-  ticked or answered already, and a chat entry that only names ids. A store that can't be read
+  the Tray's store after the record's Asks, and the lead's last. It leaves out notes the lane
+  doesn't stop for, what Hayden ticked or answered already, and a chat entry that only names such
+  items or ones it has listed. A store that can't be read
   gives a warning, and the other two sources still show. The record's Asks holds no copy of an
   item: a copy would go stale each time an item closes. The stop-check hook's reason and the
   lane-identity text each say one thing more, only where the switch is on.

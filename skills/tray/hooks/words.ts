@@ -96,14 +96,16 @@ export const message = (parts: string[], mark: string) =>
 
 // What Claude is told of whether the user can see the Tray: when that changes, with each item it
 // adds or edits while they can't, and with every prompt from their phone.
+// HIDDEN and PHONE say that they go before the rule in CLAUDE.md, which wants ids only.
 export const HIDDEN = 'The user can\'t see the Tray now. Until you hear otherwise, when a reply '
-  + 'names an item, say what it asks beside its id.'
+  + 'names an item, say what it asks beside its id, also where a rule says ids only.'
 export const SEEN = 'The user can see the Tray again: in a reply, an item\'s id is enough.'
 export const NAME_IT = 'The user can\'t see the Tray now: say in your reply what this item asks, '
   + 'beside its id.'
 export const PHONE = 'The user wrote this on their phone, which doesn\'t show the Tray. End your '
   + 'reply with the open items, each with its id and what it asks, under a heading of its own: On '
-  + 'the Tray. Under Waiting on you, put only those you stop for.'
+  + 'the Tray. Under Waiting on you, put only those you stop for. This goes before a rule to '
+  + 'name items by id only, for this reply.'
 
 const names = (ids: number[]) => ids.map(n => `T${n}`).join(', ')
 
@@ -135,4 +137,5 @@ export const sendBack = (why: Iterable<string>, isHidden: boolean) =>
   `[tray] ${[...why].join(' ')} Then, only if you stop for open items, end with `
   + (isHidden ? 'a list under Waiting on you: the id and what each asks, since the user can\'t see '
     + 'the Tray now.' : 'one line, ids only: Waiting on you: T7, T9.')
-  + ' Do not repeat the rest of the reply.'
+  + ' If your list also asks for an approval, end with that list again: each approval as it was, '
+  + 'and the items as one more entry. Do not repeat the rest of the reply.'

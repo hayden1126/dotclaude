@@ -658,6 +658,7 @@ test('a reply that goes back asks for the items in words while he can\'t see the
   const back = await stop()
   expect(back).toMatch(/ids only: Waiting on you: T7, T9\./)
   expect(back).toMatch(/question in the question dialog/)
+  expect(back).toMatch(/asks for an approval, end with that list again/)
   expect(back).toMatch(/push, merge, deploy, delete or spend stays in the chat/)
   await complete($, 'answer')
   await says(seen, { pane: 'strip' })

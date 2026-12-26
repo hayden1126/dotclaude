@@ -55,7 +55,11 @@ def run(name: str) -> list[tuple[str, bool, str]]:
 
 
 def alive(pid: int) -> bool:
-    return os.path.exists(f"/proc/{pid}")
+    try:
+        os.kill(pid, 0)  # macOS has no /proc
+    except ProcessLookupError:
+        return False
+    return True
 
 
 # ---- the tool --------------------------------------------------------------------------------------

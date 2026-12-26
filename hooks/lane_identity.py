@@ -181,8 +181,9 @@ def lane_context(lane: dict, source: str, where: str, serving: str = "",
     if has_tray:  # "where": a headless session has no such tool
         lines.append("The Tray is on in this repo. Where you have the `tray` tool, put a step only "
                      "Hayden can do, or a value you need from him, there and not in a list, and end "
-                     "a turn that stops for it with `Waiting on you: T7, T9`, ids only. Approvals "
-                     "stay in the chat, questions in the dialog.")
+                     "a turn that stops for it with `Waiting on you: T7, T9`, ids only. An approval "
+                     "stays in the chat, as an entry of its own on that same list. Questions go in "
+                     "the dialog.")
     if source == "compact":
         lines.append("Context was just compacted: re-read your record before acting.")
     return "\n".join(lines)

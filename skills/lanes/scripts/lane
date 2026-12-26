@@ -2616,8 +2616,8 @@ def stalled_why(repo: Repo, lane: dict, base: str, ref: str, branch: str, prs,
     item = lanelib.first_item(lanelib.next_block(text or ""))
     if not item or lanelib.section(text, "Asks for Hayden", "Asks"):
         return None
-    asks = tray_asks(repo)
-    if asks is None or any(ask["waits"] for ask in asks.get(lane["id"], [])):
+    items = tray_items(repo)
+    if items is None or any(asks_him(i) and i["waits"] for i in items.get(lane["id"], [])):
         return None
     if waiting_turn(repo, base, ref, branch, prs) is not False:
         return None
@@ -3165,25 +3165,28 @@ def has_tray(repo: Repo) -> bool:
         return False
 
 
-def tray_asks(repo: Repo) -> dict[str, list[dict]] | None:
-    """What waits on Hayden on the Tray (skills/tray), by lane id and `lead`: the open items he can
-    do something about, so no notes and none he has ticked or answered. {} where the Tray is off, and
-    None, with a warning, when the store can't be read. Works sandboxed (connect_to_read)."""
+def tray_items(repo: Repo) -> dict[str, list[dict]] | None:
+    """The Tray's items that aren't closed (skills/tray), by lane id and `lead`. {} where the Tray is
+    off, and None, with a warning, when the store can't be read. Works sandboxed (connect_to_read)."""
     if not has_tray(repo):
         return {}
-    asks = {}
+    items = {}
     try:
         store = tray_store()
         if os.path.exists(path := store.store_path()):
             at = store.At(store.lead_scope(repo.key), repo.config_path, repo.common_dir)
             with contextlib.closing(store.connect_to_read(path)) as d:
                 for item in store.open_items(d, at, own=False) if store.version(d) else []:
-                    if item["state"] == "open" and item["kind"] != "note":
-                        asks.setdefault(item["scope"], []).append(item)
+                    items.setdefault(item["scope"], []).append(item)
     except Exception as e:  # a locked store, one a newer dotclaude wrote
         warn(shown(f"couldn't read the Tray ({type(e).__name__}: {e})"))
         return None
-    return asks
+    return items
+
+
+def asks_him(item: dict) -> bool:
+    """Whether the item waits on Hayden: open, and no note unless the lane stops for it."""
+    return item["state"] == "open" and (item["kind"] != "note" or item["waits"])
 
 
 ONLY_IDS = re.compile(r"[\W_]*T[0-9]+(?:(?:[\W_]|\band\b)+T[0-9]+)*[\W_]*")  # "T7, T9 and T12"
@@ -3193,16 +3196,23 @@ def cmd_asks(args) -> None:
     repo = lanes_repo()
     found = False
     files = lanelib.session_files()
-    tray = tray_asks(repo)
-    is_listed = has_tray(repo) and tray is not None
+    tray = tray_items(repo) or {}
 
-    def say_tray(owner: str) -> None:
+    def say_tray(owner: str) -> set[int]:
+        """Print the owner's, once. The ids of those and of what he has dealt with already: a chat
+        line that names nothing else says nothing more."""
         nonlocal found
-        for item in (tray or {}).pop(owner, []):
+        said = set()
+        for item in tray.pop(owner, []):
+            if not asks_him(item):
+                said |= set() if item["state"] == "open" else {item["id"]}
+                continue
+            said.add(item["id"])
             found = True
             stops = ", the lane stops for it" if item["waits"] and owner != "lead" else ""
             say(shown(f"{owner}: - T{item['id']} {item['title']} "
                       f"(on the Tray, {item['kind']}{stops})"))
+        return said
 
     for lane in repo.lanes():
         text, _ = record_text(repo, lane)
@@ -3210,14 +3220,15 @@ def cmd_asks(args) -> None:
         for line in (body or "").splitlines():
             found = True
             say(f"{lane['id']}: {line.strip()}")
-        say_tray(lane["id"])
+        said = say_tray(lane["id"])
         sid, items = chat_asks(lane, files)
         for item in items:
-            if is_listed and ONLY_IDS.fullmatch(item):
-                continue  # the lines above say what those ask
+            if ONLY_IDS.fullmatch(item) and said.issuperset(
+                    int(n) for n in re.findall(r"[0-9]+", item)):
+                continue
             found = True
             say(shown(f"{lane['id']}: - {item} (chat, session {sid})"))
-    for owner in list(tray or ()):  # the lead's, and a lane's whose record won't read
+    for owner in list(tray):  # the lead's, and a lane's whose record won't read
         say_tray(owner)
     if not found:
         say("no open asks")

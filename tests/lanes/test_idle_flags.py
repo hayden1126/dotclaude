@@ -324,10 +324,27 @@ class Tray(Idle):
         self.on()
         self.file("Run 012.sql", waits=True)
         self.registered({"session_id": "s-1", "startedAt": "x"})
-        self.verdict("s-1", "waiting-list", ["T1, T2 and T3", "**T1**", "your yes to push (T1 is done)"])
+        self.him("tick", self.file("Ticked a moment ago", waits=True))
+        self.verdict("s-1", "waiting-list", ["T1 and T2", "**T1**", "your yes to push (T1 is done)"])
         out = self.lane("asks")
         self.assertEqual(out.count("(chat, session"), 1, out)
         self.assertIn(f"{LANE}: - your yes to push (T1 is done) (chat, session s-1)", out)
+
+    def test_a_chat_line_with_an_id_not_listed_still_shows(self):
+        self.on()
+        self.file("Run 012.sql", waits=True)
+        self.file("The console's address", kind="note")
+        self.registered({"session_id": "s-1", "startedAt": "x"})
+        for line in ("T2", "T1, T9"):  # a note he can only read, and one the store doesn't have
+            with self.subTest(line=line):
+                self.verdict("s-1", "waiting-list", [line])
+                self.assertIn(f"{LANE}: - {line} (chat, session s-1)", self.lane("asks"))
+
+    def test_a_note_the_lane_stops_for_is_listed(self):
+        self.on()
+        self.file("The console's address", kind="note", waits=True)
+        self.assertEqual(self.lane("asks"), f"{LANE}: - T1 The console's address (on the Tray, "
+                                            "note, the lane stops for it)\n")
 
     def test_off_or_without_a_store_nothing_changes(self):
         self.registered({"session_id": "s-1", "startedAt": "x"})
