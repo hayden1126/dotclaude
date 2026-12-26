@@ -1313,7 +1313,7 @@ seen the plan. His screen shows that the plan started, with its two `Wants:` lin
 outside. Going back from the end, the first of these decides: a prompt he typed or a plan he
 accepted closes the window, and any other accepted plan opens it, one whose row doesn't say who
 accepted it included. The module's docstring lists what counts as an outside write. Run over the
-last 30 days, as if each of 690 accepted plans had started by itself, it asks 264 times, on 83
+last 30 days, as if each of 690 accepted plans had started by itself, it asks 262 times, on 82
 plans. Most of those calls are connector writes.
 
 **Who can write what decides:**
