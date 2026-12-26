@@ -411,13 +411,7 @@ function readPicks() {
   return picks;
 }
 
-let storageWorks = false, picked = Object.create(null);
-if (PICKS_KEY) {
-  try {
-    picked = readPicks();
-    storageWorks = true;
-  } catch {}
-}
+let storageWorks = false;
 
 // Re-read before each write and change only this question's entry, so a second tab, or another version
 // of the mock open beside this one, keeps the picks it saved. A write that fails (a full quota) takes back
@@ -434,13 +428,21 @@ function savePick(title, option) {
   }
 }
 
-function savedAnswer(q) {
-  const option = Object.hasOwn(picked, q.title) ? picked[q.title] : undefined;
-  return q.options?.includes(option) ? option : q.options?.[0];
+// The viewer's own picks. state.answers is what the render shows: these, or a pasted set's.
+const shellMine = QUESTIONS.map((q) => q.options?.[0]);
+
+function loadPicks() {
+  if (!PICKS_KEY) return;
+  try {
+    const picks = readPicks();
+    storageWorks = true;
+    QUESTIONS.forEach((q, i) => {
+      const option = Object.hasOwn(picks, q.title) ? picks[q.title] : undefined;
+      if (q.options?.includes(option)) shellMine[i] = option;
+    });
+  } catch {}
 }
 
-// The viewer's own picks. state.answers is what the render shows: these, or a pasted set's.
-const shellMine = QUESTIONS.map(savedAnswer);
 const state = { frame: FRAMES[0], mode: MODES[0], screen: shellScreens[0], zoom: "Fit", answers: shellMine.slice() };
 for (const c of shellControls) state[c.label] = c.options[0];
 
@@ -1116,15 +1118,45 @@ app.addEventListener("load", () => {
 document.addEventListener("pointermove", panMove);
 document.addEventListener("pointerup", panEnd);
 
-buildControls();
-buildPanel();
-loadSets();
-drawSets();
-update();
-addEventListener("resize", refit);
-new ResizeObserver(refit).observe(document.querySelector(".m-main"));
-new ResizeObserver(pairBoxes).observe(document.getElementById("questions"));
-document.fonts.ready.then(refit);
+// The first touch of storage waits for two frames after the page's load. A page opened from a file has to
+// ask the browser for its storage, and Chromium drops a request that comes before it has finished opening
+// the page: that tab then reads nothing and saves nothing, with no error. On a busy machine that hit 11 of 300
+// opens, and none of 300 with this wait (2026-12-26). The first draw waits with it, so the page never
+// shows the defaults and then jumps to the saved picks.
+function start() {
+  loadPicks();
+  buildControls();
+  buildPanel();
+  loadSets();
+  drawSets();
+  update();
+  addEventListener("resize", refit);
+  new ResizeObserver(refit).observe(document.querySelector(".m-main"));
+  new ResizeObserver(pairBoxes).observe(document.getElementById("questions"));
+  document.fonts.ready.then(refit);
+}
+
+// layout_check.py waits while the page is marked "opening": until the first render has loaded, or start()
+// failed or drew an empty render, which loads nothing.
+const opened = () => { delete document.documentElement.dataset.mock; };
+document.documentElement.dataset.mock = "opening";
+let started = false;
+const startOnce = () => {
+  if (started) return;
+  started = true;
+  app.addEventListener("load", opened, { once: true });
+  try {
+    start();
+  } finally {
+    if (!app.srcdoc) opened();
+  }
+};
+const afterFrames = () => requestAnimationFrame(() => requestAnimationFrame(startOnce));
+if (document.readyState === "complete") afterFrames();
+else addEventListener("load", afterFrames, { once: true });
+// A background tab runs no frames, and a slow image or font holds the load event back: neither may leave
+// the page blank.
+setTimeout(startOnce, 1000);
 if (shellProblems.length) throw new Error(`Mock config: ${shellProblems.join("; ")}`);
 })();
 </script>

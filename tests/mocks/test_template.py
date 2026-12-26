@@ -3,16 +3,20 @@
 Drives the template through layout_check's Browser and Page: screens and the jumps
 questions make, Shows on, the corner controls, drag to pan, Copy choices, the kept
 scroll position, picks saved across a reload and a new version, Reset, and the named
-config errors. Every tab starts on empty storage except one opened with keep_storage,
-which stands for the same viewer coming back. Browser cases skip with the reason
-printed to stderr when no chrome-headless-shell is found.
+config errors. Every tab starts on empty storage of its own, except one opened by
+come_back, which stands for the same viewer coming back and shares the first tab's.
+Browser cases skip with the reason printed to stderr when no chrome-headless-shell is
+found.
 """
 import importlib.util
 import json
 import pathlib
+import socket
 import sys
 import tempfile
+import time
 import unittest
+import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "skills/mocks/template/mock.html"
@@ -50,6 +54,19 @@ DETAIL_ONLY_B = "Should a phone lose the customer's name?"
 PICKS_KEY = "mocks:picks:orders-page-mock"
 LEAVE_IT_OUT = '["Show it", "Leave it out"]'
 FULL_STORAGE = 'Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };\n'
+# Notes how many frames after the page's load storage was first touched: -1 before the load. Its own
+# load listener comes before the shell's, so it has counted a frame by the time the shell runs in it.
+FIRST_TOUCH = """let framesSinceLoad = -1;
+addEventListener("load", () => {
+  framesSinceLoad = 0;
+  (function count() { requestAnimationFrame(() => { framesSinceLoad += 1; count(); }); })();
+});
+const realStorage = Object.getOwnPropertyDescriptor(window, "localStorage").get;
+Object.defineProperty(window, "localStorage", { get() {
+  window.firstTouch ??= framesSinceLoad;
+  return realStorage.call(window);
+} });
+"""
 THROWING_STORAGE = ('Object.defineProperty(window, "localStorage", '
                     '{ get() { throw new DOMException("denied", "SecurityError"); } });\n')
 
@@ -181,8 +198,12 @@ class Template(unittest.TestCase):
         path.write_text(apply_edits(TEMPLATE.read_text(encoding="utf-8"), edits), encoding="utf-8")
         return path
 
-    def open_path(self, path, size=SIZE, keep_storage=False) -> layout_check.Page:
-        tab = layout_check.Page(self.browser, keep_storage=keep_storage)
+    def open_path(self, path, size=SIZE, context=None) -> layout_check.Page:
+        """A first-time viewer's tab, or one more tab in `context`, which shares its storage."""
+        if not context:
+            context = self.browser.call("Target.createBrowserContext")["browserContextId"]
+            self.addCleanup(self.browser.call, "Target.disposeBrowserContext", {"browserContextId": context})
+        tab = layout_check.Page(self.browser, keep_storage=True, context=context)
         self.addCleanup(tab.close)
         self.assertTrue(tab.open(path.as_uri(), *size), "the page never settled")
         return tab
@@ -190,9 +211,32 @@ class Template(unittest.TestCase):
     def open(self, edits=(), size=SIZE) -> layout_check.Page:
         return self.open_path(self.write(edits), size)
 
-    def come_back(self, path) -> layout_check.Page:
-        """The same viewer opening the page again: storage kept."""
-        return self.open_path(path, keep_storage=True)
+    def wait_stored(self, writer, reader):
+        """Until `reader` sees everything `writer` has stored so far. A write reaches other tabs a
+        moment later, in the order the writer made it, so a fresh mark stored last arrives last."""
+        isolates = [tab.call("Runtime.getIsolateId")["id"] for tab in (writer, reader)]
+        self.assertNotEqual(*isolates, "tabs in one process share a copy, so seeing the mark proves nothing")
+        mark = uuid.uuid4().hex
+        writer.evaluate(f"localStorage.setItem('test:mark', {mark!r})")
+        deadline = time.monotonic() + 10
+        while reader.evaluate("localStorage.getItem('test:mark')") != mark:
+            if time.monotonic() > deadline:
+                self.fail("what the first tab stored never reached another tab: one of them is cut off from storage")
+            time.sleep(0.01)
+
+    def come_back(self, path, after) -> layout_check.Page:
+        """The same viewer opening the page again, once what they did in the tab `after` is stored. The
+        mock reads storage only as it opens, so a blank tab does the waiting."""
+        blank = pathlib.Path(self.dir.name, "blank.html")
+        blank.write_text("<!doctype html><title>blank</title>", encoding="utf-8")
+        reader = layout_check.Page(self.browser, keep_storage=True, context=after.context)
+        try:
+            reader.load(blank.as_uri(), *SIZE)
+            reader.evaluate(FRAMES_JS)   # as the mock does, before the first touch of storage
+            self.wait_stored(after, reader)
+        finally:
+            reader.close()
+        return self.open_path(path, context=after.context)
 
     def click(self, tab, selector: str, text: str):
         tab.evaluate(f"{CLICK_JS}({selector!r}, {text!r})")
@@ -551,16 +595,17 @@ class Template(unittest.TestCase):
         self.assertTrue(tab.evaluate('!document.getElementById("kept").hidden'), "says picks are kept")
         self.click(tab, question(1), "Plain text")
         self.click(tab, question(2), "Drop it")
-        again = self.come_back(path)
+        again = self.come_back(path, after=tab)
         self.assertEqual(self.picks(again), [["Plain text"], ["Drop it"], ["Show it"]])
         self.assertFalse(self.has_pills(again), "the render shows the kept pick")
         self.assertEqual(self.errors(again), [])
 
     def test_a_pick_survives_a_new_version_of_the_render(self):
         path = self.write()
-        self.click(self.open_path(path), question(1), "Plain text")
+        tab = self.open_path(path)
+        self.click(tab, question(1), "Plain text")
         self.write([(MAIN_OPEN, MAIN_OPEN + '<p id="v2">Version 2</p>')], path)
-        again = self.come_back(path)
+        again = self.come_back(path, after=tab)
         self.assertTrue(tab_has(again, "#v2"), "the new version loaded")
         self.assertEqual(self.pressed(again, question(1)), ["Plain text"])
         self.assertFalse(self.has_pills(again))
@@ -573,7 +618,7 @@ class Template(unittest.TestCase):
         self.click(tab, question(3), "Leave it out")
         self.write([(f'"{STATUS_QUESTION}"', '"How should a status read?"'),
                     (LEAVE_IT_OUT, '["Show it", "Hide it"]')], path)
-        again = self.come_back(path)
+        again = self.come_back(path, after=tab)
         self.assertEqual(self.picks(again), [["Pill"], ["Drop it"], ["Show it"]])
         self.assertTrue(self.has_pills(again))
         self.assertEqual(self.errors(again), [])
@@ -589,25 +634,54 @@ class Template(unittest.TestCase):
         self.assertTrue(self.has_pills(tab))
         self.assertEqual(tab.evaluate(f"localStorage.getItem({PICKS_KEY!r})"), None)
         self.assertEqual(tab.evaluate('document.getElementById("copied").textContent'), "Cleared.")
-        self.assertEqual(self.picks(self.come_back(path)), [["Pill"], ["Keep it"], ["Show it"]])
+        self.assertEqual(self.picks(self.come_back(path, after=tab)), [["Pill"], ["Keep it"], ["Show it"]])
 
     def test_two_mocks_keep_their_own_picks(self):
         first = self.write()
-        self.click(self.open_path(first), question(1), "Plain text")
+        tab = self.open_path(first)
+        self.click(tab, question(1), "Plain text")
         # Every file:// page shares one storage, so only the id keeps two mocks apart.
         same_id = self.write()
-        self.assertEqual(self.pressed(self.come_back(same_id), question(1)), ["Plain text"])
+        self.assertEqual(self.pressed(self.come_back(same_id, after=tab), question(1)), ["Plain text"])
         other = self.write([(ID_LINE, 'const MOCK_ID = "another-mock";')])
-        self.assertEqual(self.pressed(self.come_back(other), question(1)), ["Pill"])
-        self.assertEqual(self.pressed(self.come_back(first), question(1)), ["Plain text"])
+        self.assertEqual(self.pressed(self.come_back(other, after=tab), question(1)), ["Pill"])
+        self.assertEqual(self.pressed(self.come_back(first, after=tab), question(1)), ["Plain text"])
 
     def test_two_tabs_keep_each_other_s_picks(self):
         # Also two versions of one mock open side by side: they share the id.
         path = self.write()
-        first, second = self.open_path(path), self.come_back(path)
+        first = self.open_path(path)
+        second = self.come_back(path, after=first)
         self.click(first, question(1), "Plain text")
+        self.wait_stored(first, second)
         self.click(second, question(2), "Drop it")
-        self.assertEqual(self.picks(self.come_back(path)), [["Plain text"], ["Drop it"], ["Show it"]])
+        self.assertEqual(self.picks(self.come_back(path, after=second)), [["Plain text"], ["Drop it"], ["Show it"]])
+
+    def test_storage_is_first_touched_two_frames_after_the_load(self):
+        # Sooner, and Chromium may cut the tab off from storage: mock.html's start() says why.
+        tab = self.open([(SCREENS_LINE, SCREENS_LINE + FIRST_TOUCH)])
+        self.assertGreaterEqual(tab.evaluate("window.firstTouch"), 2)
+
+    def test_the_mock_draws_with_no_frames_and_with_no_load_event(self):
+        # A background tab runs no frames; an image that never arrives holds the load event back.
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            image = f'<img src="http://127.0.0.1:{silent.getsockname()[1]}/x.png" alt="" hidden>'
+            for name, edit, loads in (
+                    ("no frames", (SCREENS_LINE, SCREENS_LINE + "window.requestAnimationFrame = () => 0;\n"), True),
+                    ("no load event", ("</aside>", f"</aside>{image}"), False)):
+                with self.subTest(name):
+                    path = self.write([edit])
+                    tab = layout_check.Page(self.browser)
+                    self.addCleanup(tab.close)
+                    tab.set_viewport(*SIZE)
+                    tab.call("Page.navigate", {"url": path.as_uri()})
+                    deadline = time.monotonic() + 10
+                    while not tab.evaluate(f"!!document.querySelector({question(1)!r}) && !document.documentElement.dataset.mock"):
+                        self.assertLess(time.monotonic(), deadline, "the mock never drew")
+                        time.sleep(0.02)
+                    self.assertEqual(tab.evaluate("document.readyState") == "complete", loads)
+                    self.assertTrue(self.has_pills(tab))
+                    self.assertEqual(self.errors(tab), [])
 
     def test_storage_that_throws_only_loses_the_picks(self):
         tab = self.open([(SCREENS_LINE, SCREENS_LINE + THROWING_STORAGE)])
@@ -629,7 +703,9 @@ class Template(unittest.TestCase):
 
     def test_the_check_s_tabs_open_on_the_defaults(self):
         path = self.write()
-        tab = self.open_path(path)
+        tab = layout_check.Page(self.browser)
+        self.addCleanup(tab.close)
+        self.assertTrue(tab.open(path.as_uri(), *SIZE))
         self.click(tab, question(1), "Plain text")
         self.assertTrue(tab.open(path.as_uri(), *SIZE))
         self.assertEqual(self.pressed(tab, question(1)), ["Pill"])
@@ -1020,7 +1096,7 @@ class Template(unittest.TestCase):
         for bad in ("{}", "not json"):
             with self.subTest(bad):
                 tab.evaluate(f"localStorage.setItem({key!r}, {bad!r})")
-                again = self.come_back(path)
+                again = self.come_back(path, after=tab)
                 self.assertEqual(self.errors(again), [])
                 self.assertTrue(again.evaluate('document.getElementById("c-view").hidden'))
                 self.paste(again, self.theirs(), "Carol")
@@ -1047,10 +1123,12 @@ class Template(unittest.TestCase):
 
     def test_two_tabs_keep_each_other_s_pasted_sets(self):
         path = self.write()
-        first, second = self.open_path(path), self.come_back(path)
+        first = self.open_path(path)
+        second = self.come_back(path, after=first)
         self.paste(first, self.theirs(), "Ann")
+        self.wait_stored(first, second)
         self.paste(second, self.theirs(last="Leave it out"), "Bob")
-        self.assertEqual(tab_text(self.come_back(path), "#c-view .m-seg"), "MineAnnBob")
+        self.assertEqual(tab_text(self.come_back(path, after=second), "#c-view .m-seg"), "MineAnnBob")
 
     def test_their_outline_keeps_the_focus_ring_and_is_named(self):
         tab = self.open()
@@ -1102,9 +1180,10 @@ class Template(unittest.TestCase):
 
     def test_pasted_sets_survive_a_reload_and_match_the_new_version(self):
         path = self.write()
-        self.paste(self.open_path(path), self.theirs(last="Leave it out"), "Ann")
+        tab = self.open_path(path)
+        self.paste(tab, self.theirs(last="Leave it out"), "Ann")
         self.write([(LEAVE_IT_OUT, '["Show it", "Hide it"]')], path)
-        again = self.come_back(path)
+        again = self.come_back(path, after=tab)
         self.assertEqual(tab_text(again, "#c-view"), "Render showsMineAnn")
         self.assertEqual(self.pressed(again, "#c-view button"), ["Mine"], "a reload opens on mine")
         self.assertIn('"Leave it out" is not one of its options now', tab_text(again, "#sets"))
@@ -1147,8 +1226,7 @@ class Template(unittest.TestCase):
     def test_a_shipped_set_stays_after_a_reload_and_lists_lines_that_no_longer_map(self):
         text = self.theirs().replace(": Drop it", ": Maybe")
         path = self.write([sets_edit([{"name": "Ann", "text": text}])])
-        self.open_path(path)
-        again = self.come_back(path)
+        again = self.come_back(path, after=self.open_path(path))
         self.assertEqual(self.view_buttons(again), ["Mine", "Ann"])
         self.assertIn('"Maybe" is not one of its options now', tab_text(again, "#sets"))
         self.assertIn("2 of 3 lines match", tab_text(again, "#sets"))
@@ -1173,7 +1251,7 @@ class Template(unittest.TestCase):
         path = self.write([sets_edit([same])])
         tab = self.open_path(path)
         tab.evaluate(f"localStorage.setItem({COMPARE_KEY!r}, {json.dumps(json.dumps([same, other]))})")
-        again = self.come_back(path)
+        again = self.come_back(path, after=tab)
         self.assertEqual(self.view_buttons(again), ["Mine", "Ann", "Ann 2"], "the copy hides, the other text shows")
         self.assertEqual(self.outlined(again, 3), ["Leave it out"], "a pasted set outlines on load, as before")
         again.evaluate('document.querySelector(\'#sets .m-drop[aria-label="Remove Ann 2"]\').click()')
@@ -1189,7 +1267,7 @@ class Template(unittest.TestCase):
         path = self.write([sets_edit([{"name": "Ann", "text": self.theirs()}])])
         tab = self.open_path(path)
         tab.evaluate(f"localStorage.setItem({COMPARE_KEY!r}, {json.dumps(json.dumps([older, newer]))})")
-        again = self.come_back(path)
+        again = self.come_back(path, after=tab)
         self.assertEqual(self.view_buttons(again), ["Mine", "Ann", "Ann 3", "Ann 2"])
         self.click(again, "#c-view button", "Ann 2")
         self.assertEqual(self.outlined(again, 3), ["Leave it out"], "Ann 2 is still the viewer's newer set")
