@@ -84,7 +84,7 @@ class Base(unittest.TestCase):
         overlay.start()
         self.addCleanup(overlay.stop)
         # And the managed settings file, which outranks every tier these tests write. A subprocess
-        # still reads the machine's: a case that needs a call allowed runs main_in_process.
+        # still reads the machine's: a case whose result needs its settings runs main_in_process.
         self.managed = os.path.join(self.home, "etc", "claude-code", "managed-settings.json")
         managed = mock.patch.object(sp.dc, "MANAGED_SETTINGS", self.managed)
         managed.start()
@@ -181,14 +181,14 @@ class Gate(Base):
         self.assertEqual((p.returncode, p.stdout), (0, ""))
 
     def test_a_denial_is_a_pretooluse_deny_with_rule_intent_and_footer(self):
-        p = self.run_main(self.ev("Bash", {"command": "git push origin main"}))
-        out = json.loads(p.stdout)["hookSpecificOutput"]
+        text = self.main_in_process(self.ev("Bash", {"command": "git push origin main"}))
+        out = json.loads(text)["hookSpecificOutput"]
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn("(manual_only)", out["permissionDecisionReason"])
         self.assertIn("blocked_actions", out["permissionDecisionReason"])
 
     def test_a_denial_writes_a_policy_row_and_a_heartbeat(self):
-        self.run_main(self.ev("Bash", {"command": "git push"}))
+        self.main_in_process(self.ev("Bash", {"command": "git push"}))
         state = os.path.join(self.home, "state", "dotclaude")
         with open(os.path.join(state, "delegations.jsonl")) as f:
             row = json.loads(f.readline())
@@ -197,8 +197,8 @@ class Gate(Base):
 
     def test_the_deadline_deny_is_one_message_with_its_own_footer(self):
         self.index("a1", minutes=61)
-        p = self.run_main(self.ev("WebFetch", {"url": "https://example.com"}))
-        reason = json.loads(p.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        text = self.main_in_process(self.ev("WebFetch", {"url": "https://example.com"}))
+        reason = json.loads(text)["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertTrue(reason.startswith(
             "[subagent-policy] deadline (stop_and_explain): this activation has run 61 min, past "
             "the 60 min stop for general-purpose. Only SubagentHandback, SendMessage and "
