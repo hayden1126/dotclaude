@@ -903,7 +903,8 @@ need nothing extra.
   the same turn (probed on 2.1.334); the plan text comes from the call's `tool_input.plan`. The
   bar a research file meets is in `skills/research-discipline/references/bar.md`. Turned off
   only by `bin/practices-gate` (rule `RESEARCH`); errors go to the practices errors.log, which
-  the next session start reports.
+  the next session start reports. A check that can't run, or runs past 4 s, lets the plan
+  through and tells the user so.
 - **PreToolUse(`Edit|Write|MultiEdit|Bash`), PostToolUse(`Bash`) and SessionStart:
   `practices-check.sh`** (in this repo).
   The shared engine for the practices skills (`server-code`, `auth-secrets`, `dependencies`,
