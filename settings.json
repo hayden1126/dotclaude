@@ -631,7 +631,7 @@
           },
           {
             "type": "command",
-            "command": "[ -f \"$HOME/.claude/hooks/plan-start.sh\" ] && t=$(command -v timeout || command -v gtimeout) && \"$t\" 4 bash \"$HOME/.claude/hooks/plan-start.sh\" form; exit 0",
+            "command": "[ -f \"$HOME/.claude/hooks/plan-start.sh\" ] && t=$(command -v timeout || command -v gtimeout) && \"$t\" 4 bash -p \"$HOME/.claude/hooks/plan-start.sh\" form; exit 0",
             "timeout": 5
           }
         ]
@@ -747,11 +747,11 @@
         ]
       },
       {
-        "matcher": "Bash|mcp__.*|Artifact|RemoteTrigger|SendToProject",
+        "matcher": "Bash|Monitor|Agent|mcp__.*|Artifact|RemoteTrigger|SendToProject",
         "hooks": [
           {
             "type": "command",
-            "command": "i=$(cat); t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/plan-start.sh\" gate || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"[plan-start] plan-start missing, failed or timed out: a call that may write outside this PC asks\"}}'",
+            "command": "o=$(t=$(command -v timeout || command -v gtimeout) && \"$t\" 4 bash -p \"$HOME/.claude/hooks/plan-start.sh\" gate); case $o in '{'*'}') printf '%s\\n' \"$o\";; *) printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"[plan-start] plan-start missing, failed or timed out: a call that may write outside this PC asks\"}}';; esac",
             "timeout": 5
           }
         ]
@@ -772,7 +772,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$HOME/.claude/hooks/plan-start.sh\" ] && t=$(command -v timeout || command -v gtimeout) && \"$t\" 4 bash \"$HOME/.claude/hooks/plan-start.sh\" note; exit 0",
+            "command": "[ -f \"$HOME/.claude/hooks/plan-start.sh\" ] && t=$(command -v timeout || command -v gtimeout) && \"$t\" 4 bash -p \"$HOME/.claude/hooks/plan-start.sh\" note; exit 0",
             "timeout": 5
           }
         ]
@@ -1150,7 +1150,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -f \"$HOME/.claude/hooks/plan-start.sh\" ] && t=$(command -v timeout || command -v gtimeout) && \"$t\" 4 bash \"$HOME/.claude/hooks/plan-start.sh\" start; exit 0",
+            "command": "[ -f \"$HOME/.claude/hooks/plan-start.sh\" ] && t=$(command -v timeout || command -v gtimeout) && \"$t\" 4 bash -p \"$HOME/.claude/hooks/plan-start.sh\" start; exit 0",
             "timeout": 5
           }
         ]

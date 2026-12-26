@@ -3236,6 +3236,14 @@ def read_transcript(path: str, since: float | None = None) -> Transcript:
     return Transcript(turn, waits, turns, first, began, after)
 
 
+def commanded(rec) -> bool:
+    """Whether a turn is a slash or ! command queued while the model worked. One typed at rest has
+    no human origin, but a queued one has it: its mode tells, or its text."""
+    att = rec.get("attachment")
+    return isinstance(att, dict) and (att.get("commandMode") != "prompt" or
+                                      (turn_text(rec) or "").lstrip().startswith(("/", "!")))
+
+
 def plan_unclicked(path: str) -> bool:
     """Whether the newest accepted plan in the transcript at path started without Hayden's click
     and he has given no input of his own since: a prompt he typed (not one a tool typed,
@@ -3249,7 +3257,7 @@ def plan_unclicked(path: str) -> bool:
             continue
         if kind == "plan-start":
             unclicked = True
-        elif kind in ("approval", "answer") or kind == "human" and not (
+        elif kind in ("approval", "answer") or kind == "human" and not commanded(rec) and not (
                 turn_text(rec) or "").lstrip().startswith(MACHINE_PROMPTS):
             unclicked = False
     return unclicked

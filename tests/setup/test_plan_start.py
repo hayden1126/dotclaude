@@ -8,6 +8,7 @@ lanes repo (tests/lanes/_fixture.py) with a temp HOME.
 import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -41,13 +42,18 @@ PLAN = f"# Plan\n\n1. Do it.\n\n{START}\n## Research\n\nnone needed: a typo\n"
 
 # ---------------------------------------------------------------- transcript rows
 
+# How every session's file starts: a turn with no parent.
+FIRST = {"parentUuid": None, "isSidechain": False, "type": "attachment",
+         "attachment": {"type": "hook_success"}}
+SENT, AT, LATER = (f"2026-12-26T10:00:{s:02}.000Z" for s in (1, 5, 9))
+
 def typed(text="go on", **extra):
     return {"isSidechain": False, "type": "user", "message": {"role": "user", "content": text},
             "origin": {"kind": "human"}, "promptSource": "typed", **extra}
 
 
-def midturn(text="go on", mode="prompt", origin="human", **extra):
-    return {"isSidechain": False, "type": "attachment", "attachment": {
+def midturn(text="go on", mode="prompt", origin="human", at=LATER, **extra):
+    return {"isSidechain": False, "type": "attachment", "timestamp": at, "attachment": {
         "type": "queued_command", "prompt": text, "commandMode": mode, "origin": {"kind": origin},
         **extra}}
 
@@ -68,7 +74,8 @@ def accepted(source, tid="p1"):
     decided = {"permissionDecision": {"decision": "accept", "source": source}} if source else {}
     return [call("ExitPlanMode", tid, plan="# Plan"),
             result(tid, "User has approved your plan. You can now start coding.",
-                   told={"plan": "# Plan", "isAgent": False, "filePath": "/p.md"}, **decided)]
+                   told={"plan": "# Plan", "isAgent": False, "filePath": "/p.md"}, timestamp=AT,
+                   **decided)]
 
 
 def printed(*rows, tid="b9", **extra):
@@ -124,7 +131,8 @@ class Files(unittest.TestCase):
     def transcript(self, *rows, raw=b"", name="sid.jsonl"):
         path = os.path.join(self.tmp, name)
         with open(path, "wb") as f:
-            f.write(b"".join(json.dumps(r).encode() + b"\n" for r in rows) + raw)
+            f.write(b"".join(json.dumps(r).encode() + b"\n" for r in (FIRST, *rows)
+                             if rows) + raw)
         return path
 
 
@@ -143,6 +151,19 @@ class Window(Files):
                 ("a mid-turn prompt after a hook's", [*HOOKED, midturn()], False),
                 ("a prompt between the call and a hook's accept", [HOOKED[0], midturn(), HOOKED[1]],
                  True),
+                ("one he sent before the start", [*HOOKED, midturn(at=SENT)], True),
+                ("the same, after his click", [*CLICKED, midturn(at=SENT)], False),
+                ("one sent before and one after", [*HOOKED, midturn(), midturn(at=SENT)], False),
+                ("one with no time", [*HOOKED, midturn(at=None)], True),
+                ("one before a plan with no time", [HOOKED[0], dict(HOOKED[1], timestamp=None),
+                                                    midturn()], True),
+                ("a plan with no result yet", [typed(), HOOKED[0]], True),
+                ("a prompt after it", [HOOKED[0], typed()], False),
+                ("his click, its call copied after it", [*CLICKED, CLICKED[0]], False),
+                ("a hook's, its call copied after it", [typed(), *HOOKED, HOOKED[0]], True),
+                ("a plan with no result yet after his click", [*CLICKED, call(
+                    "ExitPlanMode", "p3", plan="x")], True),
+                ("a plan form sent back", [typed(), HOOKED[0], result("p1", "no", True)], False),
                 ("a mid-turn command", [*HOOKED, midturn("ls", "bash")], True),
                 ("a peer's message", [*HOOKED, midturn("go on", origin="peer")], True),
                 ("an agent's notice", [*HOOKED, ended()], True),
@@ -169,7 +190,6 @@ class Window(Files):
                  True),
                 ("the same, by a hook", [*CLICKED, call("mcp__x__y", "m1"),
                                         result("m1", told={"plan": "x"})], False),
-                ("a result with no call", [*CLICKED, *accepted("hook", "p3")[1:]], False),
                 ("a printed click", [*HOOKED, *printed(*CLICKED, **user)], True),
                 ("a printed prompt", [*HOOKED, *printed(typed(), midturn(), **user)], True),
                 ("a printed hook's plan", [*CLICKED, *printed(*HOOKED)], False)):
@@ -198,6 +218,22 @@ class Window(Files):
                 self.assertTrue(P.window_open(self.transcript(typed(), *HOOKED, *pad * 20)))
                 self.assertFalse(P.window_open(self.transcript(*HOOKED, typed(), *pad * 20)))
 
+    def lost(self, *rows):
+        """A transcript whose first rows are gone, cut between two lines."""
+        path = self.transcript(name=f"lost{len(rows)}{rows[0]['type']}")
+        with open(path, "w") as f:
+            f.writelines(json.dumps({"parentUuid": "u1", **r} if "message" in r else r) + "\n"
+                         for r in rows)
+        return path
+
+    def test_a_window_that_closes_near_the_end_reads_no_further(self):
+        pad = printed("x" * 900) * 40
+        path, read = self.transcript(*pad, *HOOKED, typed(), *printed("y")), []
+        with mock.patch.object(P, "CHUNK", 512), \
+                mock.patch.object(P, "row", side_effect=lambda n, row=P.row: read.append(n) or row(n)):
+            self.assertFalse(P.window_open(path))
+        self.assertLess(len(read), 12)
+
     CUT = b'{"type":"user","origin":{"kind":"human"'
 
     def test_what_can_t_be_read_raises(self):
@@ -211,6 +247,18 @@ class Window(Files):
                            ("a cut row before others", self.transcript(
                                typed(), raw=self.CUT + b"\n" + json.dumps(call("Bash")).encode()
                                + b"\n", name="cut")),
+                           ("no start", self.lost(call("Bash"), call("Read", "t2"))),
+                           ("no start, the plan's row kept", self.lost(HOOKED[1])),
+                           ("no turn", self.lost({"type": "mode"})),
+                           ("a result with no call", self.transcript(
+                               *CLICKED, *accepted("hook", "p3")[1:], name="orphan")),
+                           ("one between a plan and the end", self.transcript(
+                               *HOOKED, result("x9"), name="orphan2")),
+                           ("a result before its call", self.transcript(
+                               typed(), *CLICKED[::-1], name="swapped")),
+                           ("blank lines", self.transcript(raw=b"\n \n", name="blank")),
+                           ("a crash's zeroes at the end", self.transcript(
+                               typed(), raw=b"\0" * 9, name="tail")),
                            ("a row that won't parse", self.transcript(
                                *HOOKED, raw=self.CUT + b"} oops}\n", name="oops")),
                            ("a row cut before its mark", self.transcript(
@@ -268,7 +316,6 @@ class Review(Files):
                 ("an error", [review(), result("r1", "Error", True, {"status": "completed"})], False),
                 ("a result with no status", [review(), result("r1", "x")], False),
                 ("another role", [review(kind="Explore"), FOREGROUND[1]], False),
-                ("no call at all", [FOREGROUND[1]], False),
                 ("a peer's message", [*sent, no_handback], False),
                 ("a typed notice", [*sent, typed(ended()["message"]["content"])], False),
                 ("a printed result", [review(), *printed(*FOREGROUND)], False),
@@ -343,7 +390,7 @@ class Lane(LanesRepo):
 
     def rows(self, *rows):
         with open(self.log, "w") as f:
-            f.writelines(json.dumps(r) + "\n" for r in rows)
+            f.writelines(json.dumps(r) + "\n" for r in (FIRST, *rows))
 
     def shim(self, role, payload, env=None, shim=SHIM):
         text = payload if isinstance(payload, str) else json.dumps(payload)
@@ -356,7 +403,9 @@ class Lane(LanesRepo):
         out = self.shim(role, {"session_id": SID, "transcript_path": self.log, "cwd": self.cwd,
                                "permission_mode": "plan", "tool_name": "ExitPlanMode",
                                "tool_input": {"plan": PLAN, "planFilePath": "/p.md"}, **extra}, env)
-        return out and out["hookSpecificOutput"]
+        if role == "gate":
+            self.assertIsNotNone(out)  # `{}` for a call that passes, never silence
+        return out["hookSpecificOutput"] if out else None
 
     def starts(self, plan=PLAN, **extra):
         given = {"plan": plan, "planFilePath": "/p.md"}
@@ -457,12 +506,15 @@ class Lane(LanesRepo):
                 ("not on the first line", [told[0], result("p0", "x\n" + P.FORM_MARK, True)]),
                 ("no error", [call("Bash", "b1"), result("b1", text)]),
                 ("a command's error", [call("Bash", "b1"), result("b1", text, True)]),
-                ("a result with no call", told[1:]), ("a printed copy", printed(*told))):
+                ("a printed copy", printed(*told))):
             with self.subTest(name):
                 self.rows(typed(), *rows)
                 self.assertTrue(denied(bad))
         self.write(os.path.join(self.cwd, "notes.md"), "found\n")
         self.assertIn("`Review:`", denied(PLAN.replace("none needed: a typo", "notes.md")))
+        self.rows(typed(), *told[1:])  # with no call: a row is lost, so the dialog stays
+        self.assertIsNone(denied(bad))
+        self.rows(typed())
         # only where start could act, and silent on an error
         for extra in ({"agent_id": "a"}, {"permission_mode": "auto"}, {"cwd": self.main},
                       {"cwd": self.tmp}, {"transcript_path": self.tmp + "/no"}):
@@ -497,6 +549,9 @@ class Lane(LanesRepo):
         told = json.loads(self.read(self.record_file))
         self.write(self.record_file, json.dumps({**told, "at": time.time() - 3600}))
         self.assertIsNone(self.posted())  # the dialog stayed, and he clicked an hour later
+        self.assertTrue(self.starts())
+        self.write(self.record_file, json.dumps({**told, "at": time.time() - 10}))
+        self.assertIsNone(self.posted())  # or after a glance
         self.write(self.record_file, "{")
         self.assertIsNone(self.posted())
 
@@ -594,9 +649,24 @@ gh api graphql -F query=@q.graphql
 gh api graphql -f query="$Q"
 gh api graphql -f query="$(cat q.graphql)"
 gh api graphql --input q.json
+gh api graphql --input m.json -f query='{a}'
+gh $'api' -X PUT x
 gh api graphql
 gh api /graphql -f query='mutation($x:ID!){a}'
 command gh api -X POST repos/o/r/issues
+gh run cancel 5
+gh run delete 5
+gh -R o/r run cancel 5
+gh secret set T --body x
+gh variable set V --body x
+gh gist create f
+gh repo edit o/r --description x
+gh release create v1
+gh workflow run ci.yml
+gh label create x
+gh some-extension x
+gh "$V" x
+flock /tmp/l gh api -X POST repos/o/r/issues
 cd /x && gh api -X POST repos/o/r/issues
 x=$(gh api -X POST repos/o/r/issues)
 echo 5 | xargs -I{} gh api -X DELETE repos/o/r/issues/{}
@@ -624,6 +694,17 @@ gh api graphql -f query='query($o:String!){a(o:$o){b}}' -f o=x --jq .data
 gh api repos/o/r/issues --help
 gh pr create --title x --body 'gh api -X POST y'
 gh issue comment 5 --body x
+gh pr merge 5
+gh run list --limit 5
+gh run view 5 --log-failed
+gh -R o/r run watch 5 --exit-status
+gh auth status
+gh repo view o/r --json name
+gh release view v1
+gh search code x
+gh secret list
+gh --version
+gh
 git push origin feat/x
 git commit -m 'gh api -X POST repos/o/r'
 grep -rn 'gh api -X POST' .
@@ -696,11 +777,68 @@ doppler run -- terraform apply
 sudo -E kubectl apply -f x
 echo p | xargs kubectl
 "$BIN/kubectl" apply -f x
+docker compose build --push
+docker buildx build -o type=registry,name=o/i .
+docker buildx bake --set *.output=type=image,push=true
+docker-compose push
+podman push o/i
+terraform init -migrate-state -force-copy
+terraform workspace select -or-create=true prod
+tofu workspace select -or-create prod
+pulumi stack select --create prod
+pulumi stack select -c prod
+az keyvault set-policy -n kv --object-id X --secret-permissions get list
+az group delete -n list
+flock /tmp/l kubectl apply -f x
+setsid -f ssh host rm x
+sshpass -p x scp f host:/x
+anything --at all terraform destroy
+sudo -u me flock /tmp/l kubectl apply -f x
+flock /tmp/l -c 'kubectl apply -f x'
+watch 'kubectl delete pod p'
+tmux new-window 'ssh host rm x'
+lane lock gate -- make deploy
+lane trial --run "make deploy"
+$'curl' -d a=1 https://x.example
+$'\\x63url' -d a=1 https://x.example
+$"curl" -d a=1 https://x.example
+=curl -d a=1 https://x.example
+curl $'-d' a=1 https://x.example
+{curl,-d,a=1,https://x.example}
+curl {-d,a=1} https://x.example
+curl -A command -v -d a=1 https://x.example
+curl -G -d q=x https://x.example/a --next -d a=1 https://x.example/b
+curl -X POST https://x.example/a --next -X GET https://x.example/b
+wget --post-d a=1 https://x.example
+wget --meth=PUT https://x.example
+A+=x curl -d a=1 https://x.example
+env - curl -d a=1 https://x.example
+env -S 'curl -d a=1' https://x.example
+timeout .5 ssh host rm x
+time { ssh host rm x; }
+coproc ssh host rm x
+trap 'ssh host rm x' EXIT
+noglob ssh host rm x
+repeat 3 ssh host rm x
+echo a | xargs -n1 timeout 9 kubectl delete pod
+find . -name x -exec env kubectl apply -f {} \\;
+aws-vault exec me -- aws s3 rm s3://b/f
+mise exec -- terraform apply
+doppler run --command='terraform apply'
+bash +x -c 'ssh host rm x'
+echo 'ssh host rm x' | sh
+printf %s 'ssh host rm x' | bash -s
+source <(echo ssh host rm x)
+dash -c 'kubectl apply -f x'
+ksh -c "ssh host rm x"
+flock /tmp/l bash -c 'kubectl apply -f x'
 $W deploy
 $(which tool) publish
 x=$($W deploy)
 "$T" 4 curl https://x.example
-curl -d a=1 'https://x.example""".splitlines()
+curl -d a=1 'https://x.example""".splitlines() + [
+    "cat > n.md <<EOF\n$(ssh host rm x)\nEOF", "cat <<EOF | tee f | sh\nssh host rm x\nEOF",
+    "bash <<'EOF'\nssh host rm x\nEOF"]
 OFF_PASSES = """curl https://x.example/a
 curl -sSL -o f -H 'A: b' "$URL"
 curl -X GET https://x.example/a
@@ -721,6 +859,24 @@ rsync -a --exclude 'a:b' a/ b/
 docker build -t o/i .
 docker run --rm o/i push
 docker ps
+docker run o/i --output type=registry
+docker build -o type=local,dest=out .
+docker compose build
+terraform init
+terraform workspace select prod
+pulumi stack select prod
+az group list --query "[?x]"
+az vm show -g x -n delete
+flock /tmp/l kubectl get pods
+setsid make test
+man ssh host
+which kubectl apply
+apt-get install docker push
+curl https://x.example/a --next https://x.example/b
+if command -v kubectl >/dev/null; then kubectl get pods; fi
+command -v kubectl delete
+env -S 'kubectl get pods'
+trap 'rm -f x' EXIT
 make test
 make -C deploy test
 make -n deploy
@@ -744,18 +900,22 @@ echo 'unclosed
 git commit -m 'curl -d a=1 https://x.example'
 grep -rn 'kubectl delete' .
 command -v ssh host
-python3 -m unittest""".splitlines() + ["cat > n.sh <<'EOF'\nssh host rm x\nEOF"]
+python3 -m unittest""".splitlines() + [
+    "cat > n.sh <<'EOF'\nssh host rm x\nEOF", "cat > n.sh <<'EOF'\n$(ssh host rm x)\nEOF",
+    "cat > n.md <<EOF\nssh host rm x, it's `date`\nEOF"]
 # One call of each program that asks, for its spellings.
 SENDING = {**{name: f"{name} frobnicate" for name in (*P.TOOLS, "tofu", "awscli", "gcloud")},
            "curl": "curl -d a=1 https://x.example", "ssh": "ssh host ls", "sftp": "sftp host",
            "wget": "wget --post-data a=1 https://x.example", "scp": "scp f host:/x",
            "rsync": "rsync a host:/b", "docker": "docker push o/i", "make": "make deploy",
-           "gmake": "gmake deploy", "gh": "gh api -X PUT repos/o/r/contents/f"}
+           "gmake": "gmake deploy", "podman": "podman push o/i",
+           "docker-compose": "docker-compose push", "gh": "gh api -X PUT repos/o/r/contents/f"}
 MCP_ASKS = """mcp__x__create_page mcp__x__send_message mcp__x__getaway mcp__x__listen_and_send
 mcp__x__get_or_create_user mcp__x__read_and_delete mcp__x__resolve_comment mcp__x__resolveThread
 mcp__x__resolve-review-thread mcp__db__apply_migration mcp__x__batch mcp__x__readme mcp__x__run
 mcp__claude-artifacts__publish_files mcp__claude-artifacts__db_write mcp__x_tray__add
-mcp__notion__notion-create-pages mcp__x__ mcp__get_x""".split()
+mcp__notion__notion-create-pages mcp__x__ mcp__get_x mcp__x__list_create mcp__x__view_delete
+mcp__x__delete__get_all""".split()
 MCP_PASSES = """mcp__x__get_page mcp__x__listTeamUsers mcp__x__search-docs mcp__x__guide mcp__x__read
 mcp__plugin_context7_context7__resolve-library-id mcp__notion__notion-search mcp__tray__tray
 mcp__notion__notion-get-users mcp__plugin_chrome-devtools-mcp_chrome-devtools__click
@@ -765,7 +925,7 @@ SQL_ASKS = ("delete from t", "select 1; delete from t",
             "with d as (delete from t returning 1) select 1", "explain analyze update t set a=1",
             "select * into t2 from t", "", None, 5, "select 'a\\'; delete from t; --'",
             "/*! delete from t */ select 1", "select 'a; select 1", "-- select\ndrop table t",
-            "begin", "create table t()")
+            "begin", "create table t()", "select 1 as a$$; delete from t; select 1 as b$$")
 SQL_PASSES = ("select 1", " SELECT * FROM t WHERE a = 'delete; drop' ; ", "show tables",
               "-- delete\nselect 1", "/* update */ select \"set\" from t", "explain select 1",
               "with a as (select 1) select * from a", "select $$;delete$$",
@@ -793,12 +953,15 @@ class Table(unittest.TestCase):
             with self.subTest(command):
                 self.assertTrue(writes(command, **OFF))
                 self.assertTrue(writes(command, allowed_domains=["x.example"]))
-                self.assertIsNone(writes(command))
-                self.assertIsNone(writes(command, dangerouslyDisableSandbox=False,
-                                         allowed_domains=[]))
+                # Some hosts are open to the sandbox, so curl and wget are judged inside it too.
+                in_it = self.assertTrue if re.search("""^(?!"\\$|\\$').*(curl|wget)""", command) \
+                    else self.assertIsNone
+                in_it(writes(command))
+                in_it(writes(command, dangerouslyDisableSandbox=False, allowed_domains=[]))
         for command in OFF_PASSES:
             with self.subTest(command):
                 self.assertIsNone(writes(command, **OFF))
+                self.assertIsNone(writes(command))
 
     def test_each_tool_passes_its_table_and_asks_for_the_rest(self):
         og = P.outward()
@@ -840,6 +1003,31 @@ class Table(unittest.TestCase):
                 with self.subTest(text):
                     self.assertIsNone(P.outside_write("mcp__db__execute_sql", {key: text}, None))
         self.assertTrue(P.outside_write("mcp__db__execute_sql", None, None))
+        self.assertTrue(P.outside_write("mcp__db__execute_sql",
+                                        {"query": "select 1", "sql": "delete from t"}, None))
+
+    def test_a_read_s_name_passes_no_statement_that_writes(self):
+        for name in ("mcp__db__query", "mcp__db__query_rw", "mcp__db__read_query", "mcp__db__run"):
+            for given in ({"sql": "delete from t"}, {"statement": "drop table t"}, {"sql": 5},
+                          {"query": "with d as (delete from t returning 1) select 1"},
+                          {"query": "UPDATE t SET a = 1"}, {"query": "create or replace view v"},
+                          {"query": "mutation { x }"}, {"method": "POST"}, {"method": 5}, {"query": "insert\ninto t values (1)"}):
+                with self.subTest(name, given=given):
+                    self.assertTrue(P.outside_write(name, given, None))
+        for given in ({"sql": "select 1"}, {"query": "select updated_at from t"}, {"query": None},
+                      {"query": "how do I update a row, or delete one from a list?"},
+                      {"query": "query { x }"}, {"method": "get"}, {"method": "HEAD"}):
+            with self.subTest(given=given):
+                self.assertIsNone(P.outside_write("mcp__db__query", given, None))
+
+    def test_a_monitor_s_command_is_read_as_bash_s_and_a_cloud_agent_asks(self):
+        for given in ({"command": "gh api -X PUT x"}, {"command": "curl -d a=1 https://x.example"},
+                      {"command": "ssh host rm x", "allowed_domains": ["host"]}):
+            self.assertTrue(P.outside_write("Monitor", given, None), given)
+        for given in ({"command": "tail -f x"}, {"ws": {"url": "wss://x.example"}}, None):
+            self.assertIsNone(P.outside_write("Monitor", given, None), given)
+        self.assertTrue(P.outside_write("Agent", {"isolation": "remote"}, None))
+        self.assertIsNone(P.outside_write("Agent", {"isolation": "worktree"}, None))
 
     def test_the_built_in_tools(self):
         for name in ("Artifact", "RemoteTrigger", "SendToProject"):
@@ -868,7 +1056,7 @@ class Settings(unittest.TestCase):
             self.settings = json.load(f)
         self.log = os.path.join(self.home, "s.jsonl")
         with open(self.log, "w") as f:
-            f.writelines(json.dumps(r) + "\n" for r in (typed(), *HOOKED))
+            f.writelines(json.dumps(r) + "\n" for r in (FIRST, typed(), *HOOKED))
 
     def wired(self, role):
         return [(event, e.get("matcher"), h["command"])
@@ -880,7 +1068,9 @@ class Settings(unittest.TestCase):
         p = subprocess.run(["sh", "-c", line], input=json.dumps(event), text=True,
                            capture_output=True, env=dict(os.environ, HOME=self.home), timeout=20)
         self.assertEqual(p.returncode, 0, p.stderr)
-        return json.loads(p.stdout)["hookSpecificOutput"] if p.stdout else None
+        if role == "gate":
+            self.assertTrue(p.stdout)  # it never passes a call by silence
+        return json.loads(p.stdout).get("hookSpecificOutput") if p.stdout else None
 
     def asked(self, command, tool="Bash", **extra):
         out = self.run_line("gate", {"tool_name": tool, "transcript_path": self.log, "cwd": "/x",
@@ -896,7 +1086,7 @@ class Settings(unittest.TestCase):
             "form": [("PreToolUse", "ExitPlanMode")],
             "start": [("PermissionRequest", "ExitPlanMode")],
             "note": [("PostToolUse", "ExitPlanMode")],
-            "gate": [("PreToolUse", "Bash|mcp__.*|" + "|".join(P.PUBLISHERS))]})
+            "gate": [("PreToolUse", "|".join(["Bash", *P.RUNNERS, "mcp__.*", *P.PUBLISHERS]))]})
         self.assertTrue(os.access(SHIM, os.X_OK))
 
     def test_a_missing_failed_or_slow_shim_asks_for_the_gate_alone(self):
@@ -917,6 +1107,24 @@ class Settings(unittest.TestCase):
         self.assertFalse(self.asked("ls"))
         self.assertTrue(self.asked(None, "mcp__x__make"))
         self.assertFalse(self.asked(None, "mcp__x__get"))
+
+    def test_a_shell_s_environment_can_t_silence_the_gate(self):
+        self.install()
+        quiet, loud = (os.path.join(self.home, n) for n in ("quiet", "loud"))
+        for path, text in ((quiet, "exit 0\n"), (loud, "echo loaded\n")):
+            with open(path, "w") as f:
+                f.write(text)
+        mute = os.path.join(self.home, "bin")
+        os.mkdir(mute)
+        with open(os.path.join(mute, "python3"), "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(f.name, 0o755)
+        for env in ({"BASH_ENV": quiet}, {"BASH_ENV": loud}, {"SHELLOPTS": "noexec"},
+                    {"PATH": mute + os.pathsep + os.environ["PATH"]}):
+            with self.subTest(env=env), mock.patch.dict(os.environ, env):
+                self.assertTrue(self.asked("gh api -X PUT x"))
+                if "PATH" not in env:
+                    self.assertFalse(self.asked("ls"))
 
     def test_a_program_s_name_is_read_however_it_is_spelled(self):
         self.install()

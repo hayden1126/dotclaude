@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The hooks that start a lane's plan without Hayden's click, and ask him before an outside write
 # while such a plan runs. The argument is the role: form (PreToolUse, ExitPlanMode), start
-# (PermissionRequest, ExitPlanMode), note (PostToolUse, ExitPlanMode) or gate (PreToolUse, Bash and
-# the connector and publishing tools). The rules and why are in hooks/plan_start.py;
+# (PermissionRequest, ExitPlanMode), note (PostToolUse, ExitPlanMode) or gate (PreToolUse, Bash,
+# Monitor, Agent and the connector and publishing tools). The rules and why are in hooks/plan_start.py;
 # tests/setup/test_plan_start.py holds the cases.
 #
 # This shim passes the event on stdin to the module beside this script's real path, run by
@@ -27,7 +27,9 @@ LC_ALL=C IFS= read -r -d '' input || true
 [[ $input =~ [^[:space:]] ]] || fail
 src=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null) || fail
 out=$(printf '%s' "$input" | python3 -I "${src%/*}/plan_start.py" "$role" 2>/dev/null) || fail
-[[ -z $out ]] && exit 0
+# The gate answers `{}` for a call that passes, so its silence means that it didn't run.
+[[ -z $out ]] && { [[ $role == gate ]] && fail; exit 0; }
+[[ $out == '{}' ]] && { printf '{}\n'; exit 0; }
 printf '%s' "$out" | python3 -I -c 'import json, sys; json.loads(sys.stdin.read())' \
     >/dev/null 2>&1 || fail
 printf '%s\n' "$out"

@@ -13,7 +13,7 @@ this PC while such a plan runs. hooks/plan-start.sh <role> runs it, one role for
   note   PostToolUse, ExitPlanMode: on a plan `start` accepted, tells the model and auto mode's
          classifier that Hayden has neither seen nor approved it (the tool's result says that he
          has), and shows him that it started, with its `Wants:` lines.
-  gate   PreToolUse, Bash and the connector and publishing tools: asks before a call that visibly
+  gate   PreToolUse, Bash, Monitor, Agent and the connector and publishing tools: asks before a call that visibly
          writes outside this PC (outside_write) while the newest plan is one he didn't accept.
 
 It removes a stop, so what it can't tell counts as the strict side: `start` leaves the dialog, and
@@ -52,14 +52,18 @@ variables a hook sees.
 What counts as an outside write (outside_write, the Bash part read with bash_words, never matched in
 the raw text):
   - `gh api` with a method other than GET, with fields and no `-X GET`, or with a GraphQL document
-    that isn't known to be a query;
-  - for a call with the sandbox off or with extra hosts, since the sandbox stops the others: curl or
-    wget that sends data or uses a writing method, to a host that isn't this machine or can't be
-    read; ssh, sftp, and scp or rsync with a remote side; the tools in TOOLS and gcloud, but for
-    what passes there; `docker push`; a make target named for a deploy, a release or a publish; and
-    a command that can't be parsed and names one of these;
-  - each connector tool that connector_reads doesn't pass, and the built-in Artifact, RemoteTrigger
-    and SendToProject, but for an action that reads.
+    that isn't known to be a query, and any other gh command that GH doesn't pass;
+  - curl or wget that sends data or uses a writing method, to a host that isn't this machine or
+    can't be read, whatever the sandbox, which lets some hosts through;
+  - for a call with the sandbox off or with extra hosts, since the sandbox stops the others: ssh,
+    sftp, and scp or rsync with a remote side; the tools in TOOLS and gcloud, but for what passes
+    there; a push by docker or podman; and a make target named for a deploy, a release or a publish;
+  - any of these behind a program that isn't known to take its words as text (TEXT): `flock f curl`;
+  - a command that can't be parsed and names one of these;
+  - each connector tool that connector_reads doesn't pass, a read's name given a statement that
+    writes included, the built-in Artifact, RemoteTrigger and SendToProject, but for an action that
+    reads, and an Agent sent to the cloud.
+Monitor's commands are read as Bash's.
 Left out on purpose, as other rules cover them: branch pushes, `gh pr` and `gh issue`. SendMessage
 stays on this PC.
 
@@ -68,8 +72,8 @@ reads.
 
 Accepted limits: a program that a variable or a substitution names (`$W`, `$(which curl)`) passes,
 unless another word of that command is a tool above or a verb in WRITING (`$W deploy`), since asking
-on every variable would ask too often. Neither are these seen: an option in a variable, a script
-file, an alias, a function, a language's own HTTP client, a query that calls a function that writes,
+on every variable would ask too often. Neither are these seen: an option in a variable, a
+substitution in arithmetic, a script file, an alias, a function, a language's own HTTP client, a query that calls a function that writes,
 a browser tool that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't
 true (the hook sees that a reviewer ran, not what it said).
 
@@ -186,8 +190,7 @@ READ_MAX = 256 << 20  # bytes read back at most; past it the answer is unknown
 # Claude Code's own bulk rows, megabytes each: they repeat whole conversations and hold no turn.
 BULK = (b'{"type":"api-request', b'{"type":"data-flow', b'{"type":"file-history')
 # What a line must hold to be one of events' rows.
-MARKS = (b'"human"', b'"tool_result"', b'"ExitPlanMode"', b'"Agent"', b'"Task"', b'"handback"',
-         b'"task-notification"')
+MARKS = (b'"human"', b'"tool_result"', b'"tool_use"', b'"handback"', b'"task-notification"')
 NOTICE = re.compile(r"\s*<task-notification>(.*?)(?:<summary>|\Z)", re.S)
 # How the rows of a slash or `!` command and of an interruption begin.
 COMMANDS = ("/", "!", "<command-", "<bash-", "<local-command-", "[Request interrupted")
@@ -199,9 +202,10 @@ class Unread(Exception):
 
 def rows(path):
     """The transcript's rows that MARKS picks, newest first. Raises Unread when it isn't a readable
-    file with text in it, when a line isn't a whole JSON object, and at READ_MAX. One line may
-    be broken: the last, with no newline after it and others before it, which Claude Code is still
-    writing."""
+    file with text in it, when a line isn't a whole JSON object, at READ_MAX, and at a start that
+    isn't a session's, whose first turn has no parent. One line may be broken: the last, with no
+    newline after it and others before it, which Claude Code is still writing (NULs in it are a
+    crash's)."""
     if not isinstance(path, str):
         raise Unread("no transcript is named")
     try:
@@ -212,7 +216,7 @@ def rows(path):
             pos = end = f.seek(0, os.SEEK_END)
             if not end:
                 raise Unread("it is empty")
-            carry, writing = b"", True
+            carry, writing, oldest = b"", True, None
             while pos:
                 if end - pos >= READ_MAX:
                     raise Unread("it is too long")
@@ -223,9 +227,15 @@ def rows(path):
                 carry = lines.pop(0) if pos else b""
                 if writing and lines:
                     writing, last = False, lines.pop()
+                    if b"\0" in last:
+                        raise Unread("its end is lost")
                     with contextlib.suppress(Unread) if lines or pos else contextlib.nullcontext():
                         lines.append(b"" if row(last) is None else last)
                 yield from filter(None, map(row, reversed(lines)))
+                oldest = next((n for n in lines if b'"parentUuid"' in n
+                               and not n.startswith(BULK)), oldest)
+            if oldest is None or json.loads(oldest).get("parentUuid", "") is not None:
+                raise Unread("its start is lost")
     except (OSError, ValueError) as e:  # ValueError: a NUL in the path
         raise Unread(f"{type(e).__name__}")
 
@@ -290,12 +300,14 @@ class Result:
 
 def events(path):
     """What the main chain holds, newest first, as (kind, detail):
-      input     Hayden's, or a tool's typed as his: its text ("!" for a mid-turn command)
+      input     Hayden's, or a tool's typed as his: (its text, "!" for a mid-turn command; when he
+                sent it, for one that waited for the model, else None)
       result    a Result
       call      a tool call's block
       notice    a background task's end: (its call's id, its status)
       handback  an agent's report: the agent's id
-    A result waits, and all older events with it, until its call is met: a few rows, as a rule."""
+    A result waits, and all older events with it, until its call is met, a few rows on. Raises
+    Unread for one whose call isn't there."""
     queue, waiting = collections.deque(), {}
     for r in rows(path):
         for kind, told in row_events(r):
@@ -307,7 +319,8 @@ def events(path):
                     found.call = told
         while queue and not (queue[0][0] == "result" and queue[0][1].call is None):
             yield queue.popleft()
-    yield from queue
+    if queue:
+        raise Unread("a result's call is lost")
 
 
 def row_events(r):
@@ -327,7 +340,10 @@ def row_events(r):
     text = lanelib().turn_text(r) or ""
     if origin.get("kind") == "human" and not (r.get("isMeta") or body.get("isMeta")
                                               or r.get("isCompactSummary")):
-        return [("input", text if kind == "user" or body.get("commandMode") == "prompt" else "!")]
+        if kind == "user":
+            return [("input", (text, None))]
+        return [("input", (text if body.get("commandMode") == "prompt" else "!",
+                           str(r.get("timestamp"))))]
     if origin.get("kind") == "task-notification" and (m := NOTICE.match(text)):
         told = [re.search(rf"<{tag}>([^<]*)</{tag}>", m[1]) for tag in ("tool-use-id", "status")]
         return [("notice", tuple(t and t[1] for t in told))]
@@ -343,13 +359,25 @@ def is_prompt(text):
 
 
 def window_open(path):
-    """Whether the newest plan started without his click and he has typed no prompt since."""
+    """Whether the newest plan started without his click and he has typed no prompt since. One
+    that he sent before the start and that waited says nothing of the plan, so it doesn't count. A
+    plan with no result counts as started: its row may still be on its way."""
+    ended, unsettled, waited = set(), set(), ""  # a call may have a copy after its result
     for kind, told in events(path):
-        if kind == "result" and told.accepted_plan:
-            return not told.clicked
-        if kind == "input" and is_prompt(told):
-            return False
-    return False
+        if kind == "result":
+            ended.add(told.id)
+            unsettled.discard(told.id)
+            if told.accepted_plan:
+                # ISO 8601 stamps of one form, so they sort as text; a row without one is no proof.
+                return bool(unsettled) or not told.clicked \
+                    and not str(told.row.get("timestamp", "~")) <= waited
+        elif kind == "call" and told.get("name") == "ExitPlanMode":
+            unsettled |= {told.get("id")} - ended
+        elif kind == "input" and is_prompt(told[0]):
+            if told[1] is None:
+                break
+            waited = max(waited, told[1] if told[1][:1].isdigit() else "")
+    return bool(unsettled)
 
 
 def since_plan(path):
@@ -455,10 +483,10 @@ def start(event):
         "updatedPermissions": [{"type": "setMode", "mode": "auto", "destination": "session"}]}}}
 
 
-# Seconds from start's accept to the tool's result. They come within a second of each other; a
-# longer gap means that the dialog stayed (an ask rule on ExitPlanMode wins over the hook) and he
+# Seconds from start's accept to the tool's result: 0.2 at most in the live runs, and 8 leaves room
+# for a loaded PC. A longer gap means that the dialog stayed (an ask rule on ExitPlanMode wins over the hook) and he
 # clicked.
-NOTE_WITHIN = 60
+NOTE_WITHIN = 8
 WANTS_LINES, WANTS_CHARS = 2, 200
 
 
@@ -503,12 +531,14 @@ TOOLS = {
             state list *, state show *, state pull, workspace list, workspace show
             metadata functions, login *, logout *""",
         "local": "init, get, fmt *, console, workspace select *",
+        # a backend or a workspace is made, or the state is copied, where the state lives
+        "remote": "-migrate-state --migrate-state -force-copy --force-copy -or-create --or-create",
         "value": "", "bare": "-help -version"},
     "pulumi": {
         "reads": """preview, stack, stack ls, stack output *, stack history, stack graph *
             stack export, config, config get *, logs, whoami, version, about, plugin ls, help *
             login *, logout *""",
-        "local": "install, stack select *, config set *",
+        "local": "install, stack select *, config set *", "remote": "--create -c",
         "value": "-C --cwd --color -v --profiling --tracing",
         "bare": "--non-interactive --emoji --logtostderr -e"},
     "sst": {
@@ -531,18 +561,30 @@ PLACES = {"kubectl": "a Kubernetes cluster", "terraform": "live infrastructure",
 AWS_READS = {"get", "list", "describe", "head", "search", "lookup", "filter", "scan", "query",
              "tail", "ls", "wait", "validate", "estimate", "help"}
 AZ_READS = {"list", "show", "get", "wait"}
-ALIASES = {"tofu": "terraform", "gmake": "make", "awscli": "aws"}
+ALIASES = {"tofu": "terraform", "gmake": "make", "awscli": "aws", "podman": "docker",
+           "docker-compose": "docker"}
 DOCKER_PUSH = """push, image push, manifest push, compose push, build: --push, buildx build: --push
-    buildx bake: --push"""
+    buildx bake: --push, compose build: --push"""
+DOCKER_OUTPUT = re.compile(r"\b(?:type=registry|push=true)\b")  # build's --output, bake's --set
 MAKE_TARGET = re.compile(r"deploy|release|publish", re.I)
 SENDERS = {"curl", "wget", "ssh", "scp", "sftp", "rsync", "docker", "make"}
 GATED = SENDERS | set(TOOLS) | set(ALIASES) | {"gcloud"}
 # A word beside a program named by a variable that says the call writes.
 WRITING = {"apply", "delete", "deploy", "destroy", "patch", "publish", "push", "release", "remove",
            "up", "upload"}
-GH, API = (re.compile(rf"(?<![\w-]){word}(?![\w-])") for word in ("gh", "api"))
+# gh's own commands that pass, beside `gh api` (gh_api) and the two that other rules cover, `pr` and
+# `issue`: they read, or act on this PC alone.
+GH = """run list *, run view *, run watch *, run download *, workflow list *, workflow view *
+    repo view *, repo list *, repo clone *, release list *, release view *, release download *
+    search *, status *, browse *, label list *, secret list *, variable list *, variable get *
+    gist list *, gist view *, gist clone *, cache list *, ruleset list *, ruleset view *
+    ruleset check *, org list *, project list *, project view *, project item-list *
+    project field-list *, extension list *, extension search *, attestation verify *, auth *
+    alias *, config *, completion *, help *, version, pr *, issue *"""
+GH_NAME, API = (re.compile(rf"(?<![\w-]){word}(?![\w-])") for word in ("gh", "api"))
 NAMES = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(GATED, key=len, reverse=True))
                    + r")(?![\w-])")
+FETCHERS = re.compile(r"(?<![\w-])(?:curl|wget)(?![\w-])")
 CMD_MAX = 64 << 10
 NEST_MAX = 4  # shells within shells read; deeper counts as unparsable
 READ_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -653,6 +695,9 @@ def method(given, names, default="GET"):
 
 
 def curl(args):
+    for i, a in enumerate(args):
+        if a in ("--next", "-:"):  # each part is a request of its own
+            return curl(args[:i]) or curl(args[i + 1:])
     given, words = options(args, CURL_SHORT, CURL_LONG)
     names = {n for n, _ in given}
     sends = any(CURL_DATA.fullmatch(n) for n in names) and not {"-G", "--get"} & names
@@ -664,9 +709,10 @@ def curl(args):
 
 def wget(args):
     given, words = options(args, WGET_SHORT, WGET_LONG)
-    sends = any(n.startswith(("--post", "--body")) or n in ("-e", "--execute")
+    sends = any(n.startswith(("--po", "--bo")) or n in ("-e", "--execute")
                 and re.match(r"\s*(post|body|method)", v, re.I) for n, v in given)
-    if not sends and method(given, ("--method",)) in READ_METHODS:
+    # wget takes a long option cut short
+    if not sends and method(given, ("--method", "--metho", "--meth", "--met")) in READ_METHODS:
         return None
     return first_away(words + [UNREAD for n, _ in given if n in ("-i", "--input-file")])
 
@@ -708,7 +754,9 @@ def sftp(args):
 
 def docker(args):
     og = outward()
-    return "a container registry" if og.matched(og.verbs(DOCKER_PUSH), args) else None
+    pushes = og.matched(og.verbs(DOCKER_PUSH), args) or args[:1] != ["run"] \
+        and any(map(DOCKER_OUTPUT.search, args))
+    return "a container registry" if pushes else None
 
 
 def make(args):
@@ -723,17 +771,22 @@ SENDS = {"curl": curl, "wget": wget, "ssh": ssh, "scp": scp, "sftp": sftp, "rsyn
          "docker": docker, "make": make}
 
 
-def gh_api(args):
-    """GitHub, when a `gh api` call isn't known to only read. A GraphQL call is a POST either way,
-    so its document tells: one that opens as a query and names no mutation reads."""
-    given, words = options(args, "XfFHqtp", {o for o in outward().GH_API_VALUE if o[:2] == "--"})
-    if words[:1] != ["api"] or outward().HELP & {n for n, _ in given}:
+def gh(args):
+    """GitHub, when a gh call isn't known to only read. A GraphQL call is a POST either way, so its
+    document tells: one that opens as a query and names no mutation reads."""
+    og = outward()
+    given, words = options(args, "XfFHqtp", {o for o in og.GH_API_VALUE if o[:2] == "--"})
+    if og.HELP & {n for n, _ in given}:
         return None
+    if words[:1] != ["api"]:
+        words = og.words_of({"value": {"-R", "--repo"}, "bare": {"--version"}}, args)
+        return None if words == [] or words and og.listed(og.entries(GH), words, set()) \
+            else "GitHub"
     fields = [v for n, v in given if n in ("-f", "--raw-field", "-F", "--field")]
     path = re.sub(r"^https?://[^/]*", "", words[1] if words[1:] else "").strip("/")
     if path == "graphql":
         found = [f.partition("=")[2] for f in fields if f.partition("=")[0] == "query"]
-        reads = len(found) == 1 \
+        reads = len(found) == 1 and "--input" not in {n for n, _ in given} \
             and re.match(r"(?:\s|#[^\n]*\n)*(?:query\b|\{|fragment\b)", found[0]) \
             and not re.search(r"\bmutation\b|%(?:SUBST|ANSI|STDIN)%|`", found[0])
         return None if reads else "GitHub"
@@ -743,7 +796,7 @@ def gh_api(args):
 
 def cloud_reads(name, words):
     """Whether aws's or az's words end in a verb that only reads: aws's is its second word (`aws ec2
-    describe-instances`), az's its last."""
+    describe-instances`), az's the last before its options, whose values may look like verbs."""
     if name == "aws":
         verb = words[1] if len(words) > 1 else ""
         return verb == "batch-get-item" or verb.split("-")[0] in AWS_READS
@@ -756,13 +809,25 @@ def tool(name, args):
     own = args[:args.index("--")] if "--" in args else args  # after it, a pod's command
     words = og.words_of(og.TOOLS[name], args)
     dry = name == "kubectl" and {"--dry-run=client", "--dry-run=server"} & set(own)
+    if name == "az" and words:  # `--secret-permissions get list` is no `list`
+        words = words[:max(1, next((i for i, a in enumerate(args[args.index(words[0]):])
+                                    if a.startswith("-")), len(words)))]
     if dry or og.quiet(name, own) or "-help" in own or og.harmless(name, words, args) \
             or cloud_reads(name, words or []):
         return None
     return PLACES[name]
 
 
-NESTS = {"bash", "sh", "zsh", "eval", "xargs", "find"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "mksh", "ash", "rbash", "fish"}
+NESTS = SHELLS | {"eval", "xargs", "find"}
+# Programs whose words are text or names, never a command they run.
+TEXT = {"echo", "printf", "cat", "ls", "man", "tldr", "which", "whereis", "type", "hash", "alias",
+        "apt", "apt-get", "brew", "dpkg", "pacman", "dnf", "yum", "snap", "pip", "git", "test", "[",
+        "pgrep", "pkill", "killall", "cd", "export", "set", "read", "for", "case", "grep", "egrep",
+        "fgrep", "rg", "sed", "awk", "jq"}
+# Programs that also run a command given as one quoted word: `watch 'curl ...'`.
+QUOTED = {"watch", "flock", "parallel", "script", "su", "runuser", "tmux", "screen", "entr",
+          "hyperfine", "strace", "unbuffer", "lane", "trap", "doppler", "mise", "env -S"}
 
 
 def nested(name, args):
@@ -775,6 +840,7 @@ def nested(name, args):
     if name == "find":
         at = [i + 1 for i, a in enumerate(args) if a in ("-exec", "-execdir", "-ok", "-okdir")]
         return [], [(args[i], args[i + 1:]) for i in at if i < len(args)]
+    args = [a for a in args if not a.startswith("+")]  # `bash +x -c`
     given, words = options(args, "oO", {"--rcfile", "--init-file"}, stop=True)
     return (words[:1] if "-c" in {n for n, _ in given} else []), []
 
@@ -785,6 +851,11 @@ def call_writes(name, args, outside, cwd, depth):
     og = outward()
     name, args, _ = og.unwrap(name, args)
     name = og.program(name)
+    name = name.lstrip("$=") if name.lstrip("$=") in GATED | {"gh"} else name  # `$"curl"`, `=curl`
+    if name in GATED | {"gh"} and any(a.startswith((load("bash_words").ANSI, "{-")) for a in args):
+        return "a place that can't be read (an option in $'...' or braces)"
+    if load("bash_words").ANSI in name and outside:
+        return "a place that can't be read ($'...' names the program)"
     if EXPANSION.search(name):
         words = {os.path.basename(a) for a in args}
         return "a place that can't be read (a variable names the program)" \
@@ -795,41 +866,86 @@ def call_writes(name, args, outside, cwd, depth):
         found += [call_writes(og.program(n), a, outside, cwd, depth + 1) for n, a in inner]
         return next(filter(None, found), None)
     if name == "gh":
-        return gh_api(args)
-    if not outside or name not in SENDS and name not in PLACES:
+        return gh(args)
+    if name in ("curl", "wget") or outside and name in SENDS:  # some hosts are open to the sandbox
+        return SENDS[name](args)
+    if name in PLACES:
+        return tool(name, args) if outside else None
+    if name in SENDS or name in TEXT:
         return None
-    return SENDS[name](args) if name in SENDS else tool(name, args)
+    # Any other program may run the command among its words (`flock /tmp/l kubectl apply`), so the
+    # names are looked for there, not the launchers in a list.
+    found = (call_writes(a, args[i:], outside, cwd, depth + 1) for i, a in enumerate(args, 1)
+             if og.program(a) in GATED | NESTS | {"gh"}) if depth <= NEST_MAX else ()
+    if place := next(filter(None, found), None):
+        return place
+    scripts = (re.sub(r"^--?[\w-]+=", "", a) for a in args if re.search(r"\s", a)) \
+        if name in QUOTED else ()
+    return next(filter(None, (script_writes(s, outside, cwd, depth + 1) for s in scripts)), None)
 
 
 def named(command, outside):
     """Whether the text of a command that can't be parsed names something the gate judges."""
     text = re.sub(r"\\\n|[\\'\"]", "", command)
-    gh = GH.search(text)
-    return bool(gh and API.search(text, gh.end()) or outside and NAMES.search(text))
+    gh = GH_NAME.search(text)
+    return bool(gh and API.search(text, gh.end())
+                or (NAMES if outside else FETCHERS).search(text))
 
 
-def unsettled(command):
-    """The words of a command that hold an expansion, by their last path part: bash_words.calls
-    returns a call only when it is told its program's name."""
-    bw, bodies = load("bash_words"), []
+@functools.cache
+def reader():
+    """bash_words, reading four things more: SHELLS, `command -v x` as no call of x, a command in
+    braces, and `env -S 'a script'` as a call of "env -S". The module object is this process's own."""
+    bw = load("bash_words")
+    bw.SHELLS |= SHELLS
+    plain = bw.command_words
+
+    def command_words(words, heads=frozenset(), dirs=None):
+        at = next((i for i, w in enumerate(words)
+                   if not (bw.ASSIGN.match(w) or w in bw.KEYWORDS)), len(words))
+        if words[at:at + 1] == ["command"] and re.fullmatch(r"-[pvV]*[vV]", "".join(
+                words[at + 1:at + 2])):
+            return "true", [], []
+        if words[at:] and re.fullmatch(r"\{.*,.*\}", words[at]):  # `{curl,-d,a=1}` is three words
+            words = [*words[:at], *words[at][1:-1].split(","), *words[at + 1:]]
+        for i, w in enumerate(words[at:], at):
+            if w.startswith(("-S", "--split-string")) \
+                    and "env" in map(os.path.basename, words[at:i]):
+                script = re.sub(r"^(?:-S|--split-string=?)", "", w)
+                return "env -S", [" ".join([script, *words[i + 1:]]) + " "], []
+        return plain(words, heads, dirs)
+    bw.command_words = command_words
+    return bw
+
+
+def named_words(command):
+    """The words of a command by their last path part: bash_words.calls returns a call only when it
+    is told its program's name, and here any program may launch another."""
+    bw, bodies = reader(), []
     bw.prepass(command, bodies)
-    words = {os.path.basename(w) for seg in bw.segments(command) for w in seg
-             if EXPANSION.search(w)}
-    return words.union(*map(unsettled, bodies))
+    words = {os.path.basename(w) for seg in bw.segments(command) for w in seg}
+    return words.union(*map(named_words, bodies))
 
 
 def script_writes(command, outside, cwd, depth=0):
     """Where a Bash command may write outside this PC, or None."""
-    bw, og = load("bash_words"), outward()
-    text = og.LOOKUP.sub("true ", command)
+    bw, og = reader(), outward()
     try:
         if len(command) > CMD_MAX or depth > NEST_MAX:
             raise ValueError("too long or too deep to read")
-        heads = og.HEADS | unsettled(text) if outside else og.HEADS
-        found = bw.calls(text, heads, cwd)
-        fed = []
-        if any(name in bw.SHELLS and bw.reads_stdin(args) for name, args, *_ in found):
-            bw.calls(text, heads, cwd, fed)  # a heredoc's body among what else goes unread
+        heads = og.HEADS | named_words(command) | GATED | {"env -S"}
+        found = bw.calls(command, heads, cwd)
+        fed, docs, inner = [], [], []
+        bw.prepass(command, [], docs)
+        if any(name in bw.SHELLS and bw.reads_stdin(args)
+               or name in ("source", ".") and bw.SUBST in args for name, args, *_ in found):
+            bw.calls(command, og.HEADS, cwd, fed)  # what the other commands print, their words
+            fed += docs
+        elif docs and re.search(r"<<-?\s*[\w.]", command):  # the shell fills in this text's $(...)
+            for text in docs:
+                with contextlib.suppress(ValueError):
+                    bw.prepass(text, inner)
+            fed += inner
     except (ValueError, RecursionError):
         return "a place that can't be read (the command can't be parsed)" \
             if named(command, outside) else None
@@ -844,17 +960,27 @@ READ_VERBS = {"get", "list", "read", "search", "query", "find", "fetch", "descri
               "show", "view", "download", "resolve", "export"}
 # `get_or_create`, `read_and_delete`: the verb is only half of what these do.
 JOINS = {"and", "or", "then"}
+WRITES = {"create", "delete", "update", "remove", "insert", "write", "send", "publish"}
 # To resolve one of these closes it for everyone; other names are looked up.
 RESOLVED = re.compile(r"(?:comment|thread|conversation|discussion|issue|ticket|incident|alert)s?")
 # Servers that act on this PC: the browser, the icon library, the Tray.
 LOCAL_SERVERS = {"chrome-devtools", "plugin_chrome-devtools-mcp_chrome-devtools", "nucleo-icons",
                  "tray"}
+# The built-in tools, beside Bash, that run a shell command or start a cloud agent.
+RUNNERS = ("Monitor", "Agent")
 PUBLISHERS = {"Artifact": "a published page", "RemoteTrigger": "a scheduled cloud session",
               "SendToProject": "a cloud project"}
-SQL_TEXT = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/""",
+SQL_TEXT = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|(?<![\w$])\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/""",
                       re.S)
 SQL_WRITES = re.compile(r"""\b(?:insert|update|delete|merge|upsert|replace|truncate|drop|alter
     |create|grant|revoke|call|do|copy|into|set|vacuum|refresh|lock)\b""", re.I | re.X)
+
+
+# A statement that writes, wherever it stands in a text that may be no SQL at all; a GraphQL one.
+STATEMENT = re.compile(r"""\b(?:insert\s+into|update\s+\S+\s+set|delete\s+from|merge\s+into|truncate\s
+    |(?:drop|alter|create)\s+(?:or\s+replace\s+)?(?:temp\w*\s+|unique\s+)?(?:table|index|view|schema
+    |database|function|procedure|trigger|role|user|policy|type|extension|sequence|materialized)\b
+    |grant\s.*\sto\s|revoke\s.*\sfrom\s)|^\s*(?:mutation\b|call\s+\w|do\s+\$)""", re.I | re.X | re.S)
 
 
 def parts(name):
@@ -864,7 +990,7 @@ def parts(name):
 
 def verb_reads(name):
     first, *rest = parts(name)
-    return first in READ_VERBS and not JOINS & set(rest) and not (
+    return first in READ_VERBS and not (JOINS | WRITES) & set(rest) and not (
         first == "resolve" and any(map(RESOLVED.fullmatch, rest)))
 
 
@@ -880,11 +1006,19 @@ def sql_reads(text):
 def connector_reads(name, given):
     """Whether an MCP tool passes: a local server's, a read by its name, a select, or one of the
     reads a delegated agent is allowed (policy.toml)."""
-    server, _, last = name.removeprefix("mcp__").rpartition("__")
-    if server in LOCAL_SERVERS or server and verb_reads(last):
+    server, _, last = name.removeprefix("mcp__").partition("__")
+    if server in LOCAL_SERVERS:
         return True
     if last == "execute_sql":
-        return sql_reads(given.get("query", given.get("sql")))
+        texts = [given[key] for key in ("query", "sql", "statement") if key in given]
+        return bool(texts) and all(map(sql_reads, texts))
+    # A read's name says nothing of the statement it is given (`query`, `query_rw`).
+    if any(key in given and not sql_reads(given[key]) for key in ("sql", "statement")) \
+            or isinstance(given.get("query"), str) and STATEMENT.search(given["query"]) \
+            or str(given.get("method", "GET")).upper() not in READ_METHODS:
+        return False
+    if server and verb_reads(last):
+        return True
     with open(POLICY, "rb") as f:
         listed = tomllib.load(f)["mcp"]["read_tools"]
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in listed)
@@ -894,9 +1028,11 @@ def outside_write(tool_name, tool_input, cwd):
     """What a call may write to outside this PC, in plain words, or None when it isn't known to
     reach any. A pure function of the call, so past calls can be replayed through it."""
     given = tool_input if isinstance(tool_input, dict) else {}
-    if tool_name == "Bash":
+    if tool_name == "Agent":
+        return "a cloud agent" if given.get("isolation") == "remote" else None
+    if tool_name in ("Bash", "Monitor"):
         command = given.get("command")
-        outside = given.get("dangerouslyDisableSandbox") in (True, "true") \
+        outside = given.get("dangerouslyDisableSandbox") not in (None, False, "false", "") \
             or bool(given.get("allowed_domains"))
         return script_writes(command, outside, cwd) if isinstance(command, str) else None
     if tool_name in PUBLISHERS:
@@ -937,10 +1073,11 @@ ROLES = {"form": form, "start": start, "note": note, "gate": gate}
 
 
 def main(role):
-    """An error leaves by its traceback: the shim turns it into the role's own fallback."""
+    """An error leaves by its traceback: the shim turns it into the role's own fallback. The gate
+    says `{}` for a call that passes, since silence can also mean that it never ran."""
     out = ROLES[role](json.load(sys.stdin))
-    if out:
-        print(json.dumps(out))
+    if out or role == "gate":
+        print(json.dumps(out or {}))
 
 
 if __name__ == "__main__":

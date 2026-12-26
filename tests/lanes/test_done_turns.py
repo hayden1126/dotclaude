@@ -47,7 +47,7 @@ def notice(t):
 def queued(t):
     return {"type": "attachment", "timestamp": stamp(t), "sessionId": SID,
             "attachment": {"type": "queued_command", "prompt": "one more thing",
-                           "origin": {"kind": "human"}}}
+                           "commandMode": "prompt", "origin": {"kind": "human"}}}
 
 
 def bang(t):
@@ -156,9 +156,9 @@ class LastTurn(unittest.TestCase):
                 rec["message"]["content"] = text
             return rec
 
-        def typed_mid_turn(n, text):
+        def typed_mid_turn(n, text, mode="prompt"):
             rec = queued(self.t + n)
-            rec["attachment"]["prompt"] = text
+            rec["attachment"].update(prompt=text, commandMode=mode)
             return rec
 
         start = at(plan_start, 10)
@@ -182,6 +182,8 @@ class LastTurn(unittest.TestCase):
                 ("a lane wrote", [start, at(peer, 20)], True),
                 ("a job ended", [start, at(notice, 20)], True),
                 ("a ! or slash command", [start, at(bang, 20)], True),
+                ("a ! command mid-turn", [start, typed_mid_turn(20, "ls", "bash")], True),
+                ("a slash command mid-turn", [start, typed_mid_turn(20, "/cost")], True),
                 ("he refused a call", [start, at(refused, 20)], True),
                 # File order, not stamps: the wall clock steps.
                 ("a start stamped early", [at(typed, 20), start], True)):

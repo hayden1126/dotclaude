@@ -1308,12 +1308,12 @@ won't parse, the dialog opens. A deny from another hook wins over the allow, and
 for a click alike. A PostToolUse note tells the model and auto mode's classifier that Hayden hasn't
 seen the plan. His screen shows that the plan started, with its two `Wants:` lines.
 
-**The gate** is a PreToolUse hook on Bash, every connector tool, `Artifact`, `RemoteTrigger` and
-`SendToProject`. It parses the call first, then reads the transcript only for a call that writes
+**The gate** is a PreToolUse hook on Bash, Monitor (which runs commands too), every connector tool,
+`Artifact`, `RemoteTrigger`, `SendToProject` and, for one sent to the cloud, `Agent`. It parses the call first, then reads the transcript only for a call that writes
 outside. Going back from the end, the first of these decides: a prompt he typed or a plan he
 accepted closes the window, and any other accepted plan opens it, one whose row doesn't say who
 accepted it included. The module's docstring lists what counts as an outside write. Run over the
-last 30 days, as if each of 684 accepted plans had started by itself, it asks 256 times, on 77
+last 30 days, as if each of 687 accepted plans had started by itself, it asks 268 times, on 86
 plans. Most of those calls are connector writes.
 
 **Who can write what decides:**
@@ -1326,12 +1326,18 @@ plans. Most of those calls are connector writes.
 | The plan and its `## Start` section | the model | A start with a false section: the hook checks its form, not its truth |
 
 Once a plan has started, only the transcript decides. Deleting `lane.json`, switching the repo's
-setting off or leaving the lane's folder doesn't end the window.
+setting off or leaving the lane's folder doesn't end the window. A transcript counts as unreadable
+when its start is missing (a session's first turn has no parent), a result's call is missing, or a
+crash left zeros in it. A plan call with no result yet counts as started. The gate answers `{}` for
+a call that passes, so a gate that never ran, or printed something else, asks.
 
 **Limits, accepted.** The aim is to catch accidents, not an attacker. The gate doesn't see what a
 script file run with the sandbox off does, a program named by a variable (unless a word beside it
 gives it away), or a spend the plan doesn't declare. The hook sees that a reviewer ran, not what it
-said. Pushes and PR text stay under their own rules.
+said. Pushes and PR text stay under their own rules. Nothing checks at a start that the gate is
+wired: with hooks turned off, `start` doesn't run either and the dialog stays, and a test pins both
+lines of `settings.json`, but someone who removes the gate's line alone by hand gets starts with no
+gate.
 
 **Everything that reads an accepted plan** tells a start from a click by the row's
 `permissionDecision.source` (`lanelib.plan_was_haydens`). A start still counts as input for `lane
