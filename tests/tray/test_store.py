@@ -299,6 +299,24 @@ class NotForTheTray(Store):
                     self.assertEqual(self.pending()["how"], "quiet")
                     self.confirm()
 
+    def test_a_slip_taken_back_beside_an_unheard_note_leaves_only_the_note(self):
+        for acts in (["note", "tick", "untick"], ["note", "remove", "untick"], ["tick", "note", "untick"],
+                     ["tick", "untick", "note"]):
+            with self.subTest(acts=acts):
+                item = self.file(waits=True)
+                for do in acts:
+                    self.him(do, item, "look" if do == "note" else None)
+                told = self.pending()
+                self.assertEqual(told["how"], "soon")
+                self.assertIn("look", told["text"])
+                self.confirm()
+        self.op("edit", id=(item := self.file()), rev=1, title="New")
+        self.him("note", item, "look")
+        self.him("tick", item)
+        self.op("withdraw", id=item, rev=self.rev(item), reason="done")
+        self.him("untick", item)  # that isn't a slip: it has closed the item
+        self.assertEqual(self.pending()["how"], "wake")
+
     def test_taking_back_one_it_heard_of_or_closed_itself_wakes_it(self):
         heard, shut = self.file("HEARD"), self.file("SHUT")
         self.him("remove", heard)

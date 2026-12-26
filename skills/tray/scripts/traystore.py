@@ -375,10 +375,12 @@ def how_to_tell(d: sqlite3.Connection, row: sqlite3.Row, need: int, news: list[s
 ) -> str:
     """wake, soon or quiet. unheard: no session was ever told any of the news."""
     acts = {e["what"] for e in news}
-    if unheard and acts <= {"tick", "untick", "remove"} and row["state"] == "open" \
-            and news[0]["was"] == "open" \
-            and all(a["what"] == "remove" for a, b in zip(news, news[1:]) if b["was"] == "closed"):
-        return "quiet"  # a slip, taken back before the lane heard of it or closed the item itself
+    slip = [e for e in news if e["what"] != "note"]
+    if unheard and slip and acts <= {"tick", "untick", "remove", "note"} and row["state"] == "open" \
+            and slip[0]["was"] == "open" \
+            and all(a["what"] == "remove" for a, b in zip(slip, slip[1:]) if b["was"] == "closed"):
+        # Taken back before the lane heard of it or closed the item itself: only a note is left.
+        return "soon" if "note" in acts else "quiet"
     if acts & {"answer", "value", "problem", "question", "untick"}:
         return "wake"
     if row["state"] == "answered" and "handed over" in acts or need and "remove" in acts:
@@ -799,8 +801,8 @@ def waiting_entries(reply: str) -> list[str]:
 def judge(d: sqlite3.Connection, at: At, session: str, entries: list[str]) -> dict:
     """What is wrong with a reply's list. unfiled: entries with no item. deaf: items it stops for
     whose tick wouldn't wake it. stale: ones he has ticked or answered already, with nothing on its
-    way that would wake it. foreign: ones that are no open item of this lane, so nothing he does
-    there reaches it. One he has just taken off the Tray is neither while that is on its way."""
+    way that would wake it. foreign: ones that are no open item of this lane, so it would wait there
+    for nothing. One he has just taken off the Tray is neither if that is on its way to wake it."""
     out = {"reader": True, "unfiled": [], "deaf": [], "stale": [], "foreign": []}
     if not entries:  # reader says nothing here: the store wasn't asked
         return out
