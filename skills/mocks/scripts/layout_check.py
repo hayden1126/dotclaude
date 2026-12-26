@@ -129,7 +129,10 @@ MOCK_ID_JS = 'typeof MOCK_ID === "string" ? MOCK_ID : null'
 TEMPLATE_PAGE = pathlib.Path(__file__).resolve().parents[1] / "template" / "mock.html"
 TEMPLATE_ID = re.compile(r'^const MOCK_ID = "([^"\\]*)";$', re.M)
 
-LOADED_JS = "location.protocol !== 'about:' && document.readyState === 'complete'"
+# A template since 2026-12-26 draws two frames after its load event and carries a data-mock mark until
+# its first render has loaded. An older one draws before the event and has no mark.
+LOADED_JS = ("location.protocol !== 'about:' && document.readyState === 'complete'"
+             " && !document.documentElement.dataset.mock")
 
 # Resolves true once the viewport has taken the size, fonts are in, the render has
 # loaded and the frame has a size that holds for several painted frames.
@@ -578,11 +581,16 @@ class Browser:
 class Page:
     """A tab attached in flat mode; page commands carry its sessionId. Each page it opens
     starts on empty localStorage unless keep_storage is set; a render's srcdoc load inside
-    the page leaves it alone."""
+    the page leaves it alone. The clearing runs so early that Chromium may cut the tab off
+    from storage (mock.html's start() says why), which the check never notices: it wants the
+    defaults. A tab whose saved picks matter takes keep_storage and a browser context, whose
+    storage starts empty and is shared only with the context's other tabs."""
 
-    def __init__(self, browser: Browser, keep_storage: bool = False):
+    def __init__(self, browser: Browser, keep_storage: bool = False, context: str | None = None):
         self.browser = browser
-        self.target = browser.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+        self.context = context
+        where = {"browserContextId": context} if context else {}
+        self.target = browser.call("Target.createTarget", {"url": "about:blank", **where})["targetId"]
         self.session = browser.call("Target.attachToTarget",
                                     {"targetId": self.target, "flatten": True})["sessionId"]
         self.call("Page.enable")
@@ -608,7 +616,7 @@ class Page:
                   {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
 
     def load(self, url: str, width: int, height: int):
-        """Navigate at this viewport and wait for the load event's state."""
+        """Navigate at this viewport and wait for the load event's state and the first render."""
         self.set_viewport(width, height)
         self.call("Page.navigate", {"url": url})
         deadline = time.monotonic() + 15

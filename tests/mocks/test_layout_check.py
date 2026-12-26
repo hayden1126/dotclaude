@@ -8,7 +8,8 @@ against the template in a browser-free test, so renaming a rule fails loudly
 instead of turning a mutant into a pass. Browser cases skip with the reason
 printed to stderr when no chrome-headless-shell is found. fixtures/previous-template.html is
 the template from before the corner zoom, fixtures/template-2026-11.html the one from before
-saved picks, and fixtures/template-2026-12.html the one from before the compact sidebar: mocks
+saved picks, fixtures/template-2026-12.html the one from before the compact sidebar, and
+fixtures/template-2026-12-26.html the last one that drew before its load event: mocks
 built from any of them must keep passing. A temp copy gets its own MOCK_ID, as a
 mock built from the template does.
 """
@@ -37,6 +38,8 @@ NOVEMBER_TEMPLATE = ROOT / "tests/mocks/fixtures/template-2026-11.html"
 # The template as it shipped before the compact sidebar (one full-width box a question), with a
 # MOCK_ID of its own, as a mock built from it has.
 DECEMBER_TEMPLATE = ROOT / "tests/mocks/fixtures/template-2026-12.html"
+# The last template that read storage and drew as it was parsed, before its load event.
+EARLY_TEMPLATE = ROOT / "tests/mocks/fixtures/template-2026-12-26.html"
 
 spec = importlib.util.spec_from_file_location("layout_check", CHECK)
 layout_check = importlib.util.module_from_spec(spec)
@@ -251,7 +254,7 @@ MUTANTS = {
         "kind": "zoom 200% reaches 2x",
         "also": set(),
     },
-    # A question's screens names a screen SCREENS lacks: the shell throws once the page is built.
+    # A question's screens names a screen SCREENS lacks: the shell throws, and the page still builds.
     "screens_typo": {
         "edits": [(CUSTOMERS_SCREENS, 'screens: ["Customer"] }')],
         "kind": "no script errors",
@@ -507,6 +510,17 @@ class CleanPages(TemporaryPages):
         self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
         self.assertNotIn("WARN", result.stdout)
 
+    def test_a_mock_that_draws_before_its_load_event_still_passes(self):
+        result = run_check(EARLY_TEMPLATE)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], "LAYOUT_OK")
+        self.assertNotIn("WARN", result.stdout)
+
+    def test_a_mock_that_never_draws_fails(self):
+        result = run_check(self.page([("setTimeout(startOnce, 1000);\n", ""), ("requestAnimationFrame(startOnce)", "0")]))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("did not finish loading", result.stdout)
+
     def test_the_template_itself_passes_with_no_warning(self):
         result = run_check(TEMPLATE)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -630,10 +644,9 @@ class CleanPages(TemporaryPages):
         self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
 
     def test_a_render_whose_source_changes_once_after_the_open_warns_on_a_dead_control(self):
-        # The shell's first render() runs while its page is still loading, and every later one after,
-        # so the pre-click alone changes the source here. The click must not read that reload as its
-        # own change.
-        once = (RENDER_END, '</main><p>${document.readyState === "complete" ? "after load" : "at load"}</p></body></html>`;')
+        # Only the shell's first render() call differs, so the pre-click alone changes the source here.
+        # The click must not read that reload as its own change.
+        once = (RENDER_END, '</main><p>${(window.calls = (window.calls ?? 0) + 1) > 1 ? "later" : "first"}</p></body></html>`;')
         result = run_check(self.page([UNWIRED, once]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
@@ -996,7 +1009,7 @@ class LivePage(TemporaryPages):
 
     def test_the_pre_click_changes_no_state_on_a_fresh_open(self):
         # PRIME_JS picks a group's pressed option again. From a fresh open, where every click starts,
-        # that changes nothing the shell shows, on today's template and on the three before it. A
+        # that changes nothing the shell shows, on today's template and on the four before it. A
         # shipped set shows Render shows, so its pressed Mine is picked again too. Storage isn't
         # compared: a question's pick is saved again there, and every open clears it.
         titles = re.findall(r'\{ title: "([^"]+)"', self.template)
@@ -1010,7 +1023,7 @@ class LivePage(TemporaryPages):
         }))()"""
         primed = f"""{layout_check.CONTROLS_JS}.filter((b) => b.closest(".m-seg") && b.getAttribute("aria-pressed") !== "true"
           && b.closest(".m-seg").querySelector('[aria-pressed="true"]')).length"""
-        for page in (self.page([shipped]), PREVIOUS_TEMPLATE, NOVEMBER_TEMPLATE, DECEMBER_TEMPLATE):
+        for page in (self.page([shipped]), PREVIOUS_TEMPLATE, NOVEMBER_TEMPLATE, DECEMBER_TEMPLATE, EARLY_TEMPLATE):
             with self.subTest(page.name):
                 tab = self.open(page, 1440, 800)
                 if page.name == "page.html":
