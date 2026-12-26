@@ -1332,14 +1332,14 @@ crash left zeros in it. A plan call with no result yet counts as started. The ga
 a call that passes, so a gate that never ran, or printed something else, asks.
 
 **Limits, accepted.** The aim is to catch accidents, not an attacker. The gate doesn't see what a
-script file run with the sandbox off does, a program named by a variable the command doesn't set
-itself (unless a word beside it gives it away), a GET that acts, such as a webhook's, or a spend the
-plan doesn't declare. It may ask needlessly when a local address or path, an option or a
-GraphQL query sits in a variable (`B=http://localhost:3000; curl -X POST "$B/x"`), since a
-variable's value can add an ask and never drops one. The hook sees that a reviewer ran, not what it said. Pushes and PR text stay under their own rules. Nothing checks at a start that the gate is
-wired: with hooks turned off, `start` doesn't run either and the dialog stays, and a test pins both
-lines of `settings.json`, but someone who removes the gate's line alone by hand gets starts with no
-gate.
+script file run with the sandbox off does, a program or an option that a variable holds, also when
+the command itself sets it (`S="ssh h"; $S rm x`), unless a word beside it gives it away, a GET that
+acts, such as a webhook's, or a spend the plan doesn't declare. A write to an address that a
+variable holds asks, a local one too (`B=http://localhost:3000; curl -X POST "$B/x"`). The hook sees
+that a reviewer ran, not what it said. Pushes and PR text stay under their own rules. Nothing checks
+at a start that the gate is wired: with hooks turned off, `start` doesn't run either and the dialog
+stays, and a test pins both lines of `settings.json`, but someone who removes the gate's line alone
+by hand gets starts with no gate.
 
 **Everything that reads an accepted plan** tells a start from a click by the row's
 `permissionDecision.source` (`lanelib.plan_was_haydens`). A start still counts as input for `lane

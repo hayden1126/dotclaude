@@ -16,6 +16,10 @@ case $role in
     *) exit 1 ;;  # settings.json's own fallback asks for the gate
 esac
 
+# The gate runs on every Bash call, so what it may use has a limit: past 1 GB Python stops with an
+# error, which is a failure like any other. macOS knows no such limit.
+ulimit -v 1048576 2>/dev/null || true
+
 fail() {
     [[ $role == gate ]] && printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "[plan-start] The outside-write gate could not run, so a call that may write outside this PC asks until it can."}}\n'
     exit 0

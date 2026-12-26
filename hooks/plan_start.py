@@ -73,18 +73,16 @@ stays on this PC.
 No text filter stands before the gate: a match on a name misses `cu''rl`, which only the parser
 reads.
 
-Accepted limits: a program that a variable or a substitution names (`$W`, `$(which curl)`) passes,
-unless another word of that command is a tool above or a verb in WRITING (`$W deploy`), since asking
-on every variable would ask too often. One that the command sets itself is filled in too, which can
-add an ask and never drops one: with a local address or path, an option or a GraphQL query in a
-variable, a call may ask needlessly. A call with too many combinations of values to try (COMBINED)
-asks, but in the sandbox only when the command names gh, curl or wget. Neither are these seen: a
-tool in neither table whose verb is another (`helm upgrade`), a GET that acts (a webhook), an option
-in an array or in a variable that the command doesn't set, a function around curl, a substitution in
-arithmetic or past the twentieth of a heredoc, a script file, an alias, a function, a language's own
-HTTP client, a query that calls a function that writes, a browser tool that submits a form, a spend
-the plan doesn't declare, and a `## Start` that isn't true (the hook sees that a reviewer ran, not
-what it said).
+Accepted limits: a program or an option in a variable or a substitution (`$W`, `$(which curl)`,
+`curl $OPTS`) passes, also when the command itself sets the variable, unless another word of that
+command is a tool above or a verb in WRITING (`$W deploy`), since asking on every variable would ask
+too often. Reading what a command sets changed no answer on 133,829 real commands, and was wrong in
+a new way at each review. Neither are these seen: a tool in neither table whose verb is another
+(`helm upgrade`), a GET that acts (a webhook), a function around curl, a substitution in arithmetic
+or past the twentieth of a heredoc, a script file, an alias, a function, a language's own HTTP
+client, a query that calls a function that writes, a browser tool that submits a form, a spend the
+plan doesn't declare, and a `## Start` that isn't true (the hook sees that a reviewer ran, not what
+it said).
 
 tests/setup/test_plan_start.py holds the cases.
 """
@@ -96,13 +94,11 @@ import importlib
 import importlib.util
 import itertools
 import json
-import math
 import os
 import re
 import stat
 import sys
 import time
-import types
 import unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -619,7 +615,6 @@ NAMES = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(GATED, key=len, reverse=Tr
 FETCHERS = re.compile(r"(?<![\w-])(?:curl|wget)(?![\w-])")
 CMD_MAX = 64 << 10
 DOC_STARTS = 20  # substitutions of one heredoc read on their own
-COMBINED = 64  # combinations of one call's variables; more count as unreadable
 NEST_MAX = 4  # shells within shells read; deeper counts as unparsable
 READ_METHODS = {"GET", "HEAD", "OPTIONS"}
 MORE = "%STDIN%"  # the words xargs adds, which can't be read
@@ -874,6 +869,10 @@ QUOTED = {"watch", "flock", "parallel", "script", "su", "runuser", "tmux", "scre
           "hyperfine", "strace", "unbuffer", "trap", "doppler", "mise", "env -S"}
 
 
+LAUNCHED = GATED | NESTS | QUOTED | {"gh"}
+LAUNCHED_MAX = 30  # of them looked for among one command's words
+
+
 def nested(name, args):
     """(scripts, calls) that one of NESTS runs: each script's text, and each (program, args)."""
     if name == "eval":
@@ -943,9 +942,12 @@ def call_writes(name, args, outside, cwd, depth):
         return next(filter(None, found), None)
     # Any other program may run the command among its words (`flock /tmp/l kubectl apply`), so the
     # names are looked for there, not the launchers in a list.
-    found = (call_writes(a, args[i:], outside, cwd, depth + 1) for i, a in enumerate(args, 1)
-             if og.program(a) in GATED | NESTS | QUOTED
-             or og.program(a) == "gh" and GH_COMMANDS & set(args[i:])) if depth <= NEST_MAX else ()
+    launched = [i for i, a in enumerate(args) if og.program(a) in LAUNCHED] \
+        if depth <= NEST_MAX else []
+    if len(launched) > LAUNCHED_MAX:
+        return "a place that can't be read (it names too many programs)"
+    found = (call_writes(args[i], args[i + 1:], outside, cwd, depth + 1) for i in launched
+             if og.program(args[i]) != "gh" or GH_COMMANDS & set(args[i:]))
     if place := next(filter(None, found), None):
         return place
     if outside and (word := told(name, args)):
@@ -999,76 +1001,6 @@ def named_words(command):
     return words.union(*map(named_words, bodies))
 
 
-SETTERS = {"export", "local", "readonly", "declare", "typeset"}
-SET = re.compile(r"([A-Za-z_]\w*)\+?=(.*)", re.S)
-# A value that names a place: what decides whether a call stays on this PC.
-PLACE = re.compile(r"[^\s-]\S*[/:@.]|[/.~]|localhost\b")
-
-
-VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
-
-
-def fill(word, values):
-    return VARIABLE.sub(lambda m: values.get(m[1] or m[2], m[0]), word)
-
-
-class TooMany(Exception):
-    """More than COMBINED combinations of a call's variables."""
-
-
-def combinations(words, known):
-    """{variable: its value} for the known variables that words use, in every combination. A
-    variable whose values are None has too many alone."""
-    names = dict.fromkeys(a or b for w in words for a, b in VARIABLE.findall(w))
-    used = [n for n in names if n in known]
-    values = [known[n] for n in used]
-    if None in values or math.prod(map(len, values)) > COMBINED:
-        raise TooMany
-    return [dict(zip(used, way)) for way in itertools.product(*values)]
-
-
-def literals(command, given):
-    """{variable: the values that the command gives it in plain sight, or None past COMBINED}, on
-    top of given. A value that holds another variable counts with it filled in too. `A=1 cmd` sets
-    it for cmd alone, which doesn't count, and a value in $'...' can't be read."""
-    bw, found = reader(), {k: v and list(v) for k, v in given.items()}
-    for words in bw.segments(command):
-        rest = itertools.dropwhile(
-            lambda w: w in SETTERS or w in bw.KEYWORDS or w.startswith("-"), words)
-        if all(pairs := [SET.fullmatch(w) for w in rest]):
-            for m in pairs:
-                if bw.ANSI not in m[2] and found.setdefault(m[1], []) is not None:
-                    found[m[1]].append(m[2])
-    for _ in range(3):
-        for name, values in found.items():
-            try:
-                ways = {fill(v, way): None for v in values or ()
-                        for way in [{}, *combinations([v], found)]}
-            except TooMany:
-                ways = {}
-            found[name] = list(ways) or None
-    return found
-
-
-BARE = re.compile(r"(?<=\s)\$(?:\w+|\{\w+\})(?=[\s;&|)]|$)")  # a variable as an unquoted word
-
-
-def readings(name, args, known, bare):
-    """Each (name, args) that a call may stand for with the variables in known filled in, in every
-    combination of their values. The words of a value that names the program are split, as bash
-    splits them: `SSH="ssh me@host"; $SSH ls`. In the first reading a value that names a place
-    stays unread, as the plain call has it: the command may not be sure to set it. A value is one
-    word, and its words where bare, which is what BARE finds in the command, has the variable."""
-    for every in combinations((name, *args), known):
-        first, *more = (fill(name, every).split() if "$" in name else []) or [name]
-        if more or first != name:
-            first = os.path.basename(first)
-        others = {k: v for k, v in every.items() if not PLACE.match(v)}
-        for values, split in ((others, bare), (every, ()), (every, bare)):
-            yield first, more + [w for a in args for w in (
-                fill(a, values).split() if a in split else [fill(a, values)])]
-
-
 SUBSTITUTION = re.compile(r"(?<!\\)(?:\$\(|`((?:[^`\\]|\\.)*)`)", re.S)
 DOCKER_SET = re.compile(r"""(?<![\w-])(?<!-e\ )(?<!-e\ ["'])(?<!--env[ =])(?<!--env[ =]["'])
     (DOCKER_HOST|DOCKER_CONTEXT)=
@@ -1082,17 +1014,14 @@ def docker_env(command):
             for name, *value in dict.fromkeys(DOCKER_SET.findall(command))]
 
 
-def script_writes(command, outside, cwd, depth=0, given=types.MappingProxyType({}), around=""):
-    """Where a Bash command may write outside this PC, or None. given: the values of the variables
-    set before it, as literals has them, by the command around it."""
-    around = around or command
+def script_writes(command, outside, cwd, depth=0):
+    """Where a Bash command may write outside this PC, or None."""
     bw, og = reader(), outward()
     try:
         if len(command) > CMD_MAX or depth > NEST_MAX:
             raise ValueError("too long or too deep to read")
         heads = og.HEADS | named_words(command) | GATED | {"env -S"}
         found = bw.calls(command, heads, cwd)
-        known = literals(command, given) if "$" in command and "=" in command else given
         fed, docs, inner = [], [], []
         bw.prepass(command, [], docs)
         if any(name in bw.SHELLS and bw.reads_stdin(args)
@@ -1113,25 +1042,11 @@ def script_writes(command, outside, cwd, depth=0, given=types.MappingProxyType({
         return "a place that can't be read (the command can't be parsed)" \
             if named(command, outside) else None
 
-    bare = set(BARE.findall(command)) if known else ()
-
-    def judged(name, args):
-        """A variable's value adds a reading and never replaces the plain one, in which a variable
-        may lead anywhere: whether the command always sets it first can't be told for sure."""
-        ways, over = [(name, args)], None
-        try:
-            ways += readings(name, args, known, bare) if known and name not in TEXT else ()
-        except TooMany:
-            if outside or FETCHERS.search(around) or GH_NAME.search(around):
-                over = "a place that can't be read (too many variables)"
-        found = (call_writes(*way, outside, cwd, depth)
-                 for n, way in enumerate(ways) if way not in ways[:n])
-        return next(filter(None, found), over)
-
     far = docker_env(command) if outside and "DOCKER_" in command else []
-    hits = (judged(name, far + args if og.program(name) in ("docker", "podman", "docker-compose")
-                   else args) for name, args, *_ in found)
-    inner = (script_writes(body, outside, cwd, depth + 1, known, around) for body in fed)
+    dockers = ("docker", "podman", "docker-compose")
+    hits = (call_writes(name, far + args if og.program(name) in dockers else args, outside, cwd,
+                        depth) for name, args, *_ in found)
+    inner = (script_writes(body, outside, cwd, depth + 1) for body in fed)
     return next(filter(None, itertools.chain(hits, inner)), None)
 
 

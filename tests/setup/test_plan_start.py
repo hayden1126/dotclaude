@@ -9,7 +9,6 @@ import importlib.util
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -620,6 +619,17 @@ class Lane(LanesRepo):
         self.write(path, json.dumps(typed(isSidechain=True)) + "\n")
         self.assertTrue(self.asks(transcript_path=path, agent_id="a1"))
 
+    @unittest.skipIf(sys.platform == "darwin", "no memory limit there")
+    def test_a_module_that_grows_without_end_asks_and_is_stopped(self):
+        alone = os.path.join(self.tmp, "big", "plan-start.sh")
+        os.makedirs(os.path.dirname(alone))
+        shutil.copy(SHIM, alone)
+        self.write(os.path.join(os.path.dirname(alone), "plan_start.py"),
+                   "import sys\nheld = []\nwhile len(held) < 200:\n    held.append(bytearray(1 << 24))\n"
+                   "print('{}')\n")  # 3.2 GB, were there no limit
+        out = self.shim("gate", self.BASH, shim=alone)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "ask")
+
     def test_the_shim_fails_closed_for_the_gate_and_open_for_the_others(self):
         alone = os.path.join(self.tmp, "bare", "plan-start.sh")
         os.makedirs(os.path.dirname(alone))
@@ -811,8 +821,6 @@ cdk destroy
 make tf-apply
 terragrunt apply
 curl.exe -X POST https://x.example/a
-SSH="ssh -i $KEY me@host"; $SSH 'rm x'
-K="kubectl --context prod"; $K rollout restart deploy/x
 B=https://x.example; curl -d a=1 "$B/a"
 B=http://localhost; B=https://x.example; curl -d a=1 "$B/a"
 docker buildx build -o type=registry,name=o/i .
@@ -877,27 +885,6 @@ $(which tool) publish
 OPTS="-az --info=progress2"; rsync $OPTS dist/ me@host:/srv/
 F="dist/ me@host:/srv/"; rsync -a $F
 O="-j8 --no-print-directory"; make $O deploy
-A="-d a=1 https://x.example"; curl $A
-A="cdk deploy"; npx $A
-C="/usr/bin/kubectl delete pod p"; ionice -c3 taskset 1 $C
-C="ssh me@host rm x"; echo Running: $C; bash -c "$C"
-S="ssh me@host"; for f in $($S ls /srv); do $S rm "/srv/$f"; done
-S="ssh me@host"; echo "waiting for $S"; $S rm x
-if x; then S="ssh me@host"; fi; $S rm x
-S=ls; S="ssh me@host"; $S rm x
-S="ssh me@host"; $S rm x; S=ls; $S
-f() { local S="ssh me@host"; $S rm x; }; f
-declare -r S="ssh me@host"; $S rm x
-R="rsync -a"; H=me@prod:/srv; [ -n "$L" ] && H=/tmp/srv; $R dist/ "$H"
-S=ssh; [ -n "$H" ] || H=localhost; $S "$H" rm x
-C="/usr/bin/curl -d a=1"; B=http://localhost; $C "$B/x"
-A="-d a=1"; B=http://localhost; curl $A "$B/x"
-B=http://localhost; C="curl -d a=1 $B/x"; bash -c "$C"
-A="-s"; A+=" -X POST"; curl $A https://x.example
-A="-X POST"; O="-s $A"; curl $O https://x.example
-S=1; S=2; S=3; S=4; S=5; S=6; S=7; S=8; S=9; S="ssh me@host"; $S rm x
-P=a; Q="$P/1"; R="$P/2"; T="$P/3"; U="$P/4"; V="$P/5"; S=echo; [ "$G" ] && S="ssh me@h"; $S "$Q $R $T $U $V"
-C="ssh me@host rm x"; D="cd /srv && $C"; bash -c "$D"
 [ -n "$DRY_RUN" ] && RUN=echo; $RUN kubectl apply -f k8s/
 [ -n "$B" ] || B=http://localhost:3000; curl -d a=1 "$B/x"
 B=http://localhost:3000; curl -d a=1 "$B/x"
@@ -960,6 +947,8 @@ K='kubectl delete' ./x; $K pod
 P='Check that curl -d a=1 https://x.example works'; claude -p "$P"
 docker run -e DOCKER_HOST=tcp://dind:2375 o/i
 docker run --env DOCKER_HOST=tcp://dind:2375 o/i
+R=~/p; O="$R/out"; A="$O/a"; B="$O/b"; C="$O/c"; D="$O/d"; python3 mix.py "$A" "$B" "$C" "$D"
+H="-s"; H="$H -H a:b"; H="$H -H c:d"; H+=" -H e:f"; H+=" -o f"; curl $H https://x.example
 P=a; Q="$P/1"; R="$P/2"; T="$P/3"; U="$P/4"; V="$P/5"; docker run -v "$Q:$R" -v "$T:$U" "$V"
 A="-s -o f"; curl $A https://x.example
 P=apps/web; T="npx vitest"; $T run "$P"
@@ -1086,32 +1075,6 @@ class Table(unittest.TestCase):
                 self.assertIsNone(writes(command, **OFF))
                 self.assertIsNone(writes(command))
 
-    def test_a_command_cut_into_variables_asks_like_the_whole(self):
-        plain = [c.split() for c in GH_ASKS + OFF_ASKS
-                 if not re.search(r"""[$`'"|;&<>{}*()=\\\n]""", c) and len(c) < 200]
-        self.assertGreater(len(plain), 80)
-        for words in plain:
-            for at in range(1, len(words)):
-                first, rest = " ".join(words[:at]), " ".join(words[at:])
-                for command in (f'A=x; A="{first}"; B="{rest}"; [ "$L" ] && B=/tmp/x; $A $B',
-                                f'A="{first}"; [ "$L" ] && A=/tmp/x; B=x; B="{rest}"; $A $B',
-                                f'A="{first}"; B="{words[at]}"; [ "$L" ] && B=http://localhost; '
-                                f'$A "$B" {" ".join(words[at + 1:])}',
-                                f'A="{first}"; B="$A {rest}"; $B',
-                                f'A="{first}"\ncat > n.md <<EOF\nNow $($A {rest})\nEOF',
-                                f'A="{first}"\nbash <<EOF\nB=1\n$A {rest}\nEOF'):
-                    with self.subTest(command):
-                        self.assertTrue(writes(command, **OFF))
-
-    def test_a_call_with_too_many_values_asks(self):
-        sets = "".join(f"{v}={n}\n" for v in "abc" for n in range(5))
-        self.assertIn("too many", writes(sets + "x $a $b $c; ssh -V", **OFF))
-        self.assertIn("too many", writes("".join(f"a={n}\n" for n in range(70)) + "x $a; ssh -V", **OFF))
-        self.assertIsNone(writes(sets + "echo $a $b $c", **OFF))
-        self.assertIsNone(writes(sets + "x $a $b $c; ssh -V"))
-        for asks in ("x $a $b $c; gh pr view", "x $a $b $c; curl -V", "wget -V\nbash <<EOF\nx $a $b $c\nEOF"):
-            self.assertIn("too many", writes(sets + asks))
-
     def test_a_sandbox_flag_of_any_odd_type_counts_as_off(self):
         for flag, off in (("True", True), ([True], True), (1, True), ("no", True),
                           (None, False), (False, False), ("false", False), ("", False)):
@@ -1127,6 +1090,7 @@ class Table(unittest.TestCase):
                             ("B=http://localhost\n", 'curl -d a=1 "$B/{0}"\n'),
                             ("", "DOCKER_HOST=ssh://h docker ps\n"),
                             ("x=1\nx=2\nx=3\nx=4\nx=5\n", "v{0}=a; echo $v{0}\n"),
+                            ("x ", "curl "), ("x ", "kubectl get "),
                             ("cat > n <<EOF\n", "it's $(date) line {0}\n")):
             text = (start + "".join(map(line.format, range(4000))))[:60000].rpartition("\n")[0]
             began = time.process_time()
@@ -1313,9 +1277,6 @@ class Settings(unittest.TestCase):
             self.assertTrue(self.asked(command, **OFF), command)
             self.assertFalse(self.asked(command), command)
         self.assertFalse(self.asked("$W x", **OFF))
-        for name, command in SENDING.items():  # one that the command sets is filled in
-            line = f"W={shlex.quote(name)}; $W{command.removeprefix(name)}"
-            self.assertTrue(self.asked(line, **OFF), line)
 
     def test_the_switch_asks(self):
         self.assertIn("Bash(lane init *--plan-start*)", self.settings["permissions"]["ask"])
