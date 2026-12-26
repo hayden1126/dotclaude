@@ -571,9 +571,9 @@ class BashGuard(Fixture):
         # The last two stay under the shim's 16 KB limit, so its bash cuts run (0.58 s measured
         # for 5,400 `é>>` at 16,365 characters). ${#event} counts characters only in a UTF-8
         # locale, as Claude Code's hooks get here; under C it counts bytes.
-        # CPU time, which another process's load adds less to than to wall time (0.56 s here
-        # became 2.3 s of wall time), and the least of five tries. Slow cuts are slow in each: 2.2 s
-        # with the 16 KB limit raised past the second command.
+        # CPU time, since a load of 40 on 12 cores took the last command from 0.56 to 2.2 s of wall
+        # time but only to 0.71 s of CPU, and the least of five tries. Slow cuts are slow in each:
+        # 2.2 s with the 16 KB limit raised past the second command.
         def cpu():
             used = resource.getrusage(resource.RUSAGE_CHILDREN)
             return used.ru_utime + used.ru_stime
