@@ -8,6 +8,7 @@ a subagent's transcript at <session>/subagents/agent-<id>.jsonl. Incident 1 of
 docs/blind-overwrite-brief.md is the first case."""
 import json
 import os
+import resource
 import shutil
 import subprocess
 import sys
@@ -569,16 +570,21 @@ class BashGuard(Fixture):
         # and in 65 KB 2.2 s.
         # The last two stay under the shim's 16 KB limit, so its bash cuts run (0.58 s measured
         # for 5,400 `é>>` at 16,365 characters). ${#event} counts characters only in a UTF-8
-        # locale, as Claude Code's hooks get here; under C it counts bytes. A loaded machine took
-        # 2.2 s for one try, so one of five in time is enough: slow cuts are slow in each (2.1 s a
-        # try with the 16 KB limit raised past the second command).
+        # locale, as Claude Code's hooks get here; under C it counts bytes.
+        # CPU time, which another process's load adds less to than to wall time (0.56 s here
+        # became 2.3 s of wall time), and the least of five tries. Slow cuts are slow in each: 2.2 s
+        # with the 16 KB limit raised past the second command.
+        def cpu():
+            used = resource.getrusage(resource.RUSAGE_CHILDREN)
+            return used.ru_utime + used.ru_stime
+
         self.fire_env["LC_ALL"] = "C.UTF-8"
         for command in ("echo é >> f; " * 5000 + "x" * 400000, "echo é >> f; " * 5000,
                         "echo é >> f; " * 1200, "é>>" * 5200):
             for _ in range(5):
-                start = time.monotonic()
+                start = cpu()
                 self.assertIsNone(self.run_bash(command))
-                took = time.monotonic() - start
+                took = cpu() - start
                 if took < 1.5:
                     break
             self.assertLess(took, 1.5, len(command))
