@@ -58,10 +58,9 @@ the raw text):
     can't be read, whatever the sandbox, which lets some hosts through;
   - for a call with the sandbox off or with extra hosts, since the sandbox stops the others: ssh,
     sftp, and scp or rsync with a remote side; the tools in TOOLS and gcloud, but for what passes
-    there; a push by docker or podman, a write to another machine's that the command itself names,
-    or one of these in a command that a container runs; a make target named for a
-    deploy, a release or a publish; and any other program told to do one of those by one of its
-    first four words that are no options (told);
+    there; a push by docker or podman, or a write to another machine's that the command itself
+    names; a make target named for a deploy, a release or a publish; and any other program told to
+    do one of those by one of its first four words that are no options (told);
   - any of these behind a program that isn't known to take its words as text (TEXT): `flock f curl`;
   - a command that can't be parsed and names one of these;
   - each connector tool that connector_reads doesn't pass, a read's name given a statement that
@@ -80,11 +79,11 @@ command is a tool above or a verb in WRITING (`$W deploy`), since asking on ever
 too often; a variable that names the program is judged only with the sandbox off. Reading what a
 command sets changed no answer on 133,829 real commands, and was wrong in a new way at each review.
 Neither are these seen: a tool in neither table whose verb is another (`helm upgrade`), a GET that
-acts (a webhook), a machine that `docker context use` chose, a substitution in arithmetic or past
-the twentieth of a heredoc, a script file, an alias, a function, a language's own HTTP client, a
-query that calls a function that writes, a browser tool that submits a form, a spend the plan
-doesn't declare, and a `## Start` that isn't true (the hook sees that a reviewer ran, not what it
-said).
+acts (a webhook), a command that a container runs (`docker exec app curl`), a machine that `docker
+context use` chose, a substitution in arithmetic or past the twentieth of a heredoc, a script file,
+an alias, a function, a language's own HTTP client, a query that calls a function that writes, a
+browser tool that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't true
+(the hook sees that a reviewer ran, not what it said).
 
 tests/setup/test_plan_start.py holds the cases.
 """
@@ -797,9 +796,10 @@ def docker(args):
     far = any(v not in DOCKER_HERE if n in ("-c", "--context") else
               not re.match(r"(?:unix|npipe|fd)://|$", v) and away(v)
               for n, v in given if n in ("-c", "--context", "-H", "--host"))
-    if words[:1] == ["compose"]:  # `compose -f prod.yml logs`
-        words = options(words[1:], "fp", COMPOSE_LONG, stop=True)[1]
-    return "another machine's Docker" if far and not DOCKER_READS & set(words[:2]) else None
+    verb = words[:2]  # `container ls`
+    if words[:1] == ["compose"]:  # `compose -f prod.yml logs web`
+        verb = options(words[1:], "fp", COMPOSE_LONG, stop=True)[1][:1]
+    return "another machine's Docker" if far and not DOCKER_READS & set(verb) else None
 
 
 def make(args):
@@ -917,7 +917,10 @@ HIDDEN = "a place that can't be read (an option in $'...' or braces)"
 
 
 def hides_option(name, args):
-    """Whether one of the words may be an option that can't be read. curl's `-w $'...'` is none."""
+    """Whether one of the words may be an option that can't be read. curl's `-w $'...'` is none,
+    nor is a word of a container's command."""
+    if name == "docker":
+        args = args[:next((i for i, a in enumerate(args) if a in ("run", "exec")), None)]
     words = options(args, CURL_SHORT, CURL_LONG)[1] if name == "curl" else args
     return any(a.startswith("{-") for a in args) \
         or any(a.startswith(load("bash_words").ANSI) for a in words)
@@ -931,7 +934,7 @@ def call_writes(name, args, outside, cwd, depth):
     name = og.program(name)
     name = name.removesuffix(".exe")
     name = name.lstrip("$=") if name.lstrip("$=") in GATED | {"gh"} else name  # `$"curl"`, `=curl`
-    if name in GATED and hides_option(name, args):
+    if name in GATED and (outside or name in ("curl", "wget")) and hides_option(name, args):
         return HIDDEN
     if load("bash_words").ANSI in name and outside:
         return "a place that can't be read ($'...' names the program)"
@@ -949,11 +952,7 @@ def call_writes(name, args, outside, cwd, depth):
     if name == "gh":
         return gh(args)
     if name in ("curl", "wget") or outside and name in SENDS:  # some hosts are open to the sandbox
-        place = SENDS[name](args)
-        at = next((i for i, a in enumerate(args, 1) if a in ("run", "exec")), 0)
-        if place or name != "docker" or not at:
-            return place
-        name, args = "docker run", args[at:]  # a container's command is read as any launcher's
+        return SENDS[name](args)
     if name in PLACES:
         return tool(name, args) if outside else None
     if name in SENDS or name in TEXT or set(args[:2]) & INSTALLS:  # `uv add awscli`

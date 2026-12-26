@@ -818,9 +818,8 @@ docker compose build --push
 docker --context prod compose up -d
 docker --context prod compose -f prod.yml up -d
 docker --context prod compose -f logs up -d
-docker compose run --rm app npx cdk deploy
-docker exec app kubectl delete pod x
-docker run --rm o/i sh -c 'ssh host rm x'
+docker --context prod compose restart events
+docker --context prod restart $'web'
 bash ops.sh deploy
 docker -H ssh://host run x
 make docker-push
@@ -950,8 +949,10 @@ docker compose build
 docker --context default compose up
 docker --context prod ps
 docker --context prod compose -f prod.yml logs
+docker --context prod compose logs web
 docker compose run --rm app npm test
-docker exec db psql -c 'select 1'
+docker exec db psql -c $'select 1;\\nselect 2;'
+docker run --rm -v "$PWD/terraform:/terraform" alpine ls
 bash ops.sh status
 bash scripts/deploy.sh --dry-run
 docker --context prod container ls
