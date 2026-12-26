@@ -1118,6 +1118,42 @@ def pane(world, check):
 
 
 @case
+def dialogs_of_lanes(world, check):
+    """A lane stops on each kind of dialog. The lead's Tray says which, and in what tab, until it is
+    answered."""
+    lead = world.session("lead").start().reads()
+    tray = lead.shows("empty")
+    lane = world.session("lane-d").start("--permission-mode", "plan").reads()
+    world.tmux("move-window", "-d", "-s", lane.pane, "-t", f"{lead.pane}:7")
+    screen = lambda: world.tmux("capture-pane", "-p", "-t", tray)
+    question = {"question": "Which look?", "header": "Look", "multiSelect": False, "options": [
+        {"label": "Plain", "description": "a"}, {"label": "Bold", "description": "b"}]}
+    is_open = False
+    for kind, tool in (("question", ("tool", "AskUserQuestion", {"questions": [question]})),
+                       ("permission", ("tool", "Bash", {"command": "touch made-by-the-test"})),
+                       ("plan", ("tool", "ExitPlanMode", {"plan": "1. Do it."}))):
+        lane.script.replies = [[tool], [say("done")]]
+        lane.type(f"now the {kind}")
+        if not is_open:
+            lead.wait(lambda: "\n 1" in screen(), 15, "the count on the strip")
+            check("a dialog alone leaves the Tray a strip, with the count",
+                  world.tmux("display", "-p", "-t", tray, "#{pane_width}") == "3", screen())
+            time.sleep(0.5)
+            world.tmux("send-keys", "-t", tray, "m")
+            is_open = True
+        row = f"lane-d      tab 7 {kind} "
+        with contextlib.suppress(TimeoutError):
+            lead.wait(lambda: row in screen(), 15, row)
+        check(f"{kind}: it shows, with its tab", row in screen(), f"{screen()}\n{lane.screen()}")
+        lane.press("Enter")
+        with contextlib.suppress(TimeoutError):
+            lead.wait(lambda: "lane-d" not in screen(), 10, "its end")
+        check(f"{kind}: it goes once answered", "lane-d" not in screen(), f"{screen()}\n{lane.screen()}")
+        lane.wait(lambda: lane.requests[-1].done, 10, "the end of the turn")
+        time.sleep(1)
+
+
+@case
 def pane_after_a_pass(world, check):
     """The Tray stays while Claude restarts in its pane, and goes with it when he exits."""
     s = world.session().start().reads()

@@ -166,6 +166,34 @@ class Looks(Drawn):
         self.assertEqual(self.click("☐", 1), [("item", "tick", 4, 1), ("leave",)])
         self.assertEqual(self.click("↶"), [("item", "untick", 5, 1), ("leave",)])
 
+    def test_a_lead_sees_which_lanes_have_stopped_on_a_dialog(self):
+        self.view.lanes = 9
+        self.view.dialogs = {"asks": trayview.Dialog("question", 16), "both": trayview.Dialog("plan", 3),
+                             "far": trayview.Dialog("permission", None)}
+        shown = board(item(1), lane="lead", lanes={"both": [item(2, "First of both")],
+                                                   "roles": [item(4, "Only this")]})
+        text = self.draw(shown)
+        for row in (" 4 need you ╮", "▸ asks        tab 16 question ", "▸ both        tab 3 plan ",
+                    "▸ far         permission ", "▸ roles       Only this ", "  5 more      nothing for you"):
+            self.assertIn(row, text)
+        self.assertNotIn("First of both", text)
+        self.assertRegex(text, r"both .* 2  │")  # its item and the dialog
+        self.click("both")
+        self.click("far")
+        text = "\n".join(self.text)
+        self.assertIn("│     Plan: answer it in tab 3 ", text)
+        self.assertIn("☐ ▸ First of both", text)
+        self.assertIn("│     Permission: answer it in its own tab ", text)
+        self.assertEqual(self.click("answer it in tab 3"), [])
+        self.assertEqual(self.draw(shown, (3, 5)).splitlines()[1], " 6 ")
+        self.view.dialogs = {}
+        self.assertNotIn("asks", self.draw(shown, (52, 40)))
+
+    def test_a_dialog_alone_opens_nothing_by_itself(self):
+        self.view.dialogs = {"asks": trayview.Dialog("question", 16)}
+        self.assertFalse(self.view.has_items(board(lane="lead")))
+        self.assertIn("tab 16 question", self.draw(board(lane="lead")))
+
     def test_items_of_a_lane_follow_each_other_and_the_leads_own_have_a_gap(self):
         self.view.opened.add(("lane", "a"))
         self.draw(board(item(1, "One"), item(2, "Two"), lanes={"a": [item(3, "Three"), item(4, "Four")]}))
@@ -231,12 +259,12 @@ class Clicks(Drawn):
         for text, nth, want in ((" copy ", 0, ("copy", 1)), ("✕", 0, ("item", "remove", 1, 3)),
                                 ("↶", 0, ("item", "untick", 2, 5)),
                                 ("↶", 1, ("item", "untick", 3, 9)), ("↔", 0, ("width",)),
-                                ("–", 0, ("small",)), ("☐", 0, ("item", "tick", 1, 3))):
+                                ("›", 0, ("small",)), ("☐", 0, ("item", "tick", 1, 3))):
             with self.subTest(text=text, nth=nth):
                 self.view.opened.add(("open", 1))
                 self.draw()
                 self.assertEqual(self.click(text, nth), [want, ("leave",)])
-        self.assertEqual(self.click("Tray"), [])
+        self.assertEqual(self.click("Tray", shift=1), [])
         self.assertEqual(self.click("For you"), [])
 
     def test_the_arrow_on_the_count_takes_the_latest_one_back(self):
@@ -260,7 +288,7 @@ class Clicks(Drawn):
         self.draw(board(item(2, "Two")))
         self.time -= 1  # it was drawn just now
         self.assertEqual(self.view.on(Mouse("press", x, y)), [])
-        self.assertEqual(self.view.on(Mouse("press", *self.find("–"))), [("small",), ("leave",)])
+        self.assertEqual(self.view.on(Mouse("press", *self.find("›"))), [("small",), ("leave",)])
         self.time += trayview.STILL + 0.01
         self.assertEqual(self.view.on(Mouse("press", x, y)), [("item", "tick", 2, 1), ("leave",)])
 
@@ -341,9 +369,44 @@ class Clicks(Drawn):
         self.assertEqual(self.colours[3], cold)
         self.press("down")
         self.assertNotEqual(self.colours[3], cold)  # the arrows light it too, until the pointer moves
-        self.view.on(Mouse("move", 0, 0))
+        self.view.on(Mouse("move", 9, 0))
         self.draw()
         self.assertEqual(self.colours[3], cold)
+
+    def test_the_whole_left_edge_minimizes_and_the_column_beside_it_does_nothing(self):
+        self.view.opened.add(("open", 1))
+        for columns in WIDTHS:
+            for lines in (40, 12):
+                self.draw(board(item(1, LONG, text="Details", copy="ls"), stopped="esc"), (columns, lines))
+                for y in range(lines):
+                    with self.subTest(columns=columns, lines=lines, y=y):
+                        for x in (0, 1):
+                            self.assertEqual(self.view.on(Mouse("press", x, y)), [("small",), ("leave",)])
+                        self.assertNotIn(("small",), [self.view.hit(self.view.hits, x, y)
+                                                      for x in range(2, columns)])
+                x, y = self.find("☐")
+                self.assertEqual((x, self.view.on(Mouse("press", 2, y))), (3, []))
+
+    def test_the_edge_has_its_grip_halfway_down_and_lights_up_as_one(self):
+        self.draw(board(item(1)), (52, 21))
+        self.assertEqual([y for y, row in enumerate(self.text) if row[0] != " "], [10])
+        self.assertEqual(self.text[10][0], trayview.GRIP)
+        cold = self.colours
+        self.view.on(Mouse("move", 1, 3))
+        self.draw()
+        first = lambda row: row.split(" ", 1)[0].split("›")[0]  # up to its first cell
+        self.assertFalse(any(first(a) == first(b) for a, b in zip(cold, self.colours)))
+        self.assertEqual(self.draw(board(item(1)), (3, 5)).splitlines()[0], " ◂ ")
+
+    def test_minimizing_with_the_edge_keeps_what_he_was_typing(self):
+        self.draw(board(item(1)))
+        self.click("▸")
+        self.click("Write the session")
+        self.type("half a thou")
+        self.assertEqual(self.view.on(Mouse("press", 0, 9)), [("small",), ("leave",)])
+        self.draw(size=(3, 40))
+        self.draw(size=(52, 40))
+        self.assertIn("half a thou", "\n".join(self.text))
 
     def test_a_row_that_is_no_button_does_not_light_up(self):
         self.view.opened.add(("checked", ""))

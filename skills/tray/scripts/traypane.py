@@ -20,6 +20,7 @@ import tomllib
 import traceback
 from typing import NamedTuple
 
+import traydialogs
 import trayfile
 import trayterm
 import traystore
@@ -33,6 +34,7 @@ BACK = 1.5         # seconds `open` waits for a Tray that is there to say so
 LOOK = 0.5         # seconds between looks at the store
 ASK = 1.0          # seconds between looks at Claude's pane while the tab shows this one's title
 ASK_IDLE = 5.0     # and otherwise
+ASK_LANES = 2.0    # and between the lead's looks at which lanes have stopped on a dialog
 UNREAD = 30.0      # seconds without a session before it closes
 PANE_ID = re.compile(r"%[0-9]+")
 TOOK = 3.0         # seconds a tmux call may take
@@ -168,6 +170,14 @@ def look_around(me: str, claude: str) -> Place | None:
                  active == "1", zoomed == "1", star, title, folder)
 
 
+def tab_numbers(me: str) -> dict[str, int]:
+    """The number of each tab of this one's tmux session, by the id of its window."""
+    with contextlib.suppress(TmuxFailed, ValueError):
+        rows = tmux("list-windows", "-t", me, "-F", "#{window_id} #{window_index}").splitlines()
+        return {window: int(number) for window, number in map(str.split, rows)}
+    return {}
+
+
 def plan(place: Place, wish: str | None, width: int, has_items: bool) -> tuple[int, str]:
     """How wide the Tray should be, and what he can see of it (traystore.SHOWN). wish: the size he
     chose himself, open or strip."""
@@ -231,7 +241,7 @@ class Pane:
         self.shown = None       # as last told to the store
         self.beat = self.asked = self.read = float("-inf")
         self.lanes: dict[str, str] = {}  # each lane's folder
-        self.lanes_read = float("-inf")
+        self.lanes_read = self.dialogs_read = float("-inf")
         self.began = time.monotonic()
         self.to_copy: tuple[float, str] | None = None
 
@@ -288,9 +298,15 @@ class Pane:
         self.was = now
 
     def look_at_files(self, t: float) -> None:
-        """The lanes, for the lead's count of them, and the files of the items he has open."""
+        """The lanes and their dialogs, for the lead, and the files of the items he has open."""
         if self.at.is_lead:
             self.view.lanes = len(self.folders_by_lane(t))
+            if t - self.dialogs_read >= ASK_LANES:
+                self.dialogs_read = t
+                try:
+                    self.view.dialogs = traydialogs.dialogs(self.lanes, lambda: tab_numbers(self.me))
+                except Exception:  # as for the lanes: Claude Code's files are its own to change
+                    self.view.dialogs = {}
         was, self.view.files = self.view.files, {
             i["id"]: trayfile.look(i["body"]["file"], self.folders(i))
             for i in self.view.open_files(self.board)}
