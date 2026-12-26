@@ -106,6 +106,7 @@ SUBSHELL = "%SUBSHELL%"  # the same for `$((a; b) | c)`, whose value is read as 
 SUBSTITUTION = re.compile(f"{SUBST}|{OUTPUT}")
 
 DELETERS = {"rm", "rmdir", "shred", "unlink"}
+MKTEMPS = {"mktemp", "/usr/bin/mktemp", "/bin/mktemp"}
 STABLE = {"HOME", "USER"}
 TAINT = object()      # a value built from something untrusted
 EMPTYABLE = object()  # a lone command substitution or a read, which can come back empty
@@ -137,16 +138,19 @@ def log(line):
 # bash_words.py has the pre-pass, the segment split and the wrapper walk.
 
 def mark(body, plain):
-    """The placeholder of a substitution: plain (SUBST or ARITH) when it runs mktemp and nothing
-    else, which names a path it has just made (or prints nothing); OUTPUT or SUBSHELL otherwise,
+    """The placeholder of a substitution: plain (SUBST or ARITH) when it runs mktemp (MKTEMPS: a
+    program of that name elsewhere can print any path) and nothing else, which names a path it has just made (or prints nothing); OUTPUT or SUBSHELL otherwise,
     or when it won't parse. ARITH is left out of segments()' bodies, as arithmetic is, so a body
     that holds a substitution of its own never gets it."""
     other = OUTPUT if plain == SUBST else SUBSHELL
     if plain == ARITH and ("$(" in body or "`" in body):
         return other
     try:
-        names = [bash_words.command_words(words)[0] for words in bash_words.segments(body)]
+        commands = list(bash_words.segments(body))
+        names = [bash_words.command_words(words)[0] for words in commands]
     except ValueError:
+        return other
+    if any(os.path.basename(w) == "mktemp" and w not in MKTEMPS for words in commands for w in words):
         return other
     return plain if names and set(names) == {"mktemp"} else other
 

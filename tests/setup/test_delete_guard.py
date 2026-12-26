@@ -572,6 +572,15 @@ class DeleteGuard(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
 
+    def test_only_the_systems_mktemp_is_trusted(self):
+        for name in ("mktemp", "/usr/bin/mktemp", "/bin/mktemp", "command mktemp", "env mktemp"):
+            with self.subTest(name=name):
+                self.assertFalse(self.denied(f'd=$({name} -d); rm -rf "$d"'))
+        for name in ("./mktemp", "bin/mktemp", "/a/b/mktemp", "~/bin/mktemp", "$D/mktemp",
+                     "command ./mktemp"):
+            with self.subTest(name=name):
+                self.assertTrue(self.denied(f'd=$({name} -d); rm -rf "$d"'))
+
     def test_a_relative_path_is_judged_from_the_shells_own_folder(self):
         for command, cwd in (("rm -rf ./*", "/home/u"), ("rm -rf code", "/home/u"),
                              ("rm -rf ../code", "/home/u/code"), ("rm -rf .", "/tmp"),
