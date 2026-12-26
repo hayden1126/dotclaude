@@ -26,7 +26,8 @@ Copy evidence into .lane/artifacts/, don't link it: links are archived as links.
 
 ## Asks for Hayden
 <!-- What this lane is blocked on Hayden for: a design pick, a push or merge approval. Clear a
-line once answered. `lane asks` lists these across lanes. -->
+line once answered. `lane asks` lists these across lanes. With the Tray on, a step or a value that
+is an item there isn't copied here. -->
 
 ## Not mine
 <!-- Things noticed that belong elsewhere: "#57 looks like lane api-docs's files". Never an

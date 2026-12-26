@@ -294,6 +294,16 @@ class IdentityHook(LanesRepo):
         self.assertEqual((s["session_id"], s["source"]), ("sess-0001", "startup"))
         self.assertIn("startedAt", s)
 
+    def test_the_tray_has_a_line_only_where_it_is_on(self):
+        off = self.start(self.lane_dir)["additionalContext"]
+        self.assertNotIn("tray", off.lower())
+        self.lane("init", "--tray")
+        on = self.start(self.lane_dir)["additionalContext"].splitlines()
+        (line,) = set(on) - set(off.splitlines())
+        self.assertEqual("\n".join(x for x in on if x != line), off)
+        for piece in ("Where you have the `tray` tool", "`Waiting on you: T7, T9`", "in the chat"):
+            self.assertIn(piece, line)
+
     def test_main_stays_main_beside_a_record_naming_it(self):
         # LR1: a record naming the main checkout neither tells main's session it is that lane
         # nor gets the session registered in it.

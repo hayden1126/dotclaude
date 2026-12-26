@@ -797,15 +797,25 @@ def set_stopped(d: sqlite3.Connection, at: At, session: str, request: dict) -> d
 def waiting_entries(reply: str) -> list[str]:
     """The entries of a reply's last Waiting on you list that belong on the Tray: not `nothing`,
     and no request for an approval, which stays in the chat. hooks/stop_check.py reads the list,
-    so the two never disagree on what one is."""
+    so the two never disagree on what one is.
+    limit: it knows an approval by its wording, most of them seen in real replies. One worded otherwise goes back
+    to Claude once, with a text that says approvals stay in the chat (words.ts, objections)."""
     if HOOKS not in sys.path:
         sys.path.insert(0, HOOKS)
     import stop_check
-    drop = re.compile(r"^[\W_]*(?:nothing|none|n/a)\b"
-                      r"|\b(?:approv\w*|go-?ahead|your (?:yes|ok|okay|permission))\b"
+    act = r"(?:push|merge|deploy|release|publish|delete|drop|remove|spend|buy)"
+    drop = re.compile(r"^[\W_]*(?:nothing|none|n/a|neither of (?:these|those|them))\b"
+                      r"|\b(?:approv\w*|go-?ahead|your (?:yes|ok|okay|permission|go))\b"
+                      r"|\bmay I\b|\bif I may\b|\b(?:(?:can|shall|should) I|want me to) " + act +
+                      r"|\bsay[\W_]+(?:yes|go)\b(?! to (?:its|any|each|every)\b)"
+                      r"|\byes or no\b(?:[^.:?]*\bto\b|[\W_]*" + act + r"\b)"
+                      r"|\bok(?:ay)?[ *_`\"']+(?:if I|and I|to (?!you|me|us|him|her|them))\b"
                       r"|^[\W_]*(?:push|merge|deploy|delete)\b", re.IGNORECASE)
+    # One that opens or closes with an id is that item in words, whatever it asks: "T7: approve the
+    # app", "Approve the app (T7)".
     return [entry for entry in stop_check.hayden_waits(reply)
-            if re.search(r"[^\W_]", entry) and not drop.search(entry)]
+            if re.search(r"^[\W_]*T[0-9]+\b|\(T[0-9]+\)[\W_]*$", entry)
+            or re.search(r"[^\W_]", entry) and not drop.search(entry)]
 
 
 def judge(d: sqlite3.Connection, at: At, session: str, entries: list[str]) -> dict:

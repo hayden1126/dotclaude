@@ -999,6 +999,41 @@ class Replies(Store):
                                  {"unfiled": [], "deaf": [], "stale": [], "foreign": []})
                 connect.assert_not_called()
 
+    def test_an_item_told_in_words_is_still_that_item(self):
+        for entry in (f"T{self.plain}: approve the consent screen",
+                      f"**Approve** the consent screen (T{self.plain})."):
+            with self.subTest(entry=entry):
+                self.assertJudged(f"Waiting on you:\n- {entry}", deaf=[{"id": self.plain, "rev": 1}])
+
+    def test_an_approval_asked_in_other_words_stays_in_the_chat(self):
+        for entry in ("Yes or no in this window to pushing `fix/axis` and opening a draft PR.",
+                      "Say if I may delete the three old index entries.",
+                      "May I run the case once more, at more than $0.31 of usage?",
+                      "Can I merge #12 after the docs PR?",
+                      "In the lead's window: say yes when it asks to close lane docs.",
+                      "Say **go** for the deploy.", "OK to push `fix/axis`?",
+                      "Is it okay if I drop the table?", "Shall I push `fix/axis`?",
+                      "Should I merge #12?", "Want me to deploy?", "Your go to push",
+                      "Yes or no: push `fix/axis`?", "Yes or no to the merge of #12",
+                      "Say **OK** to push `fix/axis`", "Say ok and I push.", "Neither of these blocks step 8."):
+            with self.subTest(entry=entry):
+                self.assertJudged(f"Waiting on you:\n- {entry}")
+
+    def test_a_step_that_mentions_an_approval_word_still_belongs_on_the_tray(self):
+        for entry in ("Paste the output here so I can go on.",
+                      "After #12 merges, post the note from its body.",
+                      "Before the deploy, create the `release` environment.",
+                      "Say **ready** when you are at the browser.",
+                      "Say in this window which month the form shows; it may be May.",
+                      "Tell me whether the page looks OK on the phone.",
+                      "Tell me whether the page looks OK to you.",
+                      "Run setup.sh and say ok when it finishes.",
+                      "Should I plan for a font without icons?", "Tell me which port can I use.",
+                      "Run the installer and say yes to its first prompt.",
+                      "Open the page and tell me yes or no: does the chart show?"):
+            with self.subTest(entry=entry):
+                self.assertJudged(f"Waiting on you:\n- {entry}", unfiled=[entry])
+
     def test_a_session_that_does_not_read_is_not_judged(self):
         self.assertEqual(self.reply("Waiting on you: pick a name", session="second"),
                          {"reader": False, "unfiled": [], "deaf": [], "stale": [], "foreign": []})

@@ -55,7 +55,11 @@ def run(name: str) -> list[tuple[str, bool, str]]:
 
 
 def alive(pid: int) -> bool:
-    return os.path.exists(f"/proc/{pid}")
+    try:
+        os.kill(pid, 0)  # macOS has no /proc
+    except ProcessLookupError:
+        return False
+    return True
 
 
 # ---- the tool --------------------------------------------------------------------------------------
@@ -82,6 +86,22 @@ def tool(world, check):
     s.play("down", [call(action="add", kind="step", title="lost")], [say("D")])
     check("store broken: it is told to list things in the reply",
           "as you would without it" in s.requests[-1].text, s.requests[-1].text[-300:])
+
+
+@case
+def plan_mode(world, check):
+    """Lanes start in plan mode: the tool must work there, without a prompt."""
+    s = world.session().start("--permission-mode", "plan").reads()
+    s.play("go", [call(action="add", kind="step", title="FROM-PLAN", waits=True)], [say("A")])
+    check("the session is in plan mode", "plan mode" in s.screen().lower(), s.screen()[-600:])
+    check("it files", s.sql("select title from item") == [("FROM-PLAN",)], s.requests[-1].text[-600:])
+    s.play("edit", [call(action="edit", id="T1", rev=1, title="CHANGED")], [say("B")])
+    check("it edits", s.sql("select title from item") == [("CHANGED",)], s.requests[-1].text[-600:])
+    s.he("tick", 1)
+    s.hears('"CHANGED": Hayden ticked it')
+    rev = s.sql("select rev from item")[0][0]
+    s.play("close", [call(action="withdraw", id="T1", rev=rev, reason="done")], [say("C")])
+    check("a tick wakes it, and it withdraws", s.state(1) == "closed", s.requests[-1].text[-600:])
 
 
 @case
