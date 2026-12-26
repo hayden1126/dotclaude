@@ -34,9 +34,11 @@ the Write rules never see. A Bash write that empties a file first is judged: the
 `>`, `>|`, `>!`, `&>` (and their `|`/`!` forms) and `>&` onto a word, with any fd, and each file
 of a `tee` without -a/--append. Not `>>` or its forms, `<>`, or `>&2`. Its target is denied when
 it is an existing, non-empty regular file with no read-proof (above), and passes when it lies in
-a temp dir: spelled from $TMPDIR, set from $(mktemp), or under /tmp/claude-*, /tmp/claude or
-/private/tmp/claude (the sandbox's TMPDIR and the scratchpad). Plain /tmp is judged. No shrink
-rule: the new size can't be known.
+a temp dir: spelled from $TMPDIR, set from $(mktemp), or leading (links followed) under
+/tmp/claude-*, /tmp/claude or /private/tmp/claude (the sandbox's TMPDIR and the scratchpad).
+$TMPDIR counts only in the sandbox, where the command doesn't set it and no `..` climbs out of
+it: one the command sets is followed like any variable, and with the sandbox off it is the
+hook's own, or /tmp. Plain /tmp is judged. No shrink rule: the new size can't be known.
   Commands are read with excluded_guard.py's ShellLexer (zsh's words and operators), loaded by
   path: heredoc bodies are skipped, quotes removed, and each subshell, $(...) and backtick body
   read too, as is a `bash -c 'script'` with no expansion (3 deep). $((...)) is read as 0. A
@@ -194,10 +196,16 @@ def calls_naming(entry, target, cwd, paths):
         if b.get("name") in TOOLS:
             named = same(inp.get("file_path") or inp.get("notebook_path"), target, cwd)
         else:
-            named = b.get("name") == "Bash" and names_path(
-                str(inp.get("command") or ""), paths, entry.get("cwd") or cwd)
+            command = str(inp.get("command") or "")
+            if inp.get("dangerouslyDisableSandbox") is True:
+                command = TMPDIR_WORD.sub(lambda _: plain_tmpdir(os.environ), command)
+            named = b.get("name") == "Bash" and names_path(command, paths, entry.get("cwd") or cwd)
         if named:
             yield b["id"]
+
+
+# $TMPDIR at the start of a path, its quotes included when they close before the slash.
+TMPDIR_WORD = re.compile(r"(\"?)\$(?:TMPDIR|\{TMPDIR(?::-/tmp)?\})\1(?=/)")
 
 
 def names_path(command, paths, cwd):
@@ -398,25 +406,36 @@ def strip_arithmetic(text):
 
 
 def temp_path(path, env):
-    """Whether an absolute path lies in a temp dir: a TEMP_ROOTS dir or below it."""
+    """Whether an absolute path leads into a temp dir: a TEMP_ROOTS dir or below it. Links are
+    followed, in a root too (/tmp is one on macOS)."""
     roots = (env or {}).get(TEMP_ROOTS_ENV)
     roots = roots.split(":") if roots else TEMP_ROOTS
-    path = os.path.normpath(path)
-    for real in {path, os.path.realpath(path)}:
-        d = real
-        while d not in ("/", "", os.path.dirname(d)):  # `//` is its own dirname
-            if any(fnmatch.fnmatchcase(d, r) for r in roots):
-                return True
-            d = os.path.dirname(d)
+    roots = {*roots, *map(os.path.realpath, roots)}
+    d = os.path.realpath(os.path.normpath(path))
+    while d not in ("/", "", os.path.dirname(d)):  # `//` is its own dirname
+        if any(fnmatch.fnmatchcase(d, r) for r in roots):
+            return True
+        d = os.path.dirname(d)
     return False
+
+
+def climbs(rest):
+    """Whether the part of a word after its variable leaves the variable's dir by a `..`."""
+    return os.path.normpath("./" + rest).split("/")[0] == ".."
+
+
+def plain_tmpdir(env):
+    """$TMPDIR outside the sandbox: the hook runs there too, so its own, or /tmp."""
+    return env.get("TMPDIR") or "/tmp"
 
 
 class Writes:
     """The truncating writes of one Bash command, as [(word, target)]: target is an absolute path,
-    TEMP for a temp one, or UNKNOWN. Raises ValueError when the lexer can't read the command."""
+    TEMP for a temp one, or UNKNOWN. off: it runs outside the sandbox. Raises ValueError when the
+    lexer can't read the command."""
 
-    def __init__(self, command, cwd, env, lexer):
-        self.raw, self.env, self.lexer, self.out = command, env, lexer, []
+    def __init__(self, command, cwd, env, lexer, off=False):
+        self.raw, self.env, self.lexer, self.off, self.out = command, env, lexer, off, []
         self.made = set()  # dirs a mkdir in the command surely makes
         self.chain_made = set()  # dirs a mkdir after && makes: sure for the rest of its list
         self.read(command, frozenset([cwd]), {}, 0)
@@ -817,6 +836,8 @@ class Writes:
             return vars_[name]
         if name in ("PWD", "OLDPWD"):
             return UNKNOWN
+        if name in TEMP_VARS:
+            return plain_tmpdir(self.env) if self.off else TEMP
         if name in self.env:
             return self.value(name, self.env[name], cwds, {})
         return UNSET
@@ -834,7 +855,12 @@ class Writes:
         if len(word) > PATH_MAX or "\n" in word:
             return UNKNOWN  # no path: a script or text passed as a word
         m = VAR.match(word)
-        if m and (m.group(1) in TEMP_VARS or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)
+        tmpdir = m and m.group(1) in TEMP_VARS
+        if tmpdir and climbs(word[m.end():]) and (
+                vars_[m.group(1)] == TEMP if m.group(1) in vars_ else not self.off):
+            return UNKNOWN  # where the sandbox's TMPDIR sits isn't known here
+        if m and ((tmpdir and m.group(1) not in vars_ and not self.off)
+                  or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)
                   or (m.group(1) == "PWD" and cwd == TEMP)):
             if not concrete:
                 return TEMP
@@ -859,6 +885,8 @@ class Writes:
                 return WILD
             if name == "PWD" and isinstance(cwd, str) and cwd:
                 return cwd
+            if name in TEMP_VARS and self.off:
+                return plain_tmpdir(self.env)
             if name == "HOME" and self.env.get("HOME"):
                 return self.env["HOME"]
             return WILD
@@ -939,12 +967,16 @@ def plain(word):
     return not ("$" in word or "…" in word or "`" in word or re.search(r"[*?\[]", word))
 
 
-def raw_writes(command, env):
+def raw_writes(command, env, off=False):
     """For a command the lexer can't read: whether its text may hold a truncating write to a
     file (not a /dev path, an fd or a temp dir) or a tee without -a."""
+    tmpdir = not off and not re.search(r"\bTMPDIR\+?=", command)  # it means the sandbox's own
     for m in RAW_WRITE.finditer(command):
         word = m.group(2)
-        if FD_TARGET.fullmatch(word) or word.startswith(("/dev/", "$TMPDIR", "${TMPDIR}")):
+        if FD_TARGET.fullmatch(word) or word.startswith("/dev/"):
+            continue
+        t = re.match(r"\$(?:TMPDIR|\{TMPDIR\})", word)
+        if t and tmpdir and not climbs(word[t.end():]):
             continue
         if word.startswith("/") and temp_path(word, env):
             continue
@@ -1010,15 +1042,16 @@ def file_size(real):
     return st.st_size if stat.S_ISREG(st.st_mode) and st.st_size else None
 
 
-def judge_bash(command, cwd, env, proof, size=file_size, lexer=None):
+def judge_bash(command, cwd, env, proof, size=file_size, lexer=None, off=False):
     """[(key, rule, what the reason names)] for the writes of a command that would be denied,
     before deny-once. proof(real, paths) is read_proof's answer for a target (True, False, or
-    None when there is no transcript); size(real) is file_size or a stand-in (the replay's)."""
+    None when there is no transcript); size(real) is file_size or a stand-in (the replay's); off:
+    the command runs outside the sandbox."""
     denies, unresolved = [], []
     try:
-        writes = Writes(command, cwd, env, lexer or load_lexer()).out
+        writes = Writes(command, cwd, env, lexer or load_lexer(), off).out
     except ValueError:
-        if raw_writes(command, env):
+        if raw_writes(command, env, off):
             denies.append((key("cmd", command), "bash-unparsed", None))
         writes = []
     for word, target in writes:
@@ -1041,7 +1074,8 @@ def judge_bash(command, cwd, env, proof, size=file_size, lexer=None):
 
 
 def bash(event):
-    command = (event.get("tool_input") or {}).get("command")
+    inp = event.get("tool_input") or {}
+    command, off = inp.get("command"), inp.get("dangerouslyDisableSandbox") is True
     if not isinstance(command, str) or not may_write(command):
         return
     cwd = event.get("cwd") or os.getcwd()
@@ -1054,7 +1088,7 @@ def bash(event):
             log(f"no-transcript {who} path={real}")
         return p
 
-    denies = judge_bash(command, cwd, dict(os.environ), proof)
+    denies = judge_bash(command, cwd, dict(os.environ), proof, off=off)
     if not denies:
         return
     seen = told(event, [k for k, *_ in denies])

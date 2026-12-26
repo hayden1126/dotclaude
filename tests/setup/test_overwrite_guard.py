@@ -506,6 +506,72 @@ class BashGuard(Fixture):
             with self.subTest(command=command):
                 self.assertIsNone(self.run_bash(command))
 
+    def test_a_path_is_temp_by_where_it_leads(self):
+        os.symlink(self.proj, os.path.join(self.scratch, "l"))
+        os.symlink(self.file, os.path.join(self.scratch, "f.md"))
+        for command in (f"echo x > {self.scratch}/l/{self.NAME}", f"echo x > {self.scratch}/f.md",
+                        f"cd {self.scratch}/l && echo x > {self.NAME}"):
+            with self.subTest(command=command):
+                self.denied(command)
+        # A temp root that is itself a link, as /tmp is on macOS, holds temp files all the same.
+        root = os.path.join(self.tmp, "root")
+        os.symlink(self.scratch, root)
+        self.write(os.path.join(self.scratch, "out.txt"), "z" * 100)
+        self.fire_env = {"OVERWRITE_GUARD_TEMP_ROOTS": root}
+        self.assertIsNone(self.run_bash(f"echo x > {root}/out.txt"))
+
+    def test_a_tmpdir_the_command_sets_is_read_as_what_it_holds(self):
+        kept = os.path.join(self.scratch, "out.txt")
+        self.write(kept, "z" * 100)
+        for command in (f"TMPDIR={self.proj}; echo x > $TMPDIR/{self.NAME}",
+                        f'TMPDIR={self.proj}; echo x > "${{TMPDIR}}/{self.NAME}"',
+                        f"true && TMPDIR={self.proj}; echo x > $TMPDIR/{self.NAME}"):
+            with self.subTest(command=command):
+                self.denied(command)
+        self.denied(f"TMPDIR={self.proj}/a; echo x > $TMPDIR/../{self.NAME}")
+        self.denied(f"export TMPDIR={self.proj}; echo x > $TMPDIR/{self.NAME}", "bash-unresolved")
+        for command in (f"TMPDIR={self.scratch}; echo x > $TMPDIR/out.txt",
+                        "TMPDIR=$(mktemp -d); echo x > $TMPDIR/out.txt",
+                        f"TMPDIR={self.proj} make > $TMPDIR/out.txt"):  # for make only
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+
+    def test_a_path_that_climbs_out_of_tmpdir_is_not_temp(self):
+        self.denied("echo x > $TMPDIR/../f.md", "bash-unresolved")
+        self.denied("echo x > $TMPDIR/a/../../f.md", "bash-unresolved")
+        self.assertIsNone(self.run_bash("echo x > $TMPDIR/a/../f.md"))
+
+    def test_tmpdir_outside_the_sandbox_is_plain_tmp(self):
+        # Outside it the shell's TMPDIR is the hook's own, or /tmp. self.tmp stands in for that.
+        self.write(os.path.join(self.tmp, "log.txt"), "z" * 100)
+        self.fire_env["TMPDIR"] = self.tmp
+
+        def off(command, **kw):
+            return {"tool_input": {"command": command, "dangerouslyDisableSandbox": True}, **kw}
+        command = 'make > "$TMPDIR/log.txt"'
+        self.assertIsNone(self.run_bash(command))
+        self.denied(command, **off(command))
+        self.assertIsNone(self.run_bash(command, **off('make > "$TMPDIR/new.txt"')))
+        # A file this session's own sandbox-off command named is known, however it was spelled.
+        for spelled in ('"$TMPDIR/log.txt"', "$TMPDIR/log.txt", "${TMPDIR}/log.txt",
+                        '"$TMPDIR"/log.txt', "${TMPDIR:-/tmp}/log.txt"):
+            for ran_off in (True, False):
+                with self.subTest(spelled=spelled, ran_off=ran_off):
+                    self.entries([dict(use("t1", "Bash", command=f"make > {spelled}",
+                                           dangerouslyDisableSandbox=ran_off), cwd=self.proj),
+                                  result("t1")])
+                    if ran_off:
+                        self.assertIsNone(self.run_bash(command, **off(command)))
+                    else:  # sandboxed, $TMPDIR was another folder
+                        self.denied(command, **off(command))
+
+    def test_an_unreadable_commands_tmpdir_write_follows_the_same_rule(self):
+        guard = load_guard()
+        self.assertFalse(guard.raw_writes("echo x > $TMPDIR/a", None))
+        self.assertTrue(guard.raw_writes("echo x > $TMPDIR/a", None, off=True))
+        self.assertTrue(guard.raw_writes("echo x > $TMPDIR/../a", None))
+        self.assertTrue(guard.raw_writes("TMPDIR=/a/b; echo x > ${TMPDIR}/a", None))
+
     def test_pwd_loops_and_a_temp_cwd_resolve(self):
         for command in (f'S=$PWD/memory; echo x > "$S/karaoke-personal-product.md"',
                         "for f in other karaoke-personal-product; do echo x > memory/$f.md; done",
