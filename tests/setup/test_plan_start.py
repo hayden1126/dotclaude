@@ -895,6 +895,8 @@ A="-d a=1"; B=http://localhost; curl $A "$B/x"
 B=http://localhost; C="curl -d a=1 $B/x"; bash -c "$C"
 A="-s"; A+=" -X POST"; curl $A https://x.example
 A="-X POST"; O="-s $A"; curl $O https://x.example
+S=1; S=2; S=3; S=4; S=5; S=6; S=7; S=8; S=9; S="ssh me@host"; $S rm x
+P=a; Q="$P/1"; R="$P/2"; T="$P/3"; U="$P/4"; V="$P/5"; S=echo; [ "$G" ] && S="ssh me@h"; $S "$Q $R $T $U $V"
 C="ssh me@host rm x"; D="cd /srv && $C"; bash -c "$D"
 [ -n "$DRY_RUN" ] && RUN=echo; $RUN kubectl apply -f k8s/
 [ -n "$B" ] || B=http://localhost:3000; curl -d a=1 "$B/x"
@@ -958,6 +960,7 @@ K='kubectl delete' ./x; $K pod
 P='Check that curl -d a=1 https://x.example works'; claude -p "$P"
 docker run -e DOCKER_HOST=tcp://dind:2375 o/i
 docker run --env DOCKER_HOST=tcp://dind:2375 o/i
+P=a; Q="$P/1"; R="$P/2"; T="$P/3"; U="$P/4"; V="$P/5"; docker run -v "$Q:$R" -v "$T:$U" "$V"
 A="-s -o f"; curl $A https://x.example
 P=apps/web; T="npx vitest"; $T run "$P"
 docker run -e "DOCKER_HOST=tcp://dind:2375" o/i
@@ -1096,9 +1099,18 @@ class Table(unittest.TestCase):
                                 f'$A "$B" {" ".join(words[at + 1:])}',
                                 f'A="{first}"; B="$A {rest}"; $B',
                                 f'A="{first}"\ncat > n.md <<EOF\nNow $($A {rest})\nEOF',
-                                f'A="{first}"\nbash <<EOF\n$A {rest}\nEOF'):
+                                f'A="{first}"\nbash <<EOF\nB=1\n$A {rest}\nEOF'):
                     with self.subTest(command):
                         self.assertTrue(writes(command, **OFF))
+
+    def test_a_call_with_too_many_values_asks(self):
+        sets = "".join(f"{v}={n}\n" for v in "abc" for n in range(5))
+        self.assertIn("too many", writes(sets + "x $a $b $c; ssh -V", **OFF))
+        self.assertIn("too many", writes("".join(f"a={n}\n" for n in range(70)) + "x $a; ssh -V", **OFF))
+        self.assertIsNone(writes(sets + "echo $a $b $c", **OFF))
+        self.assertIsNone(writes(sets + "x $a $b $c; ssh -V"))
+        for asks in ("x $a $b $c; gh pr view", "x $a $b $c; curl -V", "wget -V\nbash <<EOF\nx $a $b $c\nEOF"):
+            self.assertIn("too many", writes(sets + asks))
 
     def test_a_sandbox_flag_of_any_odd_type_counts_as_off(self):
         for flag, off in (("True", True), ([True], True), (1, True), ("no", True),
