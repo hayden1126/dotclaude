@@ -555,6 +555,9 @@ class BashGuard(Fixture):
         # Set where it may not run, it may still hold what it held before.
         maybe = "true && TMPDIR=/a/b; make > $TMPDIR/log.txt"
         self.denied(maybe, **off(maybe))
+        other = 'make > "${TMPDIR:-/var/tmp}/log.txt"'
+        self.assertIsNone(self.run_bash(other))
+        self.denied(other, "bash-unresolved", **off(other))
         # A file this session's own sandbox-off command named is known, however it was spelled.
         for spelled in ('"$TMPDIR/log.txt"', "$TMPDIR/log.txt", "${TMPDIR}/log.txt",
                         '"$TMPDIR"/log.txt', "${TMPDIR:-/tmp}/log.txt"):
@@ -567,6 +570,29 @@ class BashGuard(Fixture):
                         self.assertIsNone(self.run_bash(command, **off(command)))
                     else:  # sandboxed, $TMPDIR was another folder
                         self.denied(command, **off(command))
+
+    def test_a_tmpdir_with_a_trailing_slash_names_the_same_file(self):  # macOS's own form
+        self.write(os.path.join(self.tmp, "log.txt"), "z" * 100)
+        self.fire_env["TMPDIR"] = self.tmp + "/"
+        command = 'make > "$TMPDIR/log.txt"'
+        inp = {"command": command, "dangerouslyDisableSandbox": True}
+        self.denied(command, tool_input=inp)
+        self.entries([dict(use("t1", "Bash", **inp), cwd=self.proj), result("t1")])
+        self.assertIsNone(self.run_bash(command, tool_input=inp))
+
+    def test_a_command_that_sets_tmpdir_proves_nothing_about_the_plain_one(self):
+        log = os.path.join(self.tmp, "log.txt")
+        self.write(log, "z" * 100)
+        self.fire_env["TMPDIR"] = self.tmp
+        self.entries([dict(use("t1", "Bash", command="TMPDIR=/a/b; cat $TMPDIR/log.txt",
+                               dangerouslyDisableSandbox=True), cwd=self.proj), result("t1")])
+        self.denied(f"echo x > {log}")
+
+    def test_a_variable_set_from_tmpdir_follows_its_rules(self):
+        self.denied("D=$TMPDIR; echo x > $D/../f.md", "bash-unresolved")
+        self.denied(f"TMPDIR={self.proj} bash -c 'echo x > $TMPDIR/{self.NAME}'")
+        self.assertIsNone(self.run_bash("D=$TMPDIR; echo x > $D/f.md"))
+        self.assertIsNone(self.run_bash("bash -c 'echo x > $TMPDIR/f.md'"))
 
     def test_an_unreadable_commands_tmpdir_write_follows_the_same_rule(self):
         guard = load_guard()

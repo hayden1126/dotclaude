@@ -600,6 +600,12 @@ class DeleteGuard(unittest.TestCase):
             with self.subTest(command=command, cwd=cwd):
                 self.assertFalse(self.denied(command, cwd))
 
+    def test_an_empty_path_is_no_path_to_rm_and_the_folder_to_find(self):
+        for command in ('x=""; rm -f $x notes.txt', 'x=; rm -rf "$x"'):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command, "/home/u/code"))
+        self.assertTrue(self.denied('x=""; find $x -delete', "/home/u/code"))
+
     def test_a_path_through_a_link_is_judged_by_where_it_leads(self):
         home = os.path.join(self.tmp, "home")
         os.makedirs(os.path.join(home, "code", "proj", "build"))
@@ -613,13 +619,14 @@ class DeleteGuard(unittest.TestCase):
                              (f"rm -rf {link}/proj/../*", None), (f"rm -rf {self.tmp}/p/..", None),
                              (f"cd {link} && rm -rf ./*", None), ("rm -rf l/*", self.tmp),
                              ("rm -rf ./*", link), (f"find {link}/ -delete", None),
+                             (f"find -L {link} -delete", None), ("find -H l -delete", self.tmp),
                              (f"rm -rf {self.tmp}/data/*", None)):  # a home tree that is a link
             with self.subTest(command=command, cwd=cwd):
                 self.assertTrue(self.denied(command, cwd))
         self.assertIn(os.path.join(home, "code"),
                       self.fire(f"rm -rf {link}/*")["permissionDecisionReason"])
         # rm on the link itself takes only the link, and a folder below the tree is ordinary.
-        for command in (f"rm {link}", f"rm -rf {link}/proj/build", f"rm -rf {self.tmp}/p/*",
+        for command in (f"rm {link}", f"find {link} -delete", f"rm -rf {link}/proj/build", f"rm -rf {self.tmp}/p/*",
                         f"rm -rf {self.tmp}/data/x"):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))

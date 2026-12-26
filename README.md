@@ -838,7 +838,9 @@ need nothing extra.
   first (`>`, `>|`, `>!`, `&>`, `>& file` with any fd, or `tee` without `-a`) is denied when its
   target is an existing, non-empty file with no read-proof; sending the same command again
   passes, and so does any later write to that file in the session. `>>`, `/dev/null`, `>&2` and
-  temp targets (`$TMPDIR`, `$(mktemp)`, `/tmp/claude-*`, which holds the scratchpad) pass. A
+  temp targets (`$TMPDIR`, `$(mktemp)`, `/tmp/claude-*`, which holds the scratchpad) pass, by
+  where they lead. `$TMPDIR` is temp only in the sandbox, where the command doesn't set it and
+  no `..` climbs out of it; with the sandbox off it is read as plain `/tmp`. A
   target it can't work out (a variable whose value the command doesn't show, a glob matching
   an existing file) and a command it can't parse that shows a write are denied once per
   command; a name with an unknown part that matches no existing file passes. Replayed over
@@ -1083,7 +1085,7 @@ need nothing extra.
   A file such a call reads (`--body-file`, `--recover`, `--attach`, `pr create -T`, api
   `--input` or `-F key=@path`) passes only when its resolved path sits in the project checkout or the
   sandbox's temp dir (`/tmp/claude-<uid>/`, which holds `$TMPDIR` and the scratchpad), off every
-  denyRead path, and is a regular file (Hayden, 2026-12-01: a body file elsewhere, such as private
+  denyRead path and the project's own `Read(...)` deny rules, and is a regular file (Hayden, 2026-12-01: a body file elsewhere, such as private
   notes in `~/scratch`, would publish unasked). Write the path out: one built from a variable
   (`"$TMPDIR/b.md"`) is refused, since excluded commands run with another `$TMPDIR`. Stdin (`-`)
   is refused: on 2.1.333 a redirect, heredoc, pipe, chain or substitution runs the whole line in

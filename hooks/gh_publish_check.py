@@ -386,7 +386,7 @@ def read_denied():
         entries += [p for p in _part(fs, "denyRead", list, path) if isinstance(p, str)]
         if n >= 3:  # the project's
             deny = _part(_part(settings, "permissions", dict, path), "deny", list, path)
-            _RULES.extend("**" if r == "Read" else r[len("Read("):-1] for r in deny
+            _RULES.extend("//**" if r == "Read" else r[len("Read("):-1] for r in deny
                           if isinstance(r, str) and re.fullmatch(r"Read(\(.+\))?", r))
     try:
         with open(POLICY, "rb") as f:

@@ -380,6 +380,14 @@ class Files(Base):
             {"permissions": {"deny": ["Read(./private/**)"]}}))
         self.assertIn("read deny", self.denied("gh pr comment 5 -F l/x.md"))
 
+    def test_a_bare_read_deny_refuses_every_file(self):
+        self.write("proj/open/b.md", "x\n")
+        self.write("proj/.claude/settings.json", json.dumps({"permissions": {"deny": ["Read"]}}))
+        body = self.write("tmproot/b.md", "x\n")
+        for path in ("open/b.md", body):
+            with self.subTest(path=path):
+                self.assertIn("read deny", self.denied(f"gh pr comment 5 -F {path}"))
+
     def test_settings_of_the_wrong_shape_refuse(self):
         self.write("proj/open/b.md", "x\n")
         for bad in ({"sandbox": []}, {"sandbox": "on"}, {"sandbox": {"filesystem": []}},

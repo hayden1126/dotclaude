@@ -197,7 +197,7 @@ def calls_naming(entry, target, cwd, paths):
             named = same(inp.get("file_path") or inp.get("notebook_path"), target, cwd)
         else:
             command = str(inp.get("command") or "")
-            if inp.get("dangerouslyDisableSandbox") is True:
+            if inp.get("dangerouslyDisableSandbox") is True and not SETS_TMPDIR.search(command):
                 command = TMPDIR_WORD.sub(lambda _: plain_tmpdir(os.environ), command)
             named = b.get("name") == "Bash" and names_path(command, paths, entry.get("cwd") or cwd)
         if named:
@@ -205,6 +205,7 @@ def calls_naming(entry, target, cwd, paths):
 
 
 # $TMPDIR at the start of a path, its quotes included when they close before the slash.
+SETS_TMPDIR = re.compile(r"\bTMPDIR\+?=")
 TMPDIR_WORD = re.compile(r"(\"?)\$(?:TMPDIR|\{TMPDIR(?::-/tmp)?\})\1(?=/)")
 
 
@@ -356,8 +357,9 @@ def load_lexer():
         their `(…)` markers appear, so each is read from the cwd in force where it sits.
         Backtick and heredoc bodies are not in the tree."""
 
-        def __init__(self, text):
+        def __init__(self, text, off=False):
             super().__init__(text)
+            self.off = off
             self.stack, self.top_subs, self.children = [], [], {}
 
         def nested(self):
@@ -372,12 +374,14 @@ def load_lexer():
 
         def expansion(self):
             # `${NAME}` and `${NAME:?word}` read as $NAME (the second fails when NAME is
-            # unset), as does TMPDIR's `${TMPDIR:-word}`: TMPDIR is temp either way. Any other
+            # unset), as does TMPDIR's `${TMPDIR:-word}`: in the sandbox it is set, and outside
+            # it only the word /tmp says the same as plain_tmpdir(). Any other
             # default or alternative (`${OUT:-notes.md}`) may name its word: an unknown part.
             m = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-=+?][^}'\"$`\\]*)?\}").match(
                 self.s, self.i)
             if m and (not m.group(2) or "?" in m.group(2)[:2]
-                      or (m.group(1) in TEMP_VARS and "+" not in m.group(2)[:2])):
+                      or (m.group(1) in TEMP_VARS and "+" not in m.group(2)[:2]
+                          and (not self.off or m.group(2).lstrip(":-=") == "/tmp"))):
                 self.i = m.end()
                 return "$" + m.group(1)
             return super().expansion()
@@ -426,7 +430,7 @@ def climbs(rest):
 
 def plain_tmpdir(env):
     """$TMPDIR outside the sandbox: the hook runs there too, so its own, or /tmp."""
-    return env.get("TMPDIR") or "/tmp"
+    return (env.get("TMPDIR") or "").rstrip("/") or "/tmp"
 
 
 class Writes:
@@ -443,10 +447,10 @@ class Writes:
     def read(self, command, cwd, vars_, depth):
         Lexer, Op, redirects, _ = self.lexer
         try:
-            lex = Lexer(command)
+            lex = Lexer(command, self.off)
             top = lex.command()
         except ValueError:
-            lex = Lexer(strip_arithmetic(command))
+            lex = Lexer(strip_arithmetic(command), self.off)
             top = lex.command()
         # Each body is read where its marker sits (stream). A backtick or heredoc body is in
         # no tree: it is read last, from the cwd only when the command holds no cd, pushd or
@@ -568,7 +572,11 @@ class Writes:
                     vars_[name] = v if straight and not chain else Maybe(v, self.prior(
                         name, cwd, vars_))
                 continue
+            given = {}
             while words and SET.fullmatch(words[0]):  # `A=1 cmd`: for cmd only
+                var, value = SET.fullmatch(words[0]).groups()
+                if var in TEMP_VARS:  # what a `bash -c` script reads as $TMPDIR
+                    given[var] = self.value(var, value, cwd, vars_)
                 words = words[1:]
             name, args = self.head(words)
             if name in DECLARES and any(a.split("=")[0] == "OLDPWD" for a in args):
@@ -600,7 +608,7 @@ class Writes:
                 if script is not None:
                     if depth >= DEPTH:
                         raise ValueError("bash -c nested too deep")
-                    self.read(script, cwd, dict(vars_), depth + 1)
+                    self.read(script, cwd, {**vars_, **given}, depth + 1)
             if words and "$_" in self.raw:  # the last word before (`mkdir -p d && cd $_`)
                 vars_["_"] = self.value("_", words[-1], cwd, vars_)
         self.made, self.chain_made = made_at_start, set()  # unpaired bodies: where they sit is
@@ -855,13 +863,11 @@ class Writes:
         if len(word) > PATH_MAX or "\n" in word:
             return UNKNOWN  # no path: a script or text passed as a word
         m = VAR.match(word)
-        tmpdir = m and m.group(1) in TEMP_VARS
-        if tmpdir and climbs(word[m.end():]) and (
-                vars_[m.group(1)] == TEMP if m.group(1) in vars_ else not self.off):
-            return UNKNOWN  # where the sandbox's TMPDIR sits isn't known here
-        if m and ((tmpdir and m.group(1) not in vars_ and not self.off)
+        if m and ((m.group(1) in TEMP_VARS and m.group(1) not in vars_ and not self.off)
                   or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)
                   or (m.group(1) == "PWD" and cwd == TEMP)):
+            if climbs(word[m.end():]):
+                return UNKNOWN  # where the temp dir sits isn't known here
             if not concrete:
                 return TEMP
             v = vars_.get(m.group(1))
@@ -970,7 +976,7 @@ def plain(word):
 def raw_writes(command, env, off=False):
     """For a command the lexer can't read: whether its text may hold a truncating write to a
     file (not a /dev path, an fd or a temp dir) or a tee without -a."""
-    tmpdir = not off and not re.search(r"\bTMPDIR\+?=", command)  # it means the sandbox's own
+    tmpdir = not off and not SETS_TMPDIR.search(command)  # it means the sandbox's own
     for m in RAW_WRITE.finditer(command):
         word = m.group(2)
         if FD_TARGET.fullmatch(word) or word.startswith("/dev/"):

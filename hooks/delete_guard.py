@@ -70,7 +70,7 @@ substitution inside arithmetic or an unquoted heredoc, a loop over a quoted vari
 empty, a `$((a; b) | c)` that comes back empty, more than 64 brace or loop values, a `)` inside
 `$(case ...)`, a stray `)` in double quotes nested twice (it can only over-deny), and a value a
 loop gives a variable after the delete that uses it, a `cd` that fails (the walk goes on in its
-target), and `find -L` or `-H` on a link.
+target).
 
 Fails closed: on an error, or a command or substitution it can't parse, this module exits 3, and
 the shim then denies a command that names a delete and passes any other. Errors, unparsable
@@ -119,6 +119,7 @@ VAR = re.compile(r"\$(?:\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*)|([0-9@*#?!-]))")
 FIND_FILTERS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex",
                 "-iregex", "-newer", "-mtime", "-mmin", "-user", "-size", "-empty"}
 FIND_NOTS = {"!", "-not", "-exclude"}  # -exclude: bfs's, which takes all that doesn't match
+FIND_FOLLOWS = {"-L", "-H", "-follow"}
 FIND_EXECS = {"-exec", "-execdir", "-ok", "-okdir"}
 MAX_CANDIDATES = 64
 
@@ -536,6 +537,8 @@ def walk(command, state, exact, depth=0):
             paths = [a for a in args if not a.startswith("-") or a == "-"]
         elif name == "find" and any(deletes_at(args, k) for k in range(len(args))):
             paths = find_roots(args)
+            if FIND_FOLLOWS.intersection(args):  # a root that is a link is gone through
+                paths += [f"{p}/" for p in paths if "$" not in p and "%" not in p]
             filtered = all_filtered(args)
         else:
             continue
@@ -666,6 +669,8 @@ def check(name, paths, state, filtered, exact):
                     "a path this command doesn't set, or one that can come back empty or name "
                     "any directory. Spell out the absolute path.",
                     f"deny untrusted-cwd {name} {shown}")
+        if name in DELETERS:  # an empty path is none to rm, while find reads its folder
+            relative = [c for c in relative if c]
         for rel in relative if isinstance(cwd, str) and not filtered else []:
             if is_catastrophic(os.path.join(cwd, rel)):
                 return (f"delete-guard: this sandbox-off {name} would delete {p} inside {cwd} "

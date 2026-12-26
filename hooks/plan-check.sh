@@ -14,12 +14,14 @@
 set -uo pipefail
 
 src=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null) || exit 0
-run=(python3 -I "${src%/*}/plan_check.py")
-timeout_bin=$(command -v timeout || command -v gtimeout) && run=("$timeout_bin" 4 "${run[@]}")
-"${run[@]}" 2>/dev/null
+if timeout_bin=$(command -v timeout || command -v gtimeout); then
+  "$timeout_bin" 4 python3 -I "${src%/*}/plan_check.py" 2>/dev/null
+else
+  python3 -I "${src%/*}/plan_check.py" 2>/dev/null
+fi
 rc=$?
 if [ "$rc" -eq 124 ]; then
-  printf '{"systemMessage":"the research gate is down: plan_check.py ran past 4 s; this plan was not checked for a Research section"}\n'
+  printf '{"systemMessage":"the research gate is down: its check ran past 4 s; this plan was not checked for a Research section"}\n'
 elif [ "$rc" -ne 0 ]; then
   printf '{"systemMessage":"the research gate is down: python3 exited %s running plan_check.py; plans are not checked for a Research section"}\n' "$rc"
 fi
