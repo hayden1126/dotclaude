@@ -87,9 +87,9 @@ leaves the Tray. An arrow goes back to that row, and Esc to Claude. Only what is
 selected. A click counts for nothing where the rows moved less than 0.4 seconds ago, and a click or key
 does on an item that came or changed that recently. A key held down or pressed twice ticks, removes or
 takes back one item, not the next one too, unless the keyboard starts repeating later than those 0.4
-seconds. `a` on a row with no open item says that there is nothing to write on, and gives up the selected
-row. The selection moves on once the store has taken a tick or removal, so when that fails, a second try
-is for the same item.
+seconds. `a` on a row with no open item says that there is nothing to write on, and what follows counts as
+words for Claude as well. The selection moves on once the store has taken a tick or removal, so when that
+fails, a second try is for the same item.
 
 **What he types** is stored with each key, so it outlives the pane. When the item changes meanwhile, Enter
 first shows him that, and sends only when pressed again after 0.4 seconds. The same goes for the Enter

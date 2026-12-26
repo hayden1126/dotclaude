@@ -599,6 +599,12 @@ class Keys(Drawn):
             self.time += trayview.STILL + 0.1
             self.assertEqual(self.view.on(Text("w")), [("width",)])
             self.time += 1
+            for event in (Text("s"), Text("w"), Key(end)):  # nor when it is the last one of them again
+                self.time += 0.5 if event == Text("w") else 0.1
+                self.view.on(event)
+            self.time += 0.1
+            self.assertEqual(self.view.on(Text("w")), [])
+            self.time += 1
 
     def test_an_arrow_goes_back_to_the_row_that_words_left(self):
         self.draw(board(item(1), item(2), item(3)))

@@ -1001,7 +1001,7 @@ class View:
         is_again = text == was and text in "hc" or {text, was} <= {"m", "w"} \
             or text[0] == "a" and was in (" ", "x")  # on to the next item
         is_word = was and self.clock() - self.acted < STILL and not (is_again and self.was_key)
-        self.was_key = not is_word
+        self.was_key = not (is_word or self.is_talking)
         self.acted = self.clock()
         if self.is_talking:
             pass
