@@ -583,6 +583,19 @@ for (const [what, isHeard] of [['heard', true], ['still on its way', false]] as 
     expect(seen.entered[2]!.context[0]).toMatch(HIDDEN)
   })
 
+test('a text that gets in after a summary: its word on the pane counts', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await says(seen, { holder: true }, { pane: 'strip' })
+  await $.prompt.submit({ text: 'one', ...TYPED })
+  await ($ as any).session.compact({ trigger: 'auto',
+    messages: [{ role: 'user', text: 'a summary', toolUses: [] }] })
+  await request($, seen, seen.entered[0]!.context[0]!)
+  await says(seen, { pane: 'open' })
+  await $.prompt.submit({ text: 'two', ...TYPED })
+  expect(seen.entered[1]!.context[0]).toMatch(AGAIN)
+})
+
 test('what a prompt he took back said about the pane is said again', async ($, on) => {
   const seen = engine(on)
   await start($)

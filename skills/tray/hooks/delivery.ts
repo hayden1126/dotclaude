@@ -23,6 +23,8 @@ type Sent = {
   /** It says whether he can see the Tray: session.toldHidden before and after. */
   sight?: { before: boolean; after: boolean }
   typed: boolean  // it went along with a prompt, which he may take back out of the queue
+  /** A summary came before it got in: what it says besides the news counts once it is in. */
+  isLater?: boolean
 }
 /** How the session stopped, until its next turn. The pane says so: a tick may start nothing then. */
 type Stopped = 'no' | 'esc' | 'error'
@@ -298,7 +300,7 @@ export async function seen($: EngineInterface) {
   back(...untold.map(x => x.mark))  // looked at again with the next request
   for (const x of got) {
     if (untold.includes(x)) continue
-    if (session.loose.has(x.mark)) {
+    if (session.loose.has(x.mark) || x.isLater) {
       if (x.listed) session.fresh = false
       if (x.alone) session.shown = x.alone.after
       if (x.sight) session.toldHidden = x.sight.after
@@ -443,18 +445,19 @@ function allBack() {
   back(...session.sent.keys())
 }
 
-/** The context holds a summary: list the open items again, and say the rest again too. What went along
- *  with the news before doesn't count any more, so none of it is put back if a text turns out gone. */
+/** The context holds a summary: list the open items again, and say the rest again too. What Claude knew
+ *  before the summary doesn't count any more, so none of it is put back if a text turns out gone. */
 export function compacted() {
   session.fresh = true
   session.shown = null
   session.toldHidden = false
-  for (const texts of [session.sent, session.loose])
-    for (const [mark, x] of texts) texts.set(mark, newsOnly(x))
-  session.heard = session.heard.map(x => ({ mark: x.mark, ...newsOnly(x) }))
+  for (const x of [...session.sent.values(), ...session.loose.values()]) {
+    x.isLater = true
+    if (x.sight) x.sight.before = false
+    if (x.alone) x.alone.before = null
+  }
+  session.heard = session.heard.map(({ mark, seqs, typed }) => ({ mark, seqs, typed, listed: false }))
 }
-
-const newsOnly = ({ seqs, typed }: Sent): Sent => ({ seqs, typed, listed: false })
 
 /** A clear, a resume or a rewind: a turn that ends in this conversation says nothing about what is
  *  no longer in it. */

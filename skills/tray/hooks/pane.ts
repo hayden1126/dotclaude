@@ -36,7 +36,6 @@ export async function paneShows($: EngineInterface, at: string, shows: Shows) {
   const now = await $.clock.now()
   if (shows !== 'gone') {
     view.isMissing = false
-    view.attempt++  // none is needed now
     if (!wasUp) view.since = now
     return
   }
