@@ -137,9 +137,9 @@ def wait_heading() -> re.Pattern:
 @functools.cache
 def repo_of(transcript):
     """The lanelib.Repo the session was launched in, or None. Kept, since a block asks twice and
-    settings.json ends the hook at 5 s: a second git call could cost the block. The launch dir is the transcript's
-    first recorded cwd: the payload's cwd follows a Bash `cd`, so a lead that cd'd into a lane
-    would read as that lane."""
+    settings.json ends the hook at 5 s: a second git call could cost the block. The launch dir is
+    the transcript's first recorded cwd: the payload's cwd follows a Bash `cd`, so a lead that cd'd
+    into a lane would read as that lane."""
     lanelib = lanes_lib()
     cwd = lanelib.transcript_cwd(transcript) if isinstance(transcript, str) else None
     if not isinstance(cwd, str) or not os.path.isdir(cwd):
@@ -274,11 +274,13 @@ def ctx_line(sid, transcript) -> str:
 def list_items(first: str, lines: list[str], is_loose: bool) -> list[str]:
     """The items of a list whose heading's own line holds first ("" for none), read from the lines
     below it up to the first other line. With neither there nor in a bullet, the first plain line
-    with a word in it is the one item, past blank lines and markup. is_loose: blank lines between
-    items don't end the list, and an indented line goes on with the item above it."""
+    with a word in it is the one item, past blank lines and markup. is_loose: blank lines and code
+    blocks don't end the list, bullets may follow a plain first line, and an indented line goes on
+    with the item above it."""
     items = [first] if first else []
-    for line in lines:
-        if not line.strip() and (is_loose or not items):
+    code = lanes_lib().fenced(lines) if is_loose else [False] * len(lines)
+    for line, is_code in zip(lines, code):
+        if is_code and items or not line.strip() and (is_loose or not items):
             continue
         m = WAIT_ITEM.match(line)
         if m:
@@ -289,7 +291,8 @@ def list_items(first: str, lines: list[str], is_loose: bool) -> list[str]:
             items[-1] += " " + line.strip()
         elif re.search(r"[^\W_]", line):  # else markup alone (a code fence, a rule)
             items.append(line.strip())
-            break
+            if not is_loose:
+                break
     return items
 
 

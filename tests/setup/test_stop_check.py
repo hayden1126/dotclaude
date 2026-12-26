@@ -279,10 +279,20 @@ class Rules(unittest.TestCase):
         text = "Waiting on you:\n- T7: log in\n  and copy the key\n- push?"
         self.assertEqual(sc.hayden_waits(text), ["T7: log in and copy the key", "push?"])
 
+    def test_a_plain_line_of_ids_or_a_command_does_not_end_it(self):
+        for text, want in (
+                ("**Waiting on you:**\n\nT7, T9\n\n- push?", ["T7, T9", "push?"]),
+                ("Waiting on you:\n- T7: run this:\n```bash\n- not an item\n```\n- push?",
+                 ["T7: run this:", "push?"]),
+                ("Waiting on you:\nT7\nAll tests pass.\n- a", ["T7"])):
+            with self.subTest(text=text):
+                self.assertEqual(sc.hayden_waits(text), want)
+
     def test_a_list_without_a_tray_item_ends_as_it_always_did(self):
         for text, want in (("Waiting on you: pick A\n\n- the tests pass", ["pick A"]),
                            ("Waiting on you:\n- pick A\n\n- the tests pass", ["pick A"]),
                            ("Waiting on you:\n- pick A\n  or B\n- push?", ["pick A"]),
+                           ("Waiting on you:\npick A\n- push?", ["pick A"]),
                            ("Waiting on you: T7\n\nAll tests pass.\n- a\n", ["T7"])):
             with self.subTest(text=text):
                 self.assertEqual(sc.hayden_waits(text), want)
