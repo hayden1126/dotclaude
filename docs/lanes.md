@@ -425,7 +425,8 @@ Why it works this way:
   tool's result is no turn even with an image beside it (10 such records in the local
   transcripts), except Hayden's answer to a question dialog (`toolUseResult.answers`), his
   approval of a plan (ExitPlanMode's result, `toolUseResult.plan`, not an agent's,
-  `isAgent`) and his refusal of a tool call (`toolDenialKind: user-rejected`). A tally of 300
+  `isAgent`; a plan a hook started counts too, named as one that started without his click) and
+  his refusal of a tool call (`toolDenialKind: user-rejected`). A tally of 300
   real transcripts gave the shapes: typed prompts carry `origin.kind` `human`, messages `peer`, background
   notices `task-notification`; `!` commands, slash commands and interrupts carry none. An
   input of a shape not seen yet counts (`auto-continuation`, a usage limit's reset resuming
@@ -585,7 +586,7 @@ batch deploys. Hayden picked "Pointer + relay check" over those six steps:
   his words in the lane's transcript first. Hayden picked a recipe in the skill over a `lane said`
   command: it fires only on a relayed claim. The recipe keeps typed prompts (a prompt typed while
   the session works is a `queued_command` attachment, not a user record), question-dialog answers
-  with his notes, plan approvals (not an agent's, `isAgent`) and tool refusals with his note, whole
+  with his notes, plan approvals (not an agent's, `isAgent`, nor a hook's start) and tool refusals with his note, whole
   (review round 2: a cut at 400 characters dropped a dialog's second answer), and drops `isMeta`
   records (skill bodies, other sessions' messages). `lane open`'s first prompt and what a /pass
   sends (`/compact ...`, "Read your lane record ..., then continue with the approved next step.")
@@ -1060,7 +1061,7 @@ costs one merge that wasn't needed. A change in another file that breaks the lan
 
 **A parked lane.** Hayden's pick: the lead runs `lane open <id>` at the lane's turn with no ask,
 since a message reaches no session. The lane opens in plan mode, so it stops for his plan approval
-before it merges. A parked lane flagged `main-touched` but not next stays parked until its turn
+before it merges. In a `--plan-start` repo its plan may start by itself; the merge still asks him. A parked lane flagged `main-touched` but not next stays parked until its turn
 (Hayden's pick, 2026-11-07): reopening it early would take the one over-cap slot another lane's
 turn may need.
 
@@ -1279,6 +1280,68 @@ dotclaude checkout's lane for every repo, which setup.sh needs to refuse a stray
 that does install from its checkout still waits on, and shows, another clone's hold; the wait's
 message and the board line then name why it counts as installing. Such a repo waits for the sync
 but not the reinstall: `installed_at` dates only setup.sh's links, and no setup.sh installs it.
+
+## Plans that start without a click (lane plans-start, 2026-12-26)
+
+Hayden accepts almost every lane plan, so the click is mostly a wait. In a repo with `lane init
+--plan-start` on, a hook (`hooks/plan_start.py`) accepts such a plan in his place. It is off by
+default.
+
+**Hayden's picks** (2026-12-26):
+
+1. Every lane plan starts by itself, and until he next types in that lane, a hook asks before a
+   call that visibly writes outside this PC. His earlier boundary (2026-12-17) was to hold back any
+   plan with a step that takes effect without a prompt. This replaces it: the prompt moved from
+   the plan to the call.
+2. A Sonnet reviewer reads the plan first, only when the plan has a saved research file.
+3. The switch is per repo. dotclaude goes first, for about a week, and then the real number of
+   prompts is compared with the forecast.
+
+**What decides a start.** The conditions are in `skills/lanes/SKILL.md`, "Plans that start by
+themselves". The hook answers Claude Code's PermissionRequest event with an allow, the plan
+unchanged and auto mode (probed on 2.1.358). A PreToolUse allow won't do: without the input it is
+ignored, and with it the session goes on in the default mode. On an error, a timeout or output that
+won't parse, the dialog opens. A deny from another hook wins over the allow, and an `ask` rule on
+`ExitPlanMode` keeps the dialog.
+
+**What the model is told.** The tool's result reads "User has approved your plan" for a start and
+for a click alike. A PostToolUse note tells the model and auto mode's classifier that Hayden hasn't
+seen the plan. His screen shows that the plan started, with its two `Wants:` lines.
+
+**The gate** is a PreToolUse hook on Bash, every connector tool, `Artifact`, `RemoteTrigger` and
+`SendToProject`. It parses the call first, then reads the transcript only for a call that writes
+outside. Going back from the end, the first of these decides: a prompt he typed or a plan he
+accepted closes the window, and any other accepted plan opens it, one whose row doesn't say who
+accepted it included. The module's docstring lists what counts as an outside write. Run over the
+last 30 days, as if each of 684 accepted plans had started by itself, it asks 256 times, on 77
+plans. Most of those calls are connector writes.
+
+**Who can write what decides:**
+
+| Input | Who can write it | What a forged one gains |
+|---|---|---|
+| The transcript | Claude Code, not sandboxed Bash | It is all the gate reads besides the call, and an unreadable one asks |
+| The switch, and the start's own record | in the state folder, not sandboxed Bash | Nothing by that route |
+| `lane.json` | any sandboxed command of the repo | A start where the switch is on, with the gate on |
+| The plan and its `## Start` section | the model | A start with a false section: the hook checks its form, not its truth |
+
+Once a plan has started, only the transcript decides. Deleting `lane.json`, switching the repo's
+setting off or leaving the lane's folder doesn't end the window.
+
+**Limits, accepted.** The aim is to catch accidents, not an attacker. The gate doesn't see what a
+script file run with the sandbox off does, a program named by a variable (unless a word beside it
+gives it away), or a spend the plan doesn't declare. The hook sees that a reviewer ran, not what it
+said. Pushes and PR text stay under their own rules.
+
+**Everything that reads an accepted plan** tells a start from a click by the row's
+`permissionDecision.source` (`lanelib.plan_was_haydens`). A start still counts as input for `lane
+done`, `park` and `handover`. It doesn't reset ask-check's window, the "Hayden said" script leaves
+it out, and `handoff-check` fails an approval marker that rests on it. After a `/pass` with no
+marker, the fresh session plans again and the gate opens again with that plan. For the comparison,
+`hooks/improver_collect.py` counts the plans he clicked and those a hook started.
+
+**Turning it off:** `lane init --no-plan-start` for a repo, or `"ExitPlanMode"` under
+`permissions.ask` in the user settings for all of them.
 
 ## Bug reports from other repos (lane bug-route, 2026-10-18)
 
@@ -2353,7 +2416,7 @@ $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.toml
                                 the config: root, setup cmd, port range, block, live-lane cap, base
                                 (<remote>/<branch>, default origin/main), locks, autopass,
                                 model, effort, trial-link, trial-locks, lock-tickets,
-                                heavy-<lock>, short-run, status-limit, tray; written only
+                                heavy-<lock>, short-run, status-limit, tray, plan-start; written only
                                 by a bare `lane init`
 $XDG_STATE_HOME/dotclaude/lanes/<repo>-<hash>.lead.json
                                 the lead record: the main-checkout session that last acted as

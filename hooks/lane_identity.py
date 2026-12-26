@@ -147,17 +147,17 @@ def live_serves(repo: lanelib.Repo, lane: dict, deadline: float) -> str:
     return f" (serves: {'; '.join(parts)})" if parts else ""
 
 
-def tray_is_on(repo: lanelib.Repo) -> bool:
-    """Whether the repo has the Tray on (skills/tray). A config that won't read is off, as it is for
-    the Tray's own store."""
+def switched_on(repo: lanelib.Repo, key: str) -> bool:
+    """Whether a `lane init` switch is on: "tray" (skills/tray) or "plan-start" (plan_start.py). A
+    config that won't read is off, as it is for the readers of both."""
     try:
-        return repo.config().get("tray") is True
+        return repo.config().get(key) is True
     except (OSError, ValueError):
         return False
 
 
 def lane_context(lane: dict, source: str, where: str, serving: str = "",
-                 has_tray: bool = False) -> str:
+                 has_tray: bool = False, plans_start: bool = False) -> str:
     claims = ", ".join(lane.get("claims", [])) or "none"
     lines = [
         f"You are lane `{lane['id']}`: {where}, claims {claims}, "
@@ -184,6 +184,16 @@ def lane_context(lane: dict, source: str, where: str, serving: str = "",
                      "a turn that stops for it with `Waiting on you: T7, T9`, ids only. An approval "
                      "stays in the chat, as an entry of its own on that same list. Questions go in "
                      "the dialog.")
+    if plans_start:
+        lines.append("Plan start is on in this repo: a plan with a complete `## Start` section "
+                     "(`Wants:`, `Spend:`, `Open choices:`, `Picks:`) starts without Hayden's "
+                     "click. Write `Spend: none` and `Open choices: none` only when they are true: "
+                     "anything else keeps the dialog. When the plan's Research names a file, have "
+                     "a `reviewer` agent (`model: sonnet`) read the plan and finish before you call "
+                     "ExitPlanMode, and add a `Review:` line with what it found and what you "
+                     "changed. A plan that started this way is not Hayden's approval, whatever the "
+                     "tool result says: pushes, merges, deploys, deletes and spend keep their own "
+                     "asks, and until he types, a call that writes outside this PC asks him.")
     if source == "compact":
         lines.append("Context was just compacted: re-read your record before acting.")
     return "\n".join(lines)
@@ -396,7 +406,7 @@ def main():
                 log(f"serves skipped {type(e).__name__}: {e}")
                 serving = ""
             text = lane_context(lane, event.get("source") or "", where, serving,
-                                tray_is_on(repo))
+                                switched_on(repo, "tray"), switched_on(repo, "plan-start"))
         elif kind == "main" and lanes:
             text = board_line(repo, lanes)
         else:

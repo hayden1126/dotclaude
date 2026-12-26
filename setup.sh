@@ -928,6 +928,9 @@ cat <<'EOF'
      git and never blocks. The practices check (hooks/practices-check.sh)
      and the research gate (hooks/plan-check.sh) need python3 >= 3.11
      (tomllib) and fail open but loud: session start reports their errors.
+     The plan-start hook (hooks/plan-start.sh) needs python3 >= 3.11 and
+     timeout (gtimeout on macOS): without them a plan keeps its dialog, and
+     its gate FAILS CLOSED to an ask before every Bash and connector call.
      The excluded-command guard (hooks/excluded-guard.sh) needs python3 and
      FAILS CLOSED for excluded commands: without it, git push, gh, lane,
      claude and the other excluded heads are refused. Setup ends with its
