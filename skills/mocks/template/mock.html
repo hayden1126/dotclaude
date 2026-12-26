@@ -117,6 +117,9 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 /* Stacked, a scrollbar narrows the page, which lowers the scale and shortens the page, which removes
    the scrollbar: at the right height that repeats every frame. A fixed gutter stops the width moving. */
 @media (width < 1101px) { html { scrollbar-gutter: stable; } }
+/* A reload restores the page's scroll before start() has drawn anything: until then the page is tall
+   enough to hold it. Without overflow-anchor, the boxes drawn above that point would move it. */
+@media (width < 1101px) { html[data-mock="opening"] { min-height: 20000px; overflow-anchor: none; } }
 /* fitTop() adds these in order until the row fits on one line. */
 .m-fit-1 h1 { display: none; }
 .m-fit-2 .m-ctl > span { display: none; }

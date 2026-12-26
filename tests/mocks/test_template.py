@@ -685,6 +685,19 @@ class Template(unittest.TestCase):
                     self.assertTrue(self.has_pills(tab))
                     self.assertEqual(self.errors(tab), [])
 
+    def test_a_reload_keeps_the_page_s_scroll_on_a_narrow_window(self):
+        tab = self.open_path(self.write(), size=(390, 844))
+        tab.evaluate("scrollTo(0, 300)")
+        tab.evaluate(FRAMES_JS)
+        tab.evaluate("window.old = true; setTimeout(() => location.reload(), 0)")
+        deadline = time.monotonic() + 10
+        while tab.evaluate("!!window.old") or not tab.evaluate(layout_check.LOADED_JS):
+            self.assertLess(time.monotonic(), deadline, "the page never came back")
+            time.sleep(0.02)
+        self.assertTrue(tab.settle(390, 844))
+        self.assertEqual(tab.evaluate("scrollY"), 300)
+        self.assertLess(tab.evaluate("document.documentElement.scrollHeight"), 3000, "the page keeps its own height")
+
     def test_storage_that_throws_only_loses_the_picks(self):
         tab = self.open([(SCREENS_LINE, SCREENS_LINE + THROWING_STORAGE)])
         self.assertTrue(tab.evaluate('document.getElementById("kept").hidden'), "never claims picks are kept")
