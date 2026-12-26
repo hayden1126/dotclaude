@@ -1000,8 +1000,10 @@ class Replies(Store):
                 connect.assert_not_called()
 
     def test_an_item_told_in_words_is_still_that_item(self):
-        self.assertJudged(f"Waiting on you:\n- T{self.plain}: approve the consent screen",
-                          deaf=[{"id": self.plain, "rev": 1}])
+        for entry in (f"T{self.plain}: approve the consent screen",
+                      f"**Approve** the consent screen (T{self.plain})."):
+            with self.subTest(entry=entry):
+                self.assertJudged(f"Waiting on you:\n- {entry}", deaf=[{"id": self.plain, "rev": 1}])
 
     def test_an_approval_asked_in_other_words_stays_in_the_chat(self):
         for entry in ("Yes or no in this window to pushing `fix/axis` and opening a draft PR.",

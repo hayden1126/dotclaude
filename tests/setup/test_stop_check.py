@@ -259,14 +259,19 @@ class Rules(unittest.TestCase):
         self.forget()
         self.assertBlocks(self.decide("I'm done here; no longer waiting for the review."))
 
-    def test_an_approval_below_tray_ids_is_kept(self):
-        for gap in ("\n", "\n\n"):
-            with self.subTest(gap=gap):
-                self.assertEqual(sc.hayden_waits(f"**Waiting on you:** T7, T9{gap}- your yes to push"),
-                                 ["T7, T9", "your yes to push"])
-        # any other text on the heading's line ends the list at the blank line, as before
-        self.assertEqual(sc.hayden_waits("Waiting on you: pick A or B\n\n- the tests pass"),
-                         ["pick A or B"])
+    def test_an_approval_below_tray_items_is_kept(self):
+        for items in (["T7, T9"], ["T7 (log in to the console)"], ["T7", "**T9**: run it"]):
+            for shape in ("**Waiting on you:** {}", "**Waiting on you:**\n\n- {}"):
+                for gap in ("\n", "\n\n"):
+                    text = shape.format(f"{gap}- ".join([*items, "your yes to push"]))
+                    with self.subTest(text=text):
+                        self.assertEqual(sc.hayden_waits(text), [*items, "your yes to push"])
+        # after any other entry a blank line ends the list, as before
+        for text in ("Waiting on you: pick A\n\n- the tests pass",
+                     "Waiting on you:\n- pick A\n\n- the tests pass"):
+            with self.subTest(text=text):
+                self.assertEqual(sc.hayden_waits(text), ["pick A"])
+        self.assertEqual(sc.hayden_waits("Waiting on you: T7\n\nAll tests pass.\n- a\n"), ["T7"])
 
     # ---- background work (rule 5) ----
     def test_running_background_work_ends_free(self):

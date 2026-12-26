@@ -811,9 +811,10 @@ def waiting_entries(reply: str) -> list[str]:
                       r"|\byes or no\b(?:[^.:?]*\bto\b|[\W_]*" + act + r"\b)"
                       r"|\bok(?:ay)?[ *_`\"']+(?:if I|and I|to (?!you|me|us|him|her|them))\b"
                       r"|^[\W_]*(?:push|merge|deploy|delete)\b", re.IGNORECASE)
-    # One that opens with an id is that item in words, whatever it asks: "T7: approve the app".
+    # One that opens or closes with an id is that item in words, whatever it asks: "T7: approve the
+    # app", "Approve the app (T7)".
     return [entry for entry in stop_check.hayden_waits(reply)
-            if re.match(r"[\W_]*T[0-9]+\b", entry)
+            if re.search(r"^[\W_]*T[0-9]+\b|\(T[0-9]+\)[\W_]*$", entry)
             or re.search(r"[^\W_]", entry) and not drop.search(entry)]
 
 

@@ -275,8 +275,8 @@ def hayden_waits(text) -> list[str]:
     """The items of the reply's last Waiting on you (or Waiting on Hayden) list: the text after
     the heading on its own line, then each bullet after it, up to the first other line. A
     heading with neither takes the first plain line under it with a word in it as its one
-    item, past blank lines and markup. Bullets also count past a blank line when the heading's own
-    line only names Tray items (lanelib.TRAY_IDS): an approval listed under it must not be lost. A
+    item, past blank lines and markup. A blank line doesn't end the list while each item so far
+    opens with a Tray id (lanelib.TRAY_ITEM): an approval listed below it must not be lost. A
     heading the reply only quotes (in a fence, a
     blockquote or a code span: lanelib.unquote_heads) is none."""
     # On \n alone, as lanelib.waits_on_hayden splits (splitlines() also breaks on \r, \x85 and
@@ -290,8 +290,7 @@ def hayden_waits(text) -> list[str]:
     rest = heading.match(lines[start]).group(2).rstrip().strip(" *_:")  # rstrip: a CRLF's \r
     items = [rest] if rest else []
     for line in lines[start + 1:]:
-        if not line.strip() and (not items or items == [rest] and
-                                 lanes_lib().TRAY_IDS.fullmatch(rest)):
+        if not line.strip() and all(lanes_lib().TRAY_ITEM.match(item) for item in items):
             continue
         m = WAIT_ITEM.match(line)
         if not m:
