@@ -194,8 +194,11 @@ It goes by wording, so where it is unsure it lets the reply through:
 
 ## After a compaction
 
-A summary can drop the open items, and a tick the session heard but hadn't dealt with. A SessionStart hook
-(`compact`) gives it both again, for `/compact` and for the automatic ones.
+A summary can drop the open items, and what the session heard of him but hadn't dealt with. A SessionStart
+hook (`compact`) gives it both again, for `/compact` and for the automatic ones: what he acted on first, and
+what he took off the Tray until a turn has ended on that. It keeps under 9,500 characters, since Claude Code
+shows Claude only the start of a longer text, and names `list` for the rest. When the store can't be read, it
+says so and asks for `list`.
 
 This and the check of a reply are command hooks because a computer with a managed settings file makes Claude
 Code skip a personal plugin's own handlers for `classic.*`, `session.compact` and a few more events. None of
@@ -214,10 +217,10 @@ state dir, which sandboxed Bash can't write.
   a call to it is refused.
 - Headless and background sessions have nobody watching, so they get no Tray and skip the check.
 - **An install** loads the plugin again in every running session. The bell starts anew, the pane stays, and a
-  call of the tool at that moment waits until the plugin is ready.
+  call of the tool at that moment waits until the plugin is ready. A start that fails is tried once more.
 - When the store fails, the tool says the Tray isn't working and the session lists what waits in its
   reply, as it would without the Tray. A store that hangs or stays locked holds a session up for 3
-  seconds at most, and then no call is made for 30.
+  seconds at most (6 as it starts), and then no call is made for 30.
 
 ## When a lane closes
 

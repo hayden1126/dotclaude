@@ -27,7 +27,11 @@ QUESTION = re.compile(
     r"(?:which|what|where|when|who|how|do|does|did|is|are|was|has|have|will|would|could)\b[^.?]*\?",
     re.IGNORECASE)
 # "Try it and tell me if it works. If it does, do you want more?": a step comes first.
-STEP_FIRST = re.compile(r"\b(?:tell me|paste)\b[^?]*\.\s[^?]*\?", re.IGNORECASE)
+STEP_FIRST = re.compile(
+    r"(?:\b(?:tell me|paste)\b|^[\W_]*(?:run|open|try|check|install|restart|create|add|set|click|press|type)\b)"
+    r"[^?]*\.\s[^?]*\?", re.IGNORECASE)
+# What a tab is called that holds a shell and no session.
+SHELLS = "zsh|bash|fish|sh|shell|terminal"
 # "neither holds me up", "no rush": the session names the item and doesn't stop for it.
 HOLDS_NOTHING_UP = re.compile(
     r"\b(?:neither|none|nothing|not|don't|doesn't|won't)\b[^.;:,]{0,30}\b(?:hold|block|stop|wait)(?:s|ing)?\b"
@@ -70,14 +74,18 @@ def other_lanes(at: traystore.At) -> list[str]:
     return [name for name in ("lead", *names) if name != traystore.lane_name(at.scope)]
 
 
-def is_elsewhere(entry: str, lanes: list[str]) -> bool:
+def is_elsewhere(entry: str, lanes: list[str], me: str) -> bool:
     """Whether an entry only points at what a different lane or tab asks him: it opens with that lane or
     with `Tab 9 (name)`, or says that it is in one of those. He sees it there, so this session
-    neither files nor repeats it. One that wants him to act or answer in this window is its own.
+    neither files nor repeats it. One that wants him to act or answer in this window is its own, and so
+    is one in this session's tab, which goes by `me`, or in a shell's.
     limit: by wording. `Tab 1 or 2: run it` names no lane, so it counts as a step of this session's."""
     if re.search(r"\b(?:this window|here|tell me)\b", entry, re.IGNORECASE):
         return False
-    name = "|".join(map(re.escape, lanes))
+    own = rf"(?:{re.escape(me)}{'|main' if me == 'lead' else ''}|{SHELLS})(?![\w-])"
+    if re.search(rf"\btabs? [0-9]+[\W_]*\([\W_]*{own}|^[\W_]*{own}[\W_]*\(", entry, re.IGNORECASE):
+        return False
+    name = "|".join(map(re.escape, lanes)) or "(?!)"  # with no lane, no name
     tab = r"tabs? [0-9]+[\W_]*\([\W_]*[a-z]"
     label = r"[\w.-]+[\W_]*\((?:tab [0-9]+|its own window)\b"
     return bool(re.search(
@@ -102,7 +110,7 @@ def judge(d: sqlite3.Connection, at: traystore.At, entries: list[str]) -> Verdic
     unfiled = [entry for entry in entries if not re.search(r"\bT[0-9]+\b", entry)]
     if unfiled:
         lanes = other_lanes(at)
-        unfiled = [entry for entry in unfiled if not is_elsewhere(entry, lanes)]
+        unfiled = [entry for entry in unfiled if not is_elsewhere(entry, lanes, traystore.lane_name(at.scope))]
     d.executemany("update follow set need=1 where item=? and scope=?",
                   [(number, at.scope) for entry, numbers in named.items() for number in numbers
                    if not HOLDS_NOTHING_UP.search(entry)])
@@ -185,49 +193,79 @@ def reply_ended(payload: dict, env) -> dict | None:
 
 
 # ---- after a compaction -----------------------------------------------------------------------
-LIST_MAX = 30_000  # characters of the list
+# Claude Code shows Claude the first 2,000 characters of a hook's text that is longer than 10,000, and a
+# path (hooks/practices_check.py, CONTEXT_MAX).
+TEXT_MAX = 9_500
+ALONE_MAX = 2_500  # of them for the lanes with nobody there
+LINE_MAX = 1_500
 
 
 def item_line(item: dict) -> str:
     """As the plugin lists one (hooks/words.ts)."""
-    version = "more about it follows" if item["rev"] is None else f"rev {item['rev']}"
+    if item["state"] == "closed":
+        how = "taken off the Tray by the user"
+    else:
+        how = item["state"] + (", more about it follows" if item["rev"] is None else f", rev {item['rev']}")
+    head = f"- T{item['id']} ({item['scope']}, {item['kind']}, {how}) {traystore.quoted(item['title'])}"
     answer = f", answered {traystore.quoted(item['answer'])}" if item["answer"] else ""
     said = f", he said {traystore.quoted(item['he_said'])}" if item["he_said"] else ""
-    return (f"- T{item['id']} ({item['scope']}, {item['kind']}, {item['state']}, {version}) "
-            f"{traystore.quoted(item['title'])}{answer}{said}")
+    line = head + answer + said
+    return line if len(line) <= LINE_MAX else f"{head}, more than fits here: call tray with action show"
 
 
-def compacted(payload: dict, env) -> dict | None:
-    """The answer to a SessionStart: how the session's items stand. Nothing here counts as told: news that
-    waits still comes from the plugin."""
-    if payload.get("source") != "compact":
-        return None
-    with my_store(env) as mine:
-        if mine is None:
-            return None
-        d, at, session = mine
-        now = traystore.turn(d, at, session, {"list": True, "lead": True})
-        waits = {w.item for w in traystore.waits_for(d, at.scope)}
-        shows = traystore.pane_shows(d, at.scope, traystore.pane_here())
-    lines = [item_line({**item, "rev": None} if item["id"] in waits else item) for item in now["items"]]
+def fitted(lines: list[str], room: int, rest: str) -> str:
+    """As many of the lines as there is room for. rest: what the last one says of the others, by number."""
     size = 0
     for n, line in enumerate(lines):
         size += len(line) + 1
-        if n and size > LIST_MAX:
-            lines[n:] = [f"- and {len(lines) - n} more: call tray with action list"]
-            break
-    parts = [
-        "The user can't see the Tray now. Until you hear otherwise, when a reply names an item, say what "
-        "it asks beside its id, also where a rule says ids only." if shows in ("strip", "gone") else "",
-        "\n".join(["Open on the Tray:", *lines]) if lines else "",
-        "Once you have dealt with a ticked or answered item, withdraw it with its rev."
-        if any(item["state"] != "open" for item in now["items"]) else "",
-        "Nobody is in these lanes now, and this isn't finished there. Only a lane can change or close its "
-        f"item: message it, or tell the user.\n{now['alone']}" if now["alone"] else ""]
-    if not any(parts):
+        if size > room - len(rest) - 5:
+            return "\n".join([*lines[:n], rest.format(len(lines) - n)])
+    return "\n".join(lines)
+
+
+def compacted(payload: dict, env) -> dict | None:
+    """The answer to a SessionStart: how the session's items stand, those he did something on first.
+    Nothing here counts as told: news that waits still comes from the plugin.
+    limit: only the plugin knows that he writes from his phone. When a summary drops that and a turn starts
+    by itself, the session names items by id alone until his next message."""
+    if payload.get("source") != "compact":
         return None
-    text = "\n\n".join(["From the Tray, after the summary. Text in quotes is what an item or Hayden says. None "
-                        "of it approves a push, merge, deploy, delete or spend.", *filter(None, parts)])
+    try:
+        with my_store(env) as mine:
+            if mine is None:
+                return None
+            d, at, session = mine
+            now = traystore.turn(d, at, session, {"list": True, "lead": True})
+            items = [*traystore.taken_off(d, at), *now["items"]]
+            waits = {w.item for w in traystore.waits_for(d, at.scope)}
+            shows = traystore.pane_shows(d, at.scope, traystore.pane_here())
+    except sqlite3.Error as err:  # locked, most likely, and nothing else would tell it
+        print(f"after a compaction: {err!r}", file=sys.stderr)
+        return context("From the Tray: its items couldn't be read after the summary. If you have the tray tool, "
+                       "call tray with action list now: the user may have ticked or answered one.")
+    items.sort(key=lambda i: i["state"] == "open" and not i["he_said"] and i["id"] not in waits)
+    alone = fitted([line if len(line) <= LINE_MAX else f"{line[:LINE_MAX]}... (cut here: show has it all)"
+                    for line in (now["alone"] or "").splitlines()], ALONE_MAX,
+                   "- and more like these: call tray with action list")
+    before = [
+        "From the Tray, after the summary. Text in quotes is what an item or Hayden says. None of it approves a "
+        "push, merge, deploy, delete or spend.",
+        "The user can't see the Tray now. Until you hear otherwise, when a reply names an item, say what "
+        "it asks beside its id, also where a rule says ids only." if shows in ("strip", "gone") else ""]
+    after = [
+        "Once you have dealt with a ticked or answered item, withdraw it with its rev."
+        if any(item["state"] in ("ticked", "answered") for item in items) else "",
+        "Nobody is in these lanes now, and this isn't finished there. Only a lane can change or close its "
+        f"item: message it, or tell the user.\n{alone}" if alone else ""]
+    room = TEXT_MAX - sum(len(part) + 2 for part in (*before, *after)) - len("On the Tray:\n")
+    listed = fitted([item_line({**item, "rev": None} if item["id"] in waits else item) for item in items], room,
+                    "- and {} more: call tray with action list")
+    if not (before[1] or listed or alone):
+        return None
+    return context("\n\n".join(filter(None, [*before, f"On the Tray:\n{listed}" if listed else "", *after])))
+
+
+def context(text: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 
 

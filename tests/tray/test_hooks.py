@@ -3,6 +3,7 @@ ends, and what it is told again after a compaction."""
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import unittest
@@ -64,6 +65,16 @@ class Replies(test_store.Store):
                           "In a new tab, run `apply.py`.", "Run `apply.py` in tab 3."):
                 with self.subTest(entry=entry):
                     self.assertJudged(f"Waiting on you:\n- {entry}", unfiled=[entry])
+
+    def test_its_own_tab_and_a_shell_are_not_a_different_lane(self):
+        for lane, name in (("x", "x"), ("main", "lead"), ("main", "main")):
+            for entry in (f"Run 012.sql in tab 14 ({name})", f"**{name} (tab 14):** run 012.sql",
+                          f"Tab 14 (`{name}`): run 012.sql", "Run the migration in tab 4 (zsh)."):
+                with self.subTest(lane=lane, entry=entry):
+                    self.assertJudged(f"Waiting on you:\n- {entry}", lane=lane, unfiled=[entry])
+        self.assertJudged("Waiting on you:\n- Tab 14 (x-2): pick the fix.")
+        with mock.patch.object(trayhooks, "other_lanes", lambda at: []):
+            self.assertJudged("Waiting on you:\n- (5 min) run apply.py", unfiled=["(5 min) run apply.py"])
 
     def test_a_question_the_reply_asks_is_left_alone(self):
         for entry in ("Should I plan for a font without icons?", "Which of the two names do you want?",
@@ -173,6 +184,7 @@ class Replies(test_store.Store):
                       "Tell me whether the page looks OK to you.",
                       "Run setup.sh and say ok when it finishes.",
                       "Tell me which port can I use.",
+                      "Run `012.sql` on prod. Should I keep the old table after?",
                       "Try it and tell me if it attaches. If it does, do you want the one-key version?",
                       "Run the installer and say yes to its first prompt.",
                       "Open the page and tell me yes or no: does the chart show?"):
@@ -341,12 +353,51 @@ class AfterACompaction(test_store.Store):
         self.clock += traystore.LEASE + 1
         self.assertIn('"THEIRS": Hayden ticked', self.told())
 
-    def test_a_list_too_long_for_one_text(self):
-        for n in range(4):
+    def hears(self, item, what, text=None):
+        self.him(what, item, *([text] if text else []))
+        seqs = self.pending(session=self.ME)["seqs"]
+        self.op("confirm", session=self.ME, seqs=seqs)
+        return seqs
+
+    def test_all_of_it_fits_what_claude_code_shows_of_a_hook(self):
+        """Past 10,000 characters Claude gets the first 2,000 and a path. What he did comes first."""
+        for n in range(150):
             self.add(f"{n} " + "x" * 100)
-        with mock.patch.object(trayhooks, "LIST_MAX", 300):
-            told = self.told()
-        self.assertIn("- and 2 more: call tray with action list", told)
+        long, ticked = self.add("LONG"), self.add("TICKED")
+        self.hears(long, "note", "n" * 1900)
+        self.hears(long, "answer", "\u2028" * 1900)
+        self.hears(ticked, "tick")
+        told = self.told()
+        self.assertLess(len(told), trayhooks.TEXT_MAX + 1)
+        self.assertLess(told.index('"LONG", more than fits here: call tray with action show'), told.index('"0 x'))
+        self.assertLess(told.index('"TICKED"'), told.index('"0 x'))
+        self.assertRegex(told, r"- and [0-9]+ more: call tray with action list")
+
+    def test_the_lanes_with_nobody_there_fit_too(self):
+        self.lane = "main"
+        self.op("turn", "main", session=self.ME)
+        self.shows("open")
+        for n in range(8):
+            self.him("note", self.file(f"THEIRS {n}", lane="y"), "n" * 1900)
+        self.parked.add(f"{test_store.ONE}/y")
+        self.clock += traystore.LEASE + 1
+        told = self.told()
+        self.assertLess(len(told), trayhooks.TEXT_MAX + 1)
+        self.assertIn("Nobody is in these lanes", told)
+        self.assertIn("- and more like these", told)
+
+    def test_one_he_took_off_is_told_until_a_turn_has_ended_on_it(self):
+        item = self.add("Run it")
+        seqs = self.hears(item, "remove")
+        self.assertIn(f'- T{item} (x, step, taken off the Tray by the user) "Run it"', self.told())
+        self.op("finished", session=self.ME, seqs=seqs)
+        self.assertEqual(self.told(), "")
+
+    def test_a_store_that_is_locked_is_said(self):
+        self.add("Run it")
+        with mock.patch.object(traystore, "connect", side_effect=sqlite3.OperationalError("locked")):
+            self.assertIn("call tray with action list", self.told())
+            self.assertEqual(self.told(source="startup"), "")
 
     def test_only_this_session_and_only_after_a_compaction(self):
         self.add("Run it")

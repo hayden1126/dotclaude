@@ -656,11 +656,22 @@ def in_short(said: list[str]) -> list[str]:
 def open_items(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
     """The lane's open items; the lead's are all of its repo's, unless own. His words in short."""
     whole_repo = at.is_lead and not own
+    return in_a_list(d, "state<>'closed' and (item.scope=? or ? and item.scope like ?) "
+                        "order by item.scope<>?, item.scope, id",
+                     at.scope, whole_repo, f"{at.key}/%", at.scope)
+
+
+def taken_off(d: sqlite3.Connection, at: At) -> list[dict]:
+    """The lane's own items that he took off the Tray, until a turn has ended on that."""
+    return in_a_list(d, "state='closed' and reason=? and item.scope=? and "
+                        "done<(select max(seq) from event where event.item=id) order by id",
+                     NOT_FOR_THE_TRAY, at.scope)
+
+
+def in_a_list(d: sqlite3.Connection, where: str, *args) -> list[dict]:
     rows = d.execute("select id, item.scope, kind, title, state, rev, answer, words, need as waits "
-                     "from item join follow on item=id and follow.scope=item.scope "
-                     "where state<>'closed' and (item.scope=? or ? and item.scope like ?) "
-                     "order by item.scope<>?, item.scope, id",
-                     (at.scope, whole_repo, f"{at.key}/%", at.scope)).fetchall()
+                     f"from item join follow on item=id and follow.scope=item.scope where {where}",
+                     args).fetchall()
     return [{**dict(row), "scope": lane_name(row["scope"]), "waits": bool(row["waits"]),
              "answer": row["answer"] and in_short([row["answer"]])[0],
              "he_said": in_short(his_words(d, row["id"], row["words"]))}

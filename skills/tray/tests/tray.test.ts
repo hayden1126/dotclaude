@@ -41,7 +41,10 @@ function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store =
     const exits = (exitCode: number, stdout = '') => ({ value: { exitCode, stdout, stderr: '',
       isStdoutTruncated: false, isStderrTruncated: false } })
     const ok = (o: object) => exits(0, JSON.stringify(o))
-    if (e.argv[1] === 'who') return ok(who)
+    if (e.argv[1] === 'who') {
+      const at = typeof who === 'function' ? (who as any)() : who
+      return at ? ok(at) : { deny: 'timed out' }
+    }
     if (e.argv[1] === 'open') {
       seen.opened++
       const code = await open()
@@ -134,6 +137,23 @@ test('loaded again in a running session: a call that comes before its start wait
   const early = useTool($, { action: 'list' })
   await start($)
   expect(await early).toEqual({ result: '{"items":[]}' })
+})
+
+test('a start that fails once is tried again', async ($, on) => {
+  let asked = 0
+  const seen = engine(on, { who: () => asked++ ? { on: true, at: 'AT' } : null, store: { list: { items: [] } } })
+  const early = useTool($, { action: 'list' })
+  await start($)
+  expect(seen.tools.length).toBe(1)
+  expect(await early).toEqual({ result: '{"items":[]}' })
+})
+
+test('one that fails twice: the tool says that the Tray is not working', async ($, on) => {
+  const seen = engine(on, { who: () => null })
+  const early = useTool($, { action: 'list' })
+  await start($)
+  expect(seen.tools).toEqual([])
+  expect((await early).deny).toMatch(/not working/)
 })
 
 test('the tool refuses what is not Claude\'s to do, and never forwards a made-up field', async ($, on) => {

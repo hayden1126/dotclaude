@@ -50,6 +50,7 @@ async function useTool($: EngineInterface, e: Record<string, unknown>) {
 
 export const register: Register = on => {
   let hasStarted = false  // a second session.start in one process hooks nothing twice
+  let hasFailed = false
   let settle = () => {}
   const settled = new Promise<void>(done => { settle = done })
 
@@ -58,18 +59,21 @@ export const register: Register = on => {
   // through asks him for a permission.
   on('tool.call', { tool: 'mcp__tray__tray' }, async ($, e) => {
     await settled
-    return await useTool($, e) as any
+    return (hasFailed ? { deny: words.DOWN } : await useTool($, e)) as any
   })
 
   on('session.start', async ($, e, next) => {
     if (hasStarted || !e.isInteractive) return next(e)
     hasStarted = true
+    // Asked twice: an install loads every session's plugin at once, and one that fails has no Tray until
+    // the session starts again.
     try {
       const env = await $.process.hookEnv()
-      const at = env.CLAUDE_CODE_SESSION_ATTENDED === '1' ? await whereAmI($) : null
+      const at = env.CLAUDE_CODE_SESSION_ATTENDED === '1' ? await whereAmI($).catch(() => whereAmI($)) : null
       if (!at) return next(e)
       await start($, at, env.CLAUDE_PID ?? '0')
     } catch (err) {  // no tool, so what waits is listed in the reply
+      hasFailed = true
       debug($, 'start', err)
       return next(e)
     } finally {

@@ -711,7 +711,7 @@ def compacted(world, check):
     now = s.requests[-1].text
     check("control: the conversation before it is gone", "OK-hello" not in now, now[-600:])
     check("after /compact the open items are listed again",
-          OPEN in now and "KEEP-THIS" in now, now[-600:])
+          "On the Tray:" in now and "KEEP-THIS" in now, now[-600:])
     check("the tick it hadn't dealt with too", re.search(r'ticked, rev 2\) "HEARD-EARLY"', now), now[-600:])
 
 
