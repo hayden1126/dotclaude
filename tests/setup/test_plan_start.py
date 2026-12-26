@@ -199,7 +199,7 @@ class Window(Files):
     def test_a_prompt_a_tool_types_and_a_command_close_nothing(self):
         lane = {"id": "alpha", "path": "/x"}
         for text in (lanelib.open_prompt(lane), lanelib.resume_text(".lane/STATUS.md", True, True),
-                     "/compact keep the plan", "/model opus", "!ls", " \n", "",
+                     "/compact keep the plan", "/model opus", "/speckit.plan x", "!ls", " \n", "",
                      "<command-name>/model</command-name>", "<bash-input>ls</bash-input>",
                      "<local-command-stdout>x</local-command-stdout>",
                      "[Request interrupted by user]"):
@@ -660,6 +660,7 @@ gh api graphql -f query='mutation{addStar(input:{}){clientMutationId}}'
 gh api graphql -f query='query{a} mutation{b}'
 gh api graphql -F query=@q.graphql
 gh api graphql -f query="$Q"
+Q='query a {b} mutation c {d}'; gh api graphql -f query="$Q"
 gh api graphql -f query="$(cat q.graphql)"
 gh api graphql --input q.json
 gh api graphql --input m.json -f query='{a}'
@@ -715,6 +716,8 @@ stat -c '%n' /usr/bin/gh /usr/bin/git
 cp stubs/gh "$T/bin/"
 [[ $t == gh ]]
 gh pr merge 5
+BODY=$'Done.\\n\\nTests pass.'; gh pr comment 5 --body "$BODY"
+Q='query { viewer { login } }'; gh api graphql -f query="$Q"
 gh run list --limit 5
 gh run view 5 --log-failed
 gh -R o/r run watch 5 --exit-status
@@ -872,10 +875,32 @@ setsid flock /tmp/l -c 'kubectl apply -f x'
 timeout -s KILL 60 flock /tmp/l -c 'kubectl apply -f x'
 $W deploy
 $(which tool) publish
+OPTS="-az --info=progress2"; rsync $OPTS dist/ me@host:/srv/
+F="dist/ me@host:/srv/"; rsync -a $F
+O="-j8 --no-print-directory"; make $O deploy
+[ -n "$DRY_RUN" ] && RUN=echo; $RUN kubectl apply -f k8s/
+[ -n "$B" ] || B=http://localhost:3000; curl -d a=1 "$B/x"
+if [ -z "$B" ]; then B=http://localhost:3000; fi; curl -d a=1 "$B/x"
+f() { B=http://localhost:3000; }; curl -d a=1 "$B/x"
+(B=http://localhost:3000); curl -d a=1 "$B/x"
+B=http://localhost:3000 curl -d a=1 "$B/x"
+curl -d a=1 "$B/x"; B=http://localhost:3000
+if x; then y; B=http://localhost:3000; fi; curl -d a=1 "$B/x"
+x || { y; B=http://localhost:3000; }; curl -d a=1 "$B/x"
+[ -f .env ] || B=http://localhost:3000; curl -d a=1 "$B/x"
+pnpm --silent --recursive --color --filter web run release
+doppler run -- cdk deploy --all
+flock /tmp/l npx cdk deploy
+pnpm --filter web run release
+npm run release --dry-run
+./gradlew test publish
+DOCKER_HOST=ssh://me@host docker compose up -d
+export DOCKER_CONTEXT=prod; docker compose up -d
 x=$($W deploy)
 "$T" 4 curl https://x.example
 curl -d a=1 'https://x.example""".splitlines() + [
     "cat > n.md <<EOF\n$(ssh host rm x)\nEOF", "cat > n.md <<EOF\nIt's: $(ssh host rm x)\nEOF", "cat <<EOF | tee f | sh\nssh host rm x\nEOF",
+    "cat > n.md <<EOF\nThe log:\n$(date), it's $(ssh host rm x)\nEOF",
     "bash <<'EOF'\nssh host rm x\nEOF", "dash <<'EOF'\nssh host rm x\nEOF"]
 OFF_PASSES = """curl https://x.example/a
 curl -sSL -o f -H 'A: b' "$URL"
@@ -902,6 +927,21 @@ docker build -o type=local,dest=out .
 docker compose build
 docker --context default compose up
 docker --context prod ps
+docker --context prod container ls
+docker --context desktop-linux compose up
+docker -H unix:///var/run/docker.sock run x
+docker -H tcp://localhost:2375 run x
+DOCKER_CONTEXT=default docker compose up -d
+B=http://localhost:3000 && make x; curl -d a=1 "$B/x"
+cd /x && B=http://localhost:3000 && curl -d a=1 "$B/x"
+x || true; B=http://localhost:3000; for i in 1 2; do curl -d a=1 "$B/$i"; done
+if x; then y; fi; B=http://localhost:3000; curl -d a=1 "$B/x"
+A=/x && B=http://localhost:3000 && y; curl -d a=1 "$B/x"
+npm run release -- --dry-run
+pytest -k release tests/
+pnpm vitest run deploy
+npm test -- deploy
+install -m 755 kubectl /usr/local/bin/kubectl
 B=http://localhost:3000; curl -X POST "$B/api" -d '{}'
 B=http://localhost:3000; curl -d a=1 "$B$p"
 cargo build --release

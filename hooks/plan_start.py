@@ -59,7 +59,8 @@ the raw text):
   - for a call with the sandbox off or with extra hosts, since the sandbox stops the others: ssh,
     sftp, and scp or rsync with a remote side; the tools in TOOLS and gcloud, but for what passes
     there; a push by docker or podman, or a write to another machine's; a make target named for a
-    deploy, a release or a publish; and any other program told to do one of those (SHIPS);
+    deploy, a release or a publish; and any other program told to do one of those by one of its
+    first four words that are no options (told);
   - any of these behind a program that isn't known to take its words as text (TEXT): `flock f curl`;
   - a command that can't be parsed and names one of these;
   - each connector tool that connector_reads doesn't pass, a read's name given a statement that
@@ -74,12 +75,13 @@ reads.
 
 Accepted limits: a program that a variable or a substitution names (`$W`, `$(which curl)`) passes,
 unless another word of that command is a tool above or a verb in WRITING (`$W deploy`), since asking
-on every variable would ask too often. One that the command sets once itself is filled in. Neither
-are these seen: a tool in neither table whose verb is another (`helm upgrade`), a GET that acts (a
-webhook), an option in a variable, a function around curl, a substitution in arithmetic, a script
-file, an alias, a function, a language's own HTTP client, a query that calls a function that writes,
-a browser tool that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't
-true (the hook sees that a reviewer ran, not what it said).
+on every variable would ask too often. One that the command sets once itself is filled in: its value
+can add an ask, and drops one only when the command is certain to have set it. Neither are these
+seen: a tool in neither table whose verb is another (`helm upgrade`), a GET that acts (a webhook),
+an option in a variable, a function around curl, a substitution in arithmetic, a script file, an
+alias, a function, a language's own HTTP client, a query that calls a function that writes, a
+browser tool that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't true
+(the hook sees that a reviewer ran, not what it said).
 
 tests/setup/test_plan_start.py holds the cases.
 """
@@ -89,6 +91,7 @@ import fnmatch
 import functools
 import importlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -195,7 +198,7 @@ MARKS = (b'"human"', b'"tool_result"', b'"tool_use"', b'"handback"', b'"task-not
 NOTICE = re.compile(r"\s*<task-notification>(.*?)(?:<summary>|\Z)", re.S)
 # How the rows of a slash or `!` command and of an interruption begin.
 COMMANDS = ("!", "<command-", "<bash-", "<local-command-", "[Request interrupted")
-SLASH = re.compile(r"/[A-Za-z][\w:-]*(?:\s|$)")  # `/tmp/x.png is wrong` is a prompt
+SLASH = re.compile(r"/[A-Za-z][\w:.-]*(?:\s|$)")  # `/tmp/x.png is wrong` is a prompt
 
 
 class Unread(Exception):
@@ -579,16 +582,21 @@ ALIASES = {"tofu": "terraform", "terragrunt": "terraform", "gmake": "make", "aws
 DOCKER_PUSH = """push, image push, manifest push, compose push, build: --push, buildx build: --push
     buildx bake: --push, compose build: --push"""
 DOCKER_OUTPUT = re.compile(r"\b(?:type=registry|push=true)\b")  # build's --output, bake's --set
-DOCKER_READS = {"ps", "logs", "images", "inspect", "info", "version", "stats", "top", "events"}
+DOCKER_READS = {"ps", "logs", "images", "inspect", "info", "version", "stats", "top", "events",
+                "ls", "list"}
+DOCKER_HERE = {"", "default", "desktop-linux", "rootless", "colima", "orbstack"}  # contexts
+DOCKER_ENV = {"DOCKER_HOST": "--host", "DOCKER_CONTEXT": "--context"}
 MAKE_TARGET = re.compile(r"deploy|release|publish|(?:^|[-_.])(?:push|apply)$", re.I)
 SENDERS = {"curl", "wget", "ssh", "scp", "sftp", "rsync", "docker", "make"}
 GATED = SENDERS | set(TOOLS) | set(ALIASES) | {"gcloud"}
-# A word beside a program named by a variable that says the call writes.
 GH_COMMANDS = {"alias", "api", "attestation", "auth", "cache", "codespace", "extension", "gist",
                "gpg-key", "issue", "label", "org", "pr", "project", "release", "repo", "ruleset",
                "run", "secret", "ssh-key", "variable", "workflow"}
 INSTALLS = {"add", "install", "i", "ci", "uninstall", "remove", "use"}
 SHIPS = {"deploy", "destroy", "publish", "release"}  # what a program in no table may be told to do
+TESTS = {"pytest", "vitest", "jest", "mocha", "playwright", "rspec", "ctest"}
+TESTERS = {"npm", "pnpm", "yarn", "bun", "cargo", "go", "deno", "dotnet"}  # `test` runs their tests
+# A word beside a program named by a variable that says the call writes.
 WRITING = {"apply", "delete", "deploy", "destroy", "patch", "publish", "push", "release", "remove",
            "up", "upload"}
 # gh's own commands that pass, beside `gh api` and the two that other rules cover, `pr` and
@@ -605,6 +613,7 @@ NAMES = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(GATED, key=len, reverse=Tr
                    + r")(?![\w-])")
 FETCHERS = re.compile(r"(?<![\w-])(?:curl|wget)(?![\w-])")
 CMD_MAX = 64 << 10
+DOC_STARTS = 20  # substitutions of one heredoc read on their own
 NEST_MAX = 4  # shells within shells read; deeper counts as unparsable
 READ_METHODS = {"GET", "HEAD", "OPTIONS"}
 MORE = "%STDIN%"  # the words xargs adds, which can't be read
@@ -780,7 +789,9 @@ def docker(args):
         return "a container registry"
     given, words = options(args, "Hcl", {"--host", "--context", "--config", "--log-level"},
                            stop=True)
-    far = {"-H", "--host", "-c", "--context"} & {n for n, v in given if v != "default"}
+    far = any(v not in DOCKER_HERE if n in ("-c", "--context") else
+              not re.match(r"(?:unix|npipe|fd)://|$", v) and away(v)
+              for n, v in given if n in ("-c", "--context", "-H", "--host"))
     return "another machine's Docker" if far and not DOCKER_READS & set(words[:2]) else None
 
 
@@ -851,7 +862,7 @@ TEXT = {"echo", "printf", "cat", "ls", "man", "tldr", "which", "whereis", "type"
         "pgrep", "pkill", "killall", "cd", "export", "set", "read", "for", "case", "grep", "egrep",
         "fgrep", "rg", "sed", "awk", "jq", "stat", "file", "cp", "mv", "ln", "rm", "mkdir", "touch",
         "chmod", "chown", "diff", "cmp", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "tee",
-        "readlink", "realpath", "basename", "dirname", "du", "tar", "ps", "[["}
+        "readlink", "realpath", "basename", "dirname", "du", "tar", "ps", "[[", "install"}
 # Programs that also run a command given as one quoted word: `watch 'curl ...'`.
 QUOTED = {"watch", "flock", "parallel", "script", "su", "runuser", "tmux", "screen", "entr",
           "hyperfine", "strace", "unbuffer", "trap", "doppler", "mise", "env -S"}
@@ -870,6 +881,23 @@ def nested(name, args):
     args = [a for a in args if not a.startswith("+")]  # `bash +x -c`
     given, words = options(args, "oO", {"--rcfile", "--init-file"}, stop=True)
     return (words[:1] if "-c" in {n for n, _ in given} else []), []
+
+
+def told(name, args):
+    """The word of SHIPS that tells a program, or one that it launches, to ship something, or
+    None. It is looked for among the first words that are no options, and not after a test runner,
+    for which it is a test's name. outward_guard judges its own tools."""
+    og = outward()
+    if name in og.TOOLS:
+        return None
+    words = [a for a in args if not a.startswith("-")][:4]
+    at = next((i for i, w in enumerate(words) if w in SHIPS), None)
+    if at is None or TESTS & {name, *map(og.program, words[:at])} \
+            or name in TESTERS and "test" in words[:at]:
+        return None
+    if name == "npm" and words[0] in ("run", "run-script"):  # npm keeps `--dry-run` for itself
+        args = args[args.index("--"):] if "--" in args else []
+    return None if og.quiet(name, args) else words[at]
 
 
 def call_writes(name, args, outside, cwd, depth):
@@ -914,9 +942,8 @@ def call_writes(name, args, outside, cwd, depth):
              or og.program(a) == "gh" and GH_COMMANDS & set(args[i:])) if depth <= NEST_MAX else ()
     if place := next(filter(None, found), None):
         return place
-    known = name in og.TOOLS or og.quiet(name, args)  # outward_guard judges its own; a dry run
-    if outside and not known and (told := next((a for a in args[:3] if a in SHIPS), None)):
-        return f"wherever `{told}` sends it"
+    if outside and (word := told(name, args)):
+        return f"wherever `{word}` sends it"
     scripts = (re.sub(r"^--?[\w-]+=", "", a) for a in args if re.search(r"\s", a)) \
         if name in QUOTED else ()
     return next(filter(None, (script_writes(s, outside, cwd, depth + 1) for s in scripts)), None)
@@ -967,31 +994,67 @@ def named_words(command):
 
 
 def literals(command):
-    """{variable: its value} for each one the command sets exactly once, in plain sight."""
+    """{variable: its value} for each one the command sets exactly once, in plain sight and for the
+    commands after it (`A=1 cmd` sets it for cmd alone). A value in $'...' can't be read."""
     bw, found = reader(), {}
     for words in bw.segments(command):
-        for w in words[words[:1] == ["export"]:]:
-            if not (m := bw.ASSIGN.match(w)):
-                break
-            found[m[1]] = w[len(m[1]) + 1:]
+        pairs = [bw.ASSIGN.match(w) for w in words[words[:1] == ["export"]:]]
+        if all(pairs):
+            found.update({m[1]: m[2] for m in pairs if bw.ANSI not in m[2]})
     sets = collections.Counter(re.findall(r"(?<![\w-])([A-Za-z_]\w*)\+?=", command))
     for line in re.findall(r"\b(?:read|for)\b([^\n;]*)", command):
         sets.update(re.findall(r"\w+", line))
     return {k: v for k, v in found.items() if sets[k] == 1}
 
 
-def filled(name, args, known):
-    """(name, args) with the known variables filled in, and the words of one that names the program
-    split, as bash splits them: `SSH="ssh me@host"; $SSH ls`."""
+BLOCKS = (("then", "fi"), ("do", "done"), ("case", "esac"))
+
+
+def certain(command, var):
+    """Whether var, one of literals', is set whenever a command that uses it runs: not in a block, a
+    function or a subshell, not after `||`, and after `a &&` only for the rest of that chain, unless
+    a is an assignment too. Read from the text, where what looks like one of these counts."""
+    at = re.search(rf"(?<![\w-]){var}=", command).start()
+    before, after = command[:at], command[at:]
+    count = collections.Counter(re.findall(r"\w+|(?<!\$)[({]", before))
+    uses = [m.start() for m in re.finditer(rf"\$\{{?{var}\b", command)]
+    chain = re.sub(r"^(?:\s*(?:export\s+)?\w+=[^\s(`&|]*\s*&&)*", "",
+                   re.split(r"[;\n]", before)[-1])
+    return not (any(count[a] > count[b] for a, b in BLOCKS) or count["("] or count["{"]
+                or uses and uses[0] < at or "||" in chain
+                or "&&" in chain and re.search(r"[;\n]|\|\|", after[:uses[-1] - at if uses else 0]))
+
+
+def readings(name, args, known):
+    """(name, args, the variables filled in) for each way to read one call: with the known ones
+    filled in, a value of several words as one word and as its words, since the parser doesn't say
+    which was in quotes. The words of a program's name are always split, as bash splits them:
+    `SSH="ssh me@host"; $SSH ls`."""
+    used = set()
+
+    def value(m):
+        used.update({m[1] or m[2]} & set(known))
+        return known.get(m[1] or m[2], m[0])
+
     def fill(word):
         for _ in range(4):  # one value may hold another
-            word = re.sub(r"\$(?:\{(\w+)\}|(\w+))",
-                          lambda m: known.get(m[1] or m[2], m[0]), word)
+            word = re.sub(r"\$(?:\{(\w+)\}|(\w+))", value, word)
         return word
-    if "$" not in name:
-        return name, list(map(fill, args))
-    first, *more = fill(name).split() or [name]
-    return os.path.basename(first), more + list(map(fill, args))
+    first, *more = (fill(name).split() if "$" in name else []) or [name]
+    if more or first != name:
+        first = os.path.basename(first)
+    whole = list(map(fill, args))
+    split = [w for a, b in zip(args, whole) for w in (b.split() if a != b else [b])]
+    return [(first, [*more, *a], used) for a in ([whole] if split == whole else [whole, split])]
+
+
+def docker_env(command):
+    """The options that say what the command's own DOCKER_HOST and DOCKER_CONTEXT do."""
+    bw = reader()
+    heads = (itertools.takewhile(lambda w: bw.ASSIGN.match(w) or w in ("export", "env", "sudo"),
+                                 words) for words in bw.segments(command))
+    pairs = (w.partition("=") for words in heads for w in words)
+    return [f"{DOCKER_ENV[k]}={v}" for k, _, v in pairs if k in DOCKER_ENV]
 
 
 def script_writes(command, outside, cwd, depth=0):
@@ -1011,17 +1074,29 @@ def script_writes(command, outside, cwd, depth=0):
             fed += docs
         elif docs and re.search(r"<<-?\s*[\w.]", command):  # the shell fills in this text's $(...)
             for text in docs:
-                # Prose with an apostrophe hides what follows it, so each line is read alone too.
-                for part in {text, *(n for n in text.splitlines() if "$(" in n and "'" in n)}:
-                    for start in {0, part.find("$(") if part != text else 0}:
-                        with contextlib.suppress(ValueError):
-                            bw.prepass(part[start:], inner)
-            fed += inner
+                # An apostrophe in the prose hides what follows it, so each $( is read alone too.
+                starts = [m.start() for m in re.finditer(r"\$\(", text)] if "'" in text else []
+                for start in (0, *starts[:DOC_STARTS]):
+                    with contextlib.suppress(ValueError):
+                        bw.prepass(text[start:], inner)
+            fed += dict.fromkeys(inner)
     except (ValueError, RecursionError):
         return "a place that can't be read (the command can't be parsed)" \
             if named(command, outside) else None
-    hits = [call_writes(*filled(name, args, known), outside, cwd, depth)
-            for name, args, *_ in found]
+
+    def judged(name, args):
+        """A variable's value adds a reading. It replaces the plain one, which can't tell where the
+        variable leads, only when the value is certain."""
+        used = set()
+        for first, words, used in readings(name, args, known) if known else ():
+            if place := call_writes(first, words, outside, cwd, depth):
+                return place
+        place = call_writes(name, args, outside, cwd, depth)
+        return None if place and used and all(certain(command, v) for v in used) else place
+
+    far = docker_env(command) if outside and "DOCKER_" in command else []
+    hits = [judged(name, far + args if og.program(name) in ("docker", "podman", "docker-compose")
+                   else args) for name, args, *_ in found]
     hits += [script_writes(body, outside, cwd, depth + 1) for body in fed]
     return next(filter(None, hits), None)
 

@@ -188,6 +188,7 @@ class LastTurn(unittest.TestCase):
                 ("a prompt that opens with a path",
                  [start, typed_mid_turn(20, "/tmp/x.png is wrong")], False),
                 ("a slash command mid-turn", [start, typed_mid_turn(20, "/cost")], True),
+                ("one with a dot", [start, typed_mid_turn(20, "/speckit.plan x")], True),
                 ("he refused a call", [start, at(refused, 20)], True),
                 # File order, not stamps: the wall clock steps.
                 ("a start stamped early", [at(typed, 20), start], True)):
