@@ -567,6 +567,16 @@ class Shim(LanesRepo):
         self.assertEqual(out["decision"], "block")
         self.assertTrue(out["reason"].startswith(sc.MARKER))
 
+    def test_the_reason_names_the_tray_only_where_it_is_on(self):
+        off = self.fire(self.lane_path("alpha"))["reason"]
+        self.assertNotIn("tray", off.lower())
+        shutil.rmtree(os.path.join(self.env["XDG_STATE_HOME"], "dotclaude", "stop-check"))
+        self.lane("init", "--tray")
+        on = self.fire(self.lane_path("alpha"))["reason"]
+        self.assertIn("Where you have the `tray` tool", on)
+        self.assertIn("`Waiting on you: T7`", on)
+        self.assertEqual(on.replace(sc.TRAY, ""), off)
+
     def test_the_main_checkout_and_a_plain_dir_never_block(self):
         for cwd in (self.main, self.tmp):
             with self.subTest(cwd=cwd):

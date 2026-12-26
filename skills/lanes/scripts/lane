@@ -2604,9 +2604,10 @@ def stalled_why(repo: Repo, lane: dict, base: str, ref: str, branch: str, prs,
     idle, each whose last Stop the stop-check hook found with nothing to wait on (its record's
     why is "block": no Waiting on you or `Waiting on <who>:` line, no waited-on task, no message
     to the lead or a lane, no pass, not Hayden's own turn); a Next item (lanelib.first_item: a
-    `Keep open:` line is no step); an empty Asks for Hayden; and not only waiting its merge turn
-    (waiting_turn), which `park me` answers instead. Anything unknown (no hook record, gh down)
-    is not stalled. gone: parked or stale."""
+    `Keep open:` line is no step); an empty Asks for Hayden; no open item on the Tray that the lane
+    stops for; and not only waiting its merge turn (waiting_turn), which `park me` answers instead.
+    Anything unknown (no hook record, gh down, a Tray that won't read) is not stalled. gone: parked
+    or stale."""
     if gone or not here or any(status_of(s) != "idle" for s in here):
         return None
     if any((lanelib.stop_check(s.get("sessionId")) or {}).get("why") != "block" for s in here):
@@ -2614,6 +2615,9 @@ def stalled_why(repo: Repo, lane: dict, base: str, ref: str, branch: str, prs,
     text, _ = record_text(repo, lane)
     item = lanelib.first_item(lanelib.next_block(text or ""))
     if not item or lanelib.section(text, "Asks for Hayden", "Asks"):
+        return None
+    asks = tray_asks(repo)
+    if asks is None or any(ask["waits"] for ask in asks.get(lane["id"], [])):
         return None
     if waiting_turn(repo, base, ref, branch, prs) is not False:
         return None
@@ -3153,20 +3157,68 @@ def chat_asks(lane: dict, files: list[dict]) -> tuple[str | None, list[str]]:
                      if isinstance(w, str)] if isinstance(waits, list) else []
 
 
+def has_tray(repo: Repo) -> bool:
+    """Whether the repo has the Tray on. A config that won't read is off, as it is for its store."""
+    try:
+        return repo.config().get("tray") is True
+    except (OSError, ValueError):
+        return False
+
+
+def tray_asks(repo: Repo) -> dict[str, list[dict]] | None:
+    """What waits on Hayden on the Tray (skills/tray), by lane id and `lead`: the open items he can
+    do something about, so no notes and none he has ticked or answered. {} where the Tray is off, and
+    None, with a warning, when the store can't be read. Works sandboxed (connect_to_read)."""
+    if not has_tray(repo):
+        return {}
+    asks = {}
+    try:
+        store = tray_store()
+        if os.path.exists(path := store.store_path()):
+            at = store.At(store.lead_scope(repo.key), repo.config_path, repo.common_dir)
+            with contextlib.closing(store.connect_to_read(path)) as d:
+                for item in store.open_items(d, at, own=False) if store.version(d) else []:
+                    if item["state"] == "open" and item["kind"] != "note":
+                        asks.setdefault(item["scope"], []).append(item)
+    except Exception as e:  # a locked store, one a newer dotclaude wrote
+        warn(shown(f"couldn't read the Tray ({type(e).__name__}: {e})"))
+        return None
+    return asks
+
+
+ONLY_IDS = re.compile(r"[\W_]*T[0-9]+(?:(?:[\W_]|\band\b)+T[0-9]+)*[\W_]*")  # "T7, T9 and T12"
+
+
 def cmd_asks(args) -> None:
     repo = lanes_repo()
     found = False
     files = lanelib.session_files()
+    tray = tray_asks(repo)
+    is_listed = has_tray(repo) and tray is not None
+
+    def say_tray(owner: str) -> None:
+        nonlocal found
+        for item in (tray or {}).pop(owner, []):
+            found = True
+            stops = ", the lane stops for it" if item["waits"] and owner != "lead" else ""
+            say(shown(f"{owner}: - T{item['id']} {item['title']} "
+                      f"(on the Tray, {item['kind']}{stops})"))
+
     for lane in repo.lanes():
         text, _ = record_text(repo, lane)
         body = lanelib.section(text or "", "Asks for Hayden", "Asks")
         for line in (body or "").splitlines():
             found = True
             say(f"{lane['id']}: {line.strip()}")
+        say_tray(lane["id"])
         sid, items = chat_asks(lane, files)
         for item in items:
+            if is_listed and ONLY_IDS.fullmatch(item):
+                continue  # the lines above say what those ask
             found = True
             say(shown(f"{lane['id']}: - {item} (chat, session {sid})"))
+    for owner in list(tray or ()):  # the lead's, and a lane's whose record won't read
+        say_tray(owner)
     if not found:
         say("no open asks")
 
@@ -7744,13 +7796,18 @@ def close_lane(args) -> None:
     orphaned_rules(args.id, path)
 
 
-def tray_hand_over(repo: Repo, lane_id: str) -> int:
-    """Move what the Tray's store holds for lane_id to the lead (traystore.hand_over). Returns how
-    many open items moved: 0, with nothing written, when there is no store. Imported here, since
-    a store that fails to load must fail only this."""
+def tray_store():
+    """The Tray's store (skills/tray/scripts/traystore.py), imported on first use: one that fails to
+    load must fail only what asks it."""
     if TRAY_SCRIPTS not in sys.path:
         sys.path.insert(0, TRAY_SCRIPTS)
-    return importlib.import_module("traystore").hand_over(repo.key, lane_id)
+    return importlib.import_module("traystore")
+
+
+def tray_hand_over(repo: Repo, lane_id: str) -> int:
+    """Move what the Tray's store holds for lane_id to the lead (traystore.hand_over). Returns how
+    many open items moved: 0, with nothing written, when there is no store."""
+    return tray_store().hand_over(repo.key, lane_id)
 
 
 def tray_to_lead(repo: Repo, lane_id: str, verb: str, abandon: bool) -> None:

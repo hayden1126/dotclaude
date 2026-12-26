@@ -147,7 +147,17 @@ def live_serves(repo: lanelib.Repo, lane: dict, deadline: float) -> str:
     return f" (serves: {'; '.join(parts)})" if parts else ""
 
 
-def lane_context(lane: dict, source: str, where: str, serving: str = "") -> str:
+def tray_is_on(repo: lanelib.Repo) -> bool:
+    """Whether the repo has the Tray on (skills/tray). A config that won't read is off, as it is for
+    the Tray's own store."""
+    try:
+        return repo.config().get("tray") is True
+    except (OSError, ValueError):
+        return False
+
+
+def lane_context(lane: dict, source: str, where: str, serving: str = "",
+                 has_tray: bool = False) -> str:
     claims = ", ".join(lane.get("claims", [])) or "none"
     lines = [
         f"You are lane `{lane['id']}`: {where}, claims {claims}, "
@@ -168,6 +178,11 @@ def lane_context(lane: dict, source: str, where: str, serving: str = "") -> str:
         "mode, and never parks (the lanes skill, Lifecycle step 6). The stop-check hook blocks "
         "a lane turn that ends with none of these once.",
     ]
+    if has_tray:  # "where": a headless session has no such tool
+        lines.append("The Tray is on in this repo. Where you have the `tray` tool, put a step only "
+                     "Hayden can do, or a value you need from him, there and not in a list, and end "
+                     "a turn that stops for it with `Waiting on you: T7, T9`, ids only. Approvals "
+                     "stay in the chat, questions in the dialog.")
     if source == "compact":
         lines.append("Context was just compacted: re-read your record before acting.")
     return "\n".join(lines)
@@ -379,7 +394,8 @@ def main():
             except Exception as e:  # the identity line matters more than the serves
                 log(f"serves skipped {type(e).__name__}: {e}")
                 serving = ""
-            text = lane_context(lane, event.get("source") or "", where, serving)
+            text = lane_context(lane, event.get("source") or "", where, serving,
+                                tray_is_on(repo))
         elif kind == "main" and lanes:
             text = board_line(repo, lanes)
         else:

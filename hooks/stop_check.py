@@ -82,13 +82,17 @@ REASON = (MARKER + " This lane turn ends with nothing to wait on: no Waiting on 
           "- If your record's Next or an approved plan has work left, continue it now.\n"
           "- {ctx}\n"
           "- If you need Hayden, name the decision, put it in your record's Asks for Hayden, "
-          "and end your reply with a Waiting on you list.\n"
+          "and end your reply with a Waiting on you list.{tray}\n"
           "- If the lane is pushed and only waits its merge turn: when your Next names a next "
           "item (more PRs to come), plan that item now (plan mode; the lanes skill, Lifecycle step "
           "6); otherwise send the lead `park me` (to what a bare `lane addr lead` prints).\n"
           "- If you wait on another lane, the lead's reply, a person or a job outside this "
           "session, end with a line `Waiting on <who>: <what>` and stop.\n"
           "- If none applies, say so in one line and stop: this check blocks once per turn.")
+# Said only where the repo has the Tray on (skills/tray). "Where": a headless session has no tool.
+TRAY = (" Where you have the `tray` tool, a step only he can do or a value you need from him goes "
+        "on the Tray instead, marked waits, and your reply ends with `Waiting on you: T7`, ids "
+        "only.")
 CTX_PAST = ("Context is {n}, past the auto-pass soft tier ({soft}): run the pass skill instead "
             "of starting new work.")
 CTX_SOFT = "If context is past the auto-pass soft tier ({soft}), run the pass skill instead."
@@ -130,22 +134,37 @@ def wait_heading() -> re.Pattern:
                       + r"(?:[\W_]*lists?(?=[*_`]*:|[\W_]*$))?[\W_]*(.*)$", re.IGNORECASE)
 
 
+def repo_of(transcript):
+    """The lanelib.Repo the session was launched in, or None. The launch dir is the transcript's
+    first recorded cwd: the payload's cwd follows a Bash `cd`, so a lead that cd'd into a lane
+    would read as that lane."""
+    lanelib = lanes_lib()
+    cwd = lanelib.transcript_cwd(transcript) if isinstance(transcript, str) else None
+    if not isinstance(cwd, str) or not os.path.isdir(cwd):
+        return None
+    return lanelib.resolve(cwd)
+
+
 def lane_of(transcript) -> str | None:
     """The id of the registered lane the session was launched in, else None (any failure
-    included). The launch dir is the transcript's first recorded cwd: the payload's cwd follows
-    a Bash `cd`, so a lead that cd'd into a lane would read as that lane."""
+    included)."""
     try:
-        lanelib = lanes_lib()
-        cwd = lanelib.transcript_cwd(transcript) if isinstance(transcript, str) else None
-        if not isinstance(cwd, str) or not os.path.isdir(cwd):
-            return None
-        repo = lanelib.resolve(cwd)
+        repo = repo_of(transcript)
         if repo is None:
             return None
         kind, lane = repo.identity()
     except Exception:
         return None
     return lane.get("id") if kind == "lane" and isinstance(lane, dict) else None
+
+
+def tray_line(transcript) -> str:
+    """TRAY where the session's repo has the Tray on, else "" (any failure included)."""
+    try:
+        repo = repo_of(transcript)
+        return TRAY if repo is not None and repo.config().get("tray") is True else ""
+    except Exception:
+        return ""
 
 
 def turn(path, prompt_id) -> list | None:
@@ -407,7 +426,8 @@ def explain(payload, lane, rows=None) -> tuple:
         return None, "continued"
     log(f"block {sid} {lane} prompt {prompt_id}")
     transcript = payload.get("transcript_path")
-    return {"decision": "block", "reason": REASON.format(ctx=ctx_line(sid, transcript))}, "block"
+    return {"decision": "block", "reason": REASON.format(ctx=ctx_line(sid, transcript),
+                                                         tray=tray_line(transcript))}, "block"
 
 
 def decide(payload, lane) -> dict | None:
