@@ -597,6 +597,7 @@ class InTmux(unittest.TestCase):
         for dragged, want in ((15, 52), (3, 52)):
             self.tmux("resize-pane", "-t", tray, "-x", str(dragged))
             self.wait(lambda: self.trays() == {tray: dragged}, "not dragged")
+            self.wait(lambda: self.shows() == "strip", "it says he sees more than the count")
             time.sleep(1)
             self.keys(tray, "m")
             self.wait(lambda: self.trays() == {tray: want}, (dragged, want))

@@ -72,7 +72,7 @@ back there. A pane to the right of the Tray, or beyond Claude, keeps its own.
 | `a` | Write: an answer on an item that asks for one, a note on any other. Enter sends, Esc keeps it |
 | `c` | Copy |
 | `x` | Take it off the Tray |
-| `u` | Take back the last tick, answer or removal, or the one selected |
+| `u` | Take back the last tick, answer or removal, then the one before, or the one selected |
 | `h`, `w`, `m` | Recently closed, width, size |
 | Esc | Stops writing, then gives up the selected row, then goes back to Claude |
 
@@ -107,8 +107,8 @@ a path. A file that changed since it was drawn, or less than 0.4 seconds ago, is
 seen the new text.
 
 **When he can't see it,** the plugin tells the session to name items in the chat as well: the Tray is
-minimized or has too little room, Claude's pane is zoomed, there is no pane, or his last message came
-from his phone.
+minimized, was dragged too small or has too little room, Claude's pane is zoomed, there is no pane, or his
+last message came from his phone.
 
 **Settings of a device** are in `~/.config/dotclaude/tray.toml`, which only he writes. Both are optional:
 

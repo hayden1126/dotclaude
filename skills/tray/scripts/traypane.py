@@ -265,6 +265,8 @@ class Pane:
         self.keep_wish((self.place.room < NARROW, has_items))
         width, shown = plan(self.place, self.wish, self.width, has_items)
         self.fit(width)
+        if shown == "open" and (self.coming or self.screen.size()[0]) < trayview.SMALL:
+            shown = "strip"  # he dragged it that small: it draws only the count
         if (is_due or shown != self.shown) and not self.tell(shown):
             return "a newer Tray took over"
         return None

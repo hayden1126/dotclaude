@@ -276,6 +276,8 @@ class View:
         self.missed: set[int] = set()  # items whose draft the store couldn't take
         self.acted = float("-inf")  # when a letter last came, or the store's answer to one
         self.letter_was = ""  # which one
+        self.was_key = False  # whether it counted as a key
+        self.is_from_h = False  # whether `h` selected the row he is on, and no arrow
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
         self.entered = float("-inf")  # when Enter last did something else than sending
         self.hover = self.selected = None
@@ -288,7 +290,7 @@ class View:
         self.boxes: list[str | None] = []  # by row
         self.revs: dict[int, int] = {}  # each item's rev, as drawn
         self.latest: int | None = None  # the last item that is ticked or answered
-        self.last: int | None = None  # what he last ticked, answered or removed here
+        self.did: list[int] = []  # what he ticked, answered or removed here and hasn't taken back
         self.frames: list[Frame] = []   # the ones before, for as long as STILL
         self.reveal: tuple | None = None  # a target to scroll to
         self.clock = time.monotonic
@@ -314,8 +316,8 @@ class View:
         if self.answered() in (("tick", number), ("remove", number)):
             self.selected = self.reveal = self.neighbour(number) or (
                 ("checked", "") if do == "tick" else ("closed",))
-        if do in ("tick", "answer", "remove"):
-            self.last = number
+        if do != "note":
+            self.did = [n for n in self.did if n != number] + [number] * (do != "untick")
         if do in ("answer", "note"):
             self.drafts[number] = ""
         item = self.item(number) if do == "untick" else None
@@ -479,7 +481,7 @@ class View:
                             Seg(f"{len(done)} done, the session is checking", DIM), *unsent],
                            [] if is_open else [undo(done[-1])], columns), target)]
         for item in done if is_open else ():
-            answer = f" · {clean(item['answer'])}" if item["answer"] else ""
+            answer = f" · {in_a_row(item['answer'])}" if item["answer"] else ""
             out.append(Line(spread([Seg(f"{pad}  {self.icons.done} ", GREEN),
                                     Seg(clean(item["title"]), DIM), Seg(answer, GREEN)],
                                    [undo(item)], columns), ("at", item["id"])))
@@ -942,10 +944,10 @@ class View:
     def key(self, name: str) -> list[tuple]:
         match name:
             case "up" | "down":
-                self.letter_was = ""  # no part of a word: he has chosen what the next letter is for
+                self.letter_was, self.is_from_h = "", False  # he has chosen what the next letter is for
                 self.move(1 if name == "down" else -1)
             case "tab" | "back tab":
-                self.letter_was = ""
+                self.letter_was, self.is_from_h = "", False
                 self.next_box(1 if name == "tab" else -1)
             case "enter" if self.selected:
                 self.entered = self.clock()
@@ -964,15 +966,16 @@ class View:
     def letter(self, text: str) -> list[tuple]:
         """The letters that change something need a row to be selected: he may be typing to Claude
         with the focus still here. For the same reason a letter silences those that come within STILL
-        of it: they are words. The same one again is a key held down or pressed twice, which counts
-        only where that changes no item. `m` and `w` go together, to find a size."""
+        of it: they are words. The same one again after one that counted is a key held down or pressed
+        twice, which counts too where it changes no item. `m` and `w` go together, to find a size."""
         kind, *rest = self.selected or ("",)
         item = self.item(rest[0]) if kind in ("open", "type") else None
         if text[0] == "a" and item:
             return self.begin(item, text[1:])
         was, self.letter_was = self.letter_was, text
         is_again = text == was and text in "hc" or {text, was} <= {"m", "w"}
-        is_word = was and self.clock() - self.acted < STILL and not is_again
+        is_word = was and self.clock() - self.acted < STILL and not (is_again and self.was_key)
+        self.was_key = not is_word
         self.acted = self.clock()
         if text[0] == "a" and kind:
             self.selected = None  # so that the words he goes on with are no keys here
@@ -983,10 +986,11 @@ class View:
             return self.act(("small" if text == "m" else "width",))
         elif text == "h" and self.board and self.board["closed"]:
             self.reveal = self.selected = ("closed",)
+            self.is_from_h = True
             return self.act(("closed",))
         elif self.has_new_words(self.selected):
             pass
-        elif text == "u" and kind:
+        elif text == "u" and kind and not self.is_from_h:
             return self.undo_last(rest[0] if kind == "at" else None)
         elif text == "c" and item and self.copy_chip(item):
             return self.act(("copy", item["id"]))
@@ -1012,13 +1016,14 @@ class View:
         return acts
 
     def undo_last(self, number: int | None) -> list[tuple]:
-        """The one he is on, or else the last one he did something with here. A Tray that has seen
-        nothing of his yet takes the last that is ticked or answered, unless a different one was that
-        a moment ago."""
+        """The one he is on, or else the last one he did something with here, and then the one before.
+        With none of those left it is the last that is ticked or answered, unless a different one was
+        that a moment ago."""
         if number is None:
-            item = self.item(self.last) if self.last is not None else None
-            if item and item["state"] != "open":
-                number = item["id"]
+            # One that is open again, or gone, has nothing left to take back.
+            self.did = [n for n in self.did if (item := self.item(n)) and item["state"] != "open"]
+            if self.did:
+                number = self.did[-1]
             elif self.latest is None or any(f.latest != self.latest for f in self.recent()):
                 return []
             else:
