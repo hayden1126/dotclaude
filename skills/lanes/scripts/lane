@@ -3,6 +3,7 @@
 
   lane init [--root DIR] [--setup CMD] [--ports A-B] [--block N] [--cap N] [--locks A,B]
             [--autopass | --no-autopass] [--next-rebase | --no-next-rebase] [--tray | --no-tray]
+            [--plan-start | --no-plan-start]
             [--model M] [--effort E] [--trial-link P,Q] [--trial-locks A,B]
             [--heavy LOCK:PATTERNS ...] [--short-run SECS] [--lock-tickets A,B]
             [--shared-locks A[=N],B] [--status-limit N]
@@ -1729,6 +1730,8 @@ def cmd_init(args) -> None:
             cfg["push-ok"] = args.push_ok
         if args.tray is not None:  # unset means off (skills/tray/scripts/traystore.py)
             cfg["tray"] = args.tray
+        if args.plan_start is not None:  # unset means off (hooks/plan_start.py)
+            cfg["plan-start"] = args.plan_start
         if args.next_rebase is not None:  # unset means merge (next_adopt)
             cfg["next_rebase"] = args.next_rebase
         for key in PICKS:  # empty means no flag at `open`: the pin, or the default effort
@@ -12665,6 +12668,10 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--tray", action=argparse.BooleanOptionalAction, default=None,
                    help="the Tray, a list of what waits on Hayden, for the lead and every lane "
                         "of this repo (off when never set)")
+    p.add_argument("--plan-start", dest="plan_start", action=argparse.BooleanOptionalAction,
+                   default=None, help="a lane's plan with a complete Start section starts without "
+                        "Hayden's click, and until he types again a call that writes outside this "
+                        "PC asks him (hooks/plan_start.py; off when never set)")
     p.add_argument("--device", metavar="NAME",
                    help="this device's name in the coordination repo, its branch device/NAME; "
                         "every repo's lanes share it ('' with --machine-wide for none)")

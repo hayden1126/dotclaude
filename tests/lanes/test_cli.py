@@ -1508,6 +1508,20 @@ class ConfigTrust(LanesRepo):
         self.assertIn("  tray = false\n", self.lane("init", "--no-tray"))
         self.assertIs(config()["tray"], False)
 
+    def test_init_sets_plan_start_only_when_asked(self):
+        # The switch hooks/plan_start.py reads: one per repo, off when never set, a TOML boolean.
+        (cfg,) = self.config_files()
+
+        def config():
+            return tomllib.loads(self.read(cfg))
+        self.assertNotIn("plan-start", config())
+        self.assertIn("  plan-start = true\n", self.lane("init", "--plan-start"))
+        self.assertIs(config()["plan-start"], True)
+        self.assertIn("  plan-start = true\n", self.lane("init", "--cap", "3"))  # kept, and printed
+        self.assertIs(config()["plan-start"], True)
+        self.assertIn("  plan-start = false\n", self.lane("init", "--no-plan-start"))
+        self.assertIs(config()["plan-start"], False)
+
     def test_init_without_tray_prints_and_writes_nothing_about_it(self):
         (cfg,) = self.config_files()
         head = f"# lanes config, written by `lane init`; flat keys only.\n# repo: {self.common}\n"
