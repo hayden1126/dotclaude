@@ -655,7 +655,10 @@ test('a reply that goes back asks for the items in words while he can\'t see the
   const stop = async () => (await ($ as any).classic.Stop({ stop_hook_active: false,
     last_assistant_message: 'Waiting on you:\n- run it' })).block
   await says(seen, { holder: true }, { pane: 'open' })
-  expect(await stop()).toMatch(/ids only: Waiting on you: T7, T9\./)
+  const back = await stop()
+  expect(back).toMatch(/ids only: Waiting on you: T7, T9\./)
+  expect(back).toMatch(/question in the question dialog/)
+  expect(back).toMatch(/push, merge, deploy, delete or spend stays in the chat/)
   await complete($, 'answer')
   await says(seen, { pane: 'strip' })
   expect(await stop()).toMatch(/what each asks/)
