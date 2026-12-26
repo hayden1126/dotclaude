@@ -80,14 +80,14 @@ Ctrl-C and Ctrl-D never close it, and Alt with a key does nothing. A click that 
 the focus back to Claude, and so does Enter on a text he began with a click. The letters that change an
 item do nothing until a row is selected with the arrows, so words meant for Claude don't tick or remove
 anything. For the same reason a letter counts for nothing within 0.4 seconds of a different one, unless an
-arrow or Tab came between them (`w` and `m` may follow each other). Only what is on the screen can be
-selected. A click counts for nothing where the rows moved less than 0.4 seconds ago, and a click or key
-does on an item that came or changed that recently. A key held down or pressed twice ticks, removes or
-takes back one item, not the next one too, unless the keyboard starts repeating later than those 0.4
-seconds. `a` on an open item always opens the field, since without one the words he goes on with would be
-keys. On any other row it says that there is nothing to write on, and gives up the selected row. The
-selection moves on once the store has taken a tick or removal, so when that fails, a second try is for the
-same item.
+arrow or Tab came between them (`w` and `m` may follow each other, and `a` a Space or `x`). A letter that
+is no key gives up the selected row, so the rest of a sentence does nothing at any pace. The next arrow
+goes back to that row. Only what is on the screen can be selected. A click counts for nothing where the
+rows moved less than 0.4 seconds ago, and a click or key does on an item that came or changed that
+recently. A key held down or pressed twice ticks, removes or takes back one item, not the next one too,
+unless the keyboard starts repeating later than those 0.4 seconds. `a` on a row with no open item says
+that there is nothing to write on, and gives up the selected row. The selection moves on once the store
+has taken a tick or removal, so when that fails, a second try is for the same item.
 
 **What he types** is stored with each key, so it outlives the pane. When the item changes meanwhile, Enter
 first shows him that, and sends only when pressed again after 0.4 seconds. The same goes for the Enter

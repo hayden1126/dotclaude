@@ -175,6 +175,7 @@ class Frame(NamedTuple):
 
 # Targets that are places to be and not something to press.
 PLACES = ("at", "typing")
+LETTERS = set(" xucamwh")  # those that are keys
 
 
 def cells(segs: list[Seg]) -> int:
@@ -277,6 +278,7 @@ class View:
         self.acted = float("-inf")  # when a letter last came, or the store's answer to one
         self.letter_was = ""  # which one
         self.was_key = False  # whether it counted as a key
+        self.left: tuple | None = None  # the row that words took the selection from
         self.is_from_h = False  # whether `h` selected the row he is on, and no arrow
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
         self.entered = float("-inf")  # when Enter last did something else than sending
@@ -289,7 +291,7 @@ class View:
         self.hits: list[list[tuple]] = []  # by row
         self.boxes: list[str | None] = []  # by row
         self.revs: dict[int, int] = {}  # each item's rev, as drawn
-        self.latest: int | None = None  # the last item that is ticked or answered
+        self.latest: int | None = None  # the item that `u` takes back, as drawn
         self.did: list[int] = []  # what he ticked, answered or removed here and hasn't taken back
         self.frames: list[Frame] = []   # the ones before, for as long as STILL
         self.reveal: tuple | None = None  # a target to scroll to
@@ -582,8 +584,10 @@ class View:
         self.stops, self.boxes = [], []
         last = Frame(self.clock(), self.hits, self.revs, self.latest)
         self.hits, self.revs = [], {i["id"]: i["rev"] for i in self.all_items(board)}
-        done = being_checked(self.all_items(board))
-        self.latest = done[-1]["id"] if done else None
+        if is_news:  # one that is open again, or gone, has nothing left to take back
+            self.did = [n for n in self.did if (item := self.item(n)) and item["state"] != "open"]
+        done = self.did or [i["id"] for i in being_checked(self.all_items(board))]
+        self.latest = done[-1] if done else None
         if board:
             self.forget(board, is_news)
         rows = self.small(columns, lines) if columns < SMALL else self.full(board, columns, lines)
@@ -967,19 +971,25 @@ class View:
         """The letters that change something need a row to be selected: he may be typing to Claude
         with the focus still here. For the same reason a letter silences those that come within STILL
         of it: they are words. The same one again after one that counted is a key held down or pressed
-        twice, which counts too where it changes no item. `m` and `w` go together, to find a size."""
+        twice, which counts too where it changes no item. `m` and `w` go together, to find a size.
+        One that is no key here ends the selection, so whatever the pace, the rest is no key either."""
         kind, *rest = self.selected or ("",)
         item = self.item(rest[0]) if kind in ("open", "type") else None
-        if text[0] == "a" and item:
-            return self.begin(item, text[1:])
         was, self.letter_was = self.letter_was, text
-        is_again = text == was and text in "hc" or {text, was} <= {"m", "w"}
+        is_again = text == was and text in "hc" or {text, was} <= {"m", "w"} \
+            or text[0] == "a" and was in (" ", "x")  # on to the next item
         is_word = was and self.clock() - self.acted < STILL and not (is_again and self.was_key)
         self.was_key = not is_word
         self.acted = self.clock()
         if text[0] == "a" and kind:
-            self.selected = None  # so that the words he goes on with are no keys here
-            self.say("There is nothing to write on in that row. Select an open item first.")
+            if item and not is_word:
+                return self.begin(item, text[1:])
+            # So that the words he goes on with are no keys here, and Enter sends none of them.
+            self.selected, self.left = None, self.selected
+            if not item:
+                self.say("There is nothing to write on in that row. Select an open item first.")
+        elif set(text) - LETTERS and kind:
+            self.selected, self.left = None, self.selected
         elif is_word:
             pass
         elif text in ("m", "w"):
@@ -999,9 +1009,8 @@ class View:
         return []
 
     def begin(self, item: dict, words: str) -> list[tuple]:
-        """A key opens the field, with his first words if they came along. `a` always does on an open
-        item: with no field, the rest of his words would be keys. If the item changed too short a while ago for him
-        to have read it, Enter says so first."""
+        """A key opens the field, with his first words if they came along. If the item changed too
+        short a while ago for him to have read it, Enter says so first."""
         number = item["id"]
         seen = next((f.revs[number] for f in self.recent() if number in f.revs), item["rev"])
         acts = self.act(("type", number))
@@ -1017,17 +1026,12 @@ class View:
 
     def undo_last(self, number: int | None) -> list[tuple]:
         """The one he is on, or else the last one he did something with here, and then the one before.
-        With none of those left it is the last that is ticked or answered, unless a different one was
-        that a moment ago."""
+        With none of those left it is the last that is ticked or answered. Not if a different one was
+        that a moment ago: he means that one."""
         if number is None:
-            # One that is open again, or gone, has nothing left to take back.
-            self.did = [n for n in self.did if (item := self.item(n)) and item["state"] != "open"]
-            if self.did:
-                number = self.did[-1]
-            elif self.latest is None or any(f.latest != self.latest for f in self.recent()):
+            number = self.latest
+            if number is None or any(f.latest != number for f in self.recent()):
                 return []
-            else:
-                number = self.latest
         return self.ask("undo", number)
 
     def neighbour(self, number: int) -> tuple | None:
@@ -1037,7 +1041,12 @@ class View:
         return rest[min(here, len(rest) - 1)] if rest else None
 
     def move(self, way: int) -> None:
-        """To the next stop, unless the one he is on goes on outside its box: then that scrolls."""
+        """To the next stop, unless the one he is on goes on outside its box: then that scrolls. Back
+        to the row that words took the selection from, first."""
+        left, self.left = self.left, None
+        if not self.selected and self.stop_of(left):
+            self.selected = self.reveal = left
+            return
         stop = self.stop_of(self.selected)
         if stop is None:
             if self.stops:
