@@ -500,7 +500,7 @@ class InTmux(unittest.TestCase):
                 screen.draw(rows)
         path = Path(self.tmp, "drawn")
         path.write_bytes(trayterm.ON + write.call_args[0][0])
-        pane = self.tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "t",
+        pane = self.tmux("new-window", "-P", "-F", "#{pane_id}", "-t", "t:",
                          f"stty raw; cat {path}; sleep 600").stdout.strip()
         self.tmux("resize-window", "-t", pane, "-x", "52", "-y", "30")
         self.tmux("respawn-pane", "-k", "-t", pane, f"stty raw; cat {path}; sleep 600")
@@ -510,7 +510,7 @@ class InTmux(unittest.TestCase):
 
     def test_it_closes_with_claude_and_the_tab_with_it(self):
         """What Shelve does, and an exit."""
-        self.tmux("new-window", "-d", "-t", "t", "sleep", "600")
+        self.tmux("new-window", "-d", "-t", "t:", "sleep", "600")
         self.tray("x")
         self.tmux("kill-pane", "-t", self.claude)
         self.wait(lambda: not self.trays(), "it stayed", 3)
@@ -571,7 +571,7 @@ class InTmux(unittest.TestCase):
 
     def test_the_lane_moves_to_another_tab_and_the_old_tray_closes(self):
         old = self.tray("x")
-        other = self.tmux("new-window", "-d", "-t", "t", "-c", self.work, "-P", "-F", "#{pane_id}",
+        other = self.tmux("new-window", "-d", "-t", "t:", "-c", self.work, "-P", "-F", "#{pane_id}",
                           "sleep", "600").stdout.strip()
         self.assertEqual(self.shows(other), "gone")
         self.assertEqual(self.open(other).returncode, 0)
