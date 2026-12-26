@@ -185,6 +185,8 @@ class LastTurn(unittest.TestCase):
                 ("a job ended", [start, at(notice, 20)], True),
                 ("a ! or slash command", [start, at(bang, 20)], True),
                 ("a ! command mid-turn", [start, typed_mid_turn(20, "ls", "bash")], True),
+                ("a prompt that opens with a path",
+                 [start, typed_mid_turn(20, "/tmp/x.png is wrong")], False),
                 ("a slash command mid-turn", [start, typed_mid_turn(20, "/cost")], True),
                 ("he refused a call", [start, at(refused, 20)], True),
                 # File order, not stamps: the wall clock steps.

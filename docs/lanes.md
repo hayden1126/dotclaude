@@ -1313,7 +1313,7 @@ seen the plan. His screen shows that the plan started, with its two `Wants:` lin
 outside. Going back from the end, the first of these decides: a prompt he typed or a plan he
 accepted closes the window, and any other accepted plan opens it, one whose row doesn't say who
 accepted it included. The module's docstring lists what counts as an outside write. Run over the
-last 30 days, as if each of 687 accepted plans had started by itself, it asks 264 times, on 83
+last 30 days, as if each of 689 accepted plans had started by itself, it asks 260 times, on 82
 plans. Most of those calls are connector writes.
 
 **Who can write what decides:**
@@ -1332,8 +1332,8 @@ crash left zeros in it. A plan call with no result yet counts as started. The ga
 a call that passes, so a gate that never ran, or printed something else, asks.
 
 **Limits, accepted.** The aim is to catch accidents, not an attacker. The gate doesn't see what a
-script file run with the sandbox off does, a program named by a variable (unless a word beside it
-gives it away), or a spend the plan doesn't declare. The hook sees that a reviewer ran, not what it
+script file run with the sandbox off does, a program named by a variable the command doesn't set
+itself (unless a word beside it gives it away), a GET that acts, such as a webhook's, or a spend the plan doesn't declare. The hook sees that a reviewer ran, not what it
 said. Pushes and PR text stay under their own rules. Nothing checks at a start that the gate is
 wired: with hooks turned off, `start` doesn't run either and the dialog stays, and a test pins both
 lines of `settings.json`, but someone who removes the gate's line alone by hand gets starts with no

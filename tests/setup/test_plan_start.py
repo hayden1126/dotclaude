@@ -216,8 +216,13 @@ class Window(Files):
         self.assertFalse(P.window_open(path))
 
     def test_a_prompt_with_a_picture_closes_it(self):
-        row = typed([{"type": "text", "text": "like this [Image #1]"}, {"type": "image"}])
-        self.assertFalse(P.window_open(self.transcript(*HOOKED, row)))
+        for words in ([{"type": "text", "text": "like this [Image #1]"}], []):
+            for row in (typed([*words, {"type": "image"}]), midturn([*words, {"type": "image"}])):
+                self.assertFalse(P.window_open(self.transcript(*HOOKED, row)))
+
+    def test_a_prompt_that_opens_with_a_path_closes_it(self):
+        for row in (typed("/tmp/x.png is wrong"), midturn("/tmp/x.png is wrong")):
+            self.assertFalse(P.window_open(self.transcript(*HOOKED, row)))
 
     def test_rows_split_over_reads(self):
         pad = printed("x" * 900)
@@ -793,6 +798,21 @@ sudo -E kubectl apply -f x
 echo p | xargs kubectl
 "$BIN/kubectl" apply -f x
 docker compose build --push
+docker --context prod compose up -d
+docker -H ssh://host run x
+make docker-push
+npx cdk deploy --all
+just deploy
+./gradlew publish
+pnpm run release
+cdk destroy
+make tf-apply
+terragrunt apply
+curl.exe -X POST https://x.example/a
+SSH="ssh -i $KEY me@host"; $SSH 'rm x'
+K="kubectl --context prod"; $K rollout restart deploy/x
+B=https://x.example; curl -d a=1 "$B/a"
+B=http://localhost; B=https://x.example; curl -d a=1 "$B/a"
 docker buildx build -o type=registry,name=o/i .
 docker buildx bake --set *.output=type=image,push=true
 docker-compose push
@@ -855,7 +875,7 @@ $(which tool) publish
 x=$($W deploy)
 "$T" 4 curl https://x.example
 curl -d a=1 'https://x.example""".splitlines() + [
-    "cat > n.md <<EOF\n$(ssh host rm x)\nEOF", "cat <<EOF | tee f | sh\nssh host rm x\nEOF",
+    "cat > n.md <<EOF\n$(ssh host rm x)\nEOF", "cat > n.md <<EOF\nIt's: $(ssh host rm x)\nEOF", "cat <<EOF | tee f | sh\nssh host rm x\nEOF",
     "bash <<'EOF'\nssh host rm x\nEOF", "dash <<'EOF'\nssh host rm x\nEOF"]
 OFF_PASSES = """curl https://x.example/a
 curl -sSL -o f -H 'A: b' "$URL"
@@ -880,6 +900,21 @@ docker ps
 docker run o/i --output type=registry
 docker build -o type=local,dest=out .
 docker compose build
+docker --context default compose up
+docker --context prod ps
+B=http://localhost:3000; curl -X POST "$B/api" -d '{}'
+B=http://localhost:3000; curl -d a=1 "$B$p"
+cargo build --release
+npx --yes wrangler@4.1.0 deploy --dry-run --outdir x
+wrangler deploy
+cdk deploy --dry-run
+export B=http://localhost:3000 && curl -X POST "${B}/api" -d '{}'
+S=/tmp/x && M=$S/y && rsync -a a/ "$M/"
+uv add awscli boto3
+npm i -D sst pulumi
+mise install kubectl terraform
+sudo mv terraform /usr/local/bin/
+pytest -k gh tests/setup
 terraform init
 terraform workspace select prod
 pulumi stack select prod
@@ -922,7 +957,7 @@ python3 -m unittest""".splitlines() + [
     "cat > n.sh <<'EOF'\nssh host rm x\nEOF", "cat > n.sh <<'EOF'\n$(ssh host rm x)\nEOF",
     "cat > n.md <<EOF\nssh host rm x, it's `date`\nEOF"]
 # One call of each program that asks, for its spellings.
-SENDING = {**{name: f"{name} frobnicate" for name in (*P.TOOLS, "tofu", "awscli", "gcloud")},
+SENDING = {**{name: f"{name} frobnicate" for name in (*P.TOOLS, "tofu", "terragrunt", "awscli", "gcloud")},
            "curl": "curl -d a=1 https://x.example", "ssh": "ssh host ls", "sftp": "sftp host",
            "wget": "wget --post-data a=1 https://x.example", "scp": "scp f host:/x",
            "rsync": "rsync a host:/b", "docker": "docker push o/i", "make": "make deploy",
@@ -932,13 +967,15 @@ MCP_ASKS = """mcp__x__create_page mcp__x__send_message mcp__x__getaway mcp__x__l
 mcp__x__get_or_create_user mcp__x__read_and_delete mcp__x__resolve_comment mcp__x__resolveThread
 mcp__x__resolve-review-thread mcp__db__apply_migration mcp__x__batch mcp__x__readme mcp__x__run
 mcp__claude-artifacts__publish_files mcp__claude-artifacts__db_write mcp__x_tray__add
-mcp__notion__notion-create-pages mcp__x__ mcp__get_x mcp__x__list_create mcp__x__view_delete
+mcp__notion__notion-create-pages mcp__x__ mcp__get_x mcp__x__list_create mcp__x__view_delete mcp__x__mark_read mcp__x__thread_mark_read
+mcp__claude_ai_Slack__slack_send_message mcp__claude-artifacts__db_str_replace
 mcp__x__delete__get_all""".split()
 MCP_PASSES = """mcp__x__get_page mcp__x__listTeamUsers mcp__x__search-docs mcp__x__guide mcp__x__read
 mcp__plugin_context7_context7__resolve-library-id mcp__notion__notion-search mcp__tray__tray
 mcp__notion__notion-get-users mcp__plugin_chrome-devtools-mcp_chrome-devtools__click
 mcp__nucleo-icons__nucleo_search_icons mcp__gw-a__search_gmail_messages
-mcp__claude-artifacts__get_artifact mcp__notion-write__API-post-search""".split()
+mcp__claude_ai_Slack__slack_read_channel mcp__claude_ai_Notion__notion-search mcp__x__whoami mcp__github__issue_read
+mcp__claude-artifacts__db_get mcp__claude-artifacts__get_artifact mcp__notion-write__API-post-search""".split()
 SQL_ASKS = ("delete from t", "select 1; delete from t",
             "with d as (delete from t returning 1) select 1", "explain analyze update t set a=1",
             "select * into t2 from t", "", None, 5, "select 'a\\'; delete from t; --'",
@@ -986,6 +1023,12 @@ class Table(unittest.TestCase):
                           (None, False), (False, False), ("false", False), ("", False)):
             with self.subTest(flag=flag):
                 self.assertIs(writes("ssh host", dangerouslyDisableSandbox=flag) is not None, off)
+
+    def test_a_long_script_is_read_in_time(self):
+        block = 'v{0}=$(grep -c x "f{0}"); echo "$v{0}"; curl -sf "http://localhost:3000/$v{0}"\n'
+        began = time.process_time()
+        self.assertIsNone(writes("".join(block.format(n) for n in range(600))[:60000], **OFF))
+        self.assertLess(time.process_time() - began, 2)  # 0.2 when idle
 
     def test_each_tool_passes_its_table_and_asks_for_the_rest(self):
         og = P.outward()
@@ -1066,7 +1109,7 @@ class Table(unittest.TestCase):
 
     def test_a_policy_that_can_t_be_read_raises_so_the_shim_asks(self):
         with mock.patch.object(P, "POLICY", "/no"), self.assertRaises(OSError):
-            P.outside_write("mcp__notion__notion-search", {}, None)
+            P.outside_write("mcp__x__make", {}, None)
 
 
 class Settings(unittest.TestCase):
@@ -1166,8 +1209,10 @@ class Settings(unittest.TestCase):
         for command in ("$W deploy", "${W} -y publish", "`x` docker"):
             self.assertTrue(self.asked(command, **OFF), command)
             self.assertFalse(self.asked(command), command)
-        for name in SENDING:
-            self.assertFalse(self.asked(f"W={shlex.quote(name)}; $W x", **OFF), name)
+        self.assertFalse(self.asked("$W x", **OFF))
+        for name, command in SENDING.items():  # one that the command sets is filled in
+            line = f"W={shlex.quote(name)}; $W{command.removeprefix(name)}"
+            self.assertTrue(self.asked(line, **OFF), line)
 
     def test_the_switch_asks(self):
         self.assertIn("Bash(lane init *--plan-start*)", self.settings["permissions"]["ask"])

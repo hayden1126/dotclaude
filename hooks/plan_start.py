@@ -58,7 +58,8 @@ the raw text):
     can't be read, whatever the sandbox, which lets some hosts through;
   - for a call with the sandbox off or with extra hosts, since the sandbox stops the others: ssh,
     sftp, and scp or rsync with a remote side; the tools in TOOLS and gcloud, but for what passes
-    there; a push by docker or podman; and a make target named for a deploy, a release or a publish;
+    there; a push by docker or podman, or a write to another machine's; a make target named for a
+    deploy, a release or a publish; and any other program told to do one of those (SHIPS);
   - any of these behind a program that isn't known to take its words as text (TEXT): `flock f curl`;
   - a command that can't be parsed and names one of these;
   - each connector tool that connector_reads doesn't pass, a read's name given a statement that
@@ -73,11 +74,12 @@ reads.
 
 Accepted limits: a program that a variable or a substitution names (`$W`, `$(which curl)`) passes,
 unless another word of that command is a tool above or a verb in WRITING (`$W deploy`), since asking
-on every variable would ask too often. Neither are these seen: an option in a variable, a
-substitution in arithmetic, a script file, an alias, a function, a language's own HTTP client, a
-query that calls a function that writes, a browser tool that submits a form, a spend the plan
-doesn't declare, and a `## Start` that isn't true (the hook sees that a reviewer ran, not what it
-said).
+on every variable would ask too often. One that the command sets once itself is filled in. Neither
+are these seen: a tool in neither table whose verb is another (`helm upgrade`), a GET that acts (a
+webhook), an option in a variable, a function around curl, a substitution in arithmetic, a script
+file, an alias, a function, a language's own HTTP client, a query that calls a function that writes,
+a browser tool that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't
+true (the hook sees that a reviewer ran, not what it said).
 
 tests/setup/test_plan_start.py holds the cases.
 """
@@ -192,7 +194,8 @@ BULK = (b'{"type":"api-request', b'{"type":"data-flow', b'{"type":"file-history'
 MARKS = (b'"human"', b'"tool_result"', b'"tool_use"', b'"handback"', b'"task-notification"')
 NOTICE = re.compile(r"\s*<task-notification>(.*?)(?:<summary>|\Z)", re.S)
 # How the rows of a slash or `!` command and of an interruption begin.
-COMMANDS = ("/", "!", "<command-", "<bash-", "<local-command-", "[Request interrupted")
+COMMANDS = ("!", "<command-", "<bash-", "<local-command-", "[Request interrupted")
+SLASH = re.compile(r"/[A-Za-z][\w:-]*(?:\s|$)")  # `/tmp/x.png is wrong` is a prompt
 
 
 class Unread(Exception):
@@ -335,6 +338,10 @@ def row_events(r):
     if results or not isinstance(origin, dict):
         return results
     text = lanelib().turn_text(r) or ""
+    held = body.get("prompt") if kind == "attachment" else None
+    given = held if isinstance(held, list) else blocks(r)
+    if not text.strip() and any(b.get("type") != "text" for b in given if isinstance(b, dict)):
+        text = "[a picture]"  # a prompt with no words
     if origin.get("kind") == "human" and not (r.get("isMeta") or body.get("isMeta")
                                               or r.get("isCompactSummary")):
         if kind == "user":
@@ -352,7 +359,8 @@ def row_events(r):
 def is_prompt(text):
     """Whether an input's text is a prompt Hayden typed, not a command or a tool's."""
     text = text.lstrip()
-    return bool(text) and not text.startswith((*COMMANDS, *lanelib().MACHINE_PROMPTS))
+    return bool(text) and not SLASH.match(text) \
+        and not text.startswith((*COMMANDS, *lanelib().MACHINE_PROMPTS))
 
 
 STARTED = ("a hook started this session's plan without Hayden's click, and he has typed nothing "
@@ -469,7 +477,7 @@ def record_path(event):
 
 
 def digest(plan):
-    import hashlib  # here and in connector_reads: the gate runs on every call, and most need neither
+    import hashlib  # here, as tomllib is where it is read: few of the gate's calls need either
     return hashlib.sha256(plan.encode("utf-8", "surrogatepass")).hexdigest()
 
 
@@ -566,15 +574,21 @@ PLACES = {"kubectl": "a Kubernetes cluster", "terraform": "live infrastructure",
 AWS_READS = {"get", "list", "describe", "head", "search", "lookup", "filter", "scan", "query",
              "tail", "ls", "wait", "validate", "estimate", "help"}
 AZ_READS = {"list", "show", "get", "wait"}
-ALIASES = {"tofu": "terraform", "gmake": "make", "awscli": "aws", "podman": "docker",
-           "docker-compose": "docker"}
+ALIASES = {"tofu": "terraform", "terragrunt": "terraform", "gmake": "make", "awscli": "aws",
+           "podman": "docker", "docker-compose": "docker"}
 DOCKER_PUSH = """push, image push, manifest push, compose push, build: --push, buildx build: --push
     buildx bake: --push, compose build: --push"""
 DOCKER_OUTPUT = re.compile(r"\b(?:type=registry|push=true)\b")  # build's --output, bake's --set
-MAKE_TARGET = re.compile(r"deploy|release|publish", re.I)
+DOCKER_READS = {"ps", "logs", "images", "inspect", "info", "version", "stats", "top", "events"}
+MAKE_TARGET = re.compile(r"deploy|release|publish|(?:^|[-_.])(?:push|apply)$", re.I)
 SENDERS = {"curl", "wget", "ssh", "scp", "sftp", "rsync", "docker", "make"}
 GATED = SENDERS | set(TOOLS) | set(ALIASES) | {"gcloud"}
 # A word beside a program named by a variable that says the call writes.
+GH_COMMANDS = {"alias", "api", "attestation", "auth", "cache", "codespace", "extension", "gist",
+               "gpg-key", "issue", "label", "org", "pr", "project", "release", "repo", "ruleset",
+               "run", "secret", "ssh-key", "variable", "workflow"}
+INSTALLS = {"add", "install", "i", "ci", "uninstall", "remove", "use"}
+SHIPS = {"deploy", "destroy", "publish", "release"}  # what a program in no table may be told to do
 WRITING = {"apply", "delete", "deploy", "destroy", "patch", "publish", "push", "release", "remove",
            "up", "upload"}
 # gh's own commands that pass, beside `gh api` and the two that other rules cover, `pr` and
@@ -678,6 +692,7 @@ def away(url):
     """The host a URL, or a bare `user@host:port`, names; UNREAD when that can't be told; "" when it
     is this machine."""
     rest = re.sub(r"^[a-z][a-z0-9+.-]*://", "", url, flags=re.I)
+    rest = re.sub(r"^([^/$]+:\d+)\$", r"\1/$", rest)  # `localhost:3000$path`
     authority = re.split(r"[/?#\\]", rest, maxsplit=1)[0].rpartition("@")[2]
     m = re.fullmatch(r"(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9_.-]+)(?::(?:\d*|\$\w+|\$\{\w+\}|%\w+%))?",
                      authority)
@@ -761,7 +776,12 @@ def docker(args):
     og = outward()
     pushes = og.matched(og.verbs(DOCKER_PUSH), args) or args[:1] != ["run"] \
         and any(map(DOCKER_OUTPUT.search, args))
-    return "a container registry" if pushes else None
+    if pushes:
+        return "a container registry"
+    given, words = options(args, "Hcl", {"--host", "--context", "--config", "--log-level"},
+                           stop=True)
+    far = {"-H", "--host", "-c", "--context"} & {n for n, v in given if v != "default"}
+    return "another machine's Docker" if far and not DOCKER_READS & set(words[:2]) else None
 
 
 def make(args):
@@ -858,6 +878,7 @@ def call_writes(name, args, outside, cwd, depth):
     og = outward()
     name, args, _ = og.unwrap(name, args)
     name = og.program(name)
+    name = name.removesuffix(".exe")
     name = name.lstrip("$=") if name.lstrip("$=") in GATED | {"gh"} else name  # `$"curl"`, `=curl`
     if name in GATED | {"gh"} and any(a.startswith((load("bash_words").ANSI, "{-")) for a in args):
         return "a place that can't be read (an option in $'...' or braces)"
@@ -878,7 +899,7 @@ def call_writes(name, args, outside, cwd, depth):
         return SENDS[name](args)
     if name in PLACES:
         return tool(name, args) if outside else None
-    if name in SENDS or name in TEXT:
+    if name in SENDS or name in TEXT or set(args[:2]) & INSTALLS:  # `uv add awscli`
         return None
     if name == "lane":  # its other words are prose (`lane note`) and names
         runs = [args[i:] for i, a in enumerate(args, 1) if a == "--"][:1]
@@ -889,9 +910,13 @@ def call_writes(name, args, outside, cwd, depth):
     # Any other program may run the command among its words (`flock /tmp/l kubectl apply`), so the
     # names are looked for there, not the launchers in a list.
     found = (call_writes(a, args[i:], outside, cwd, depth + 1) for i, a in enumerate(args, 1)
-             if og.program(a) in GATED | NESTS | QUOTED | {"gh"}) if depth <= NEST_MAX else ()
+             if og.program(a) in GATED | NESTS | QUOTED
+             or og.program(a) == "gh" and GH_COMMANDS & set(args[i:])) if depth <= NEST_MAX else ()
     if place := next(filter(None, found), None):
         return place
+    known = name in og.TOOLS or og.quiet(name, args)  # outward_guard judges its own; a dry run
+    if outside and not known and (told := next((a for a in args[:3] if a in SHIPS), None)):
+        return f"wherever `{told}` sends it"
     scripts = (re.sub(r"^--?[\w-]+=", "", a) for a in args if re.search(r"\s", a)) \
         if name in QUOTED else ()
     return next(filter(None, (script_writes(s, outside, cwd, depth + 1) for s in scripts)), None)
@@ -941,6 +966,34 @@ def named_words(command):
     return words.union(*map(named_words, bodies))
 
 
+def literals(command):
+    """{variable: its value} for each one the command sets exactly once, in plain sight."""
+    bw, found = reader(), {}
+    for words in bw.segments(command):
+        for w in words[words[:1] == ["export"]:]:
+            if not (m := bw.ASSIGN.match(w)):
+                break
+            found[m[1]] = w[len(m[1]) + 1:]
+    sets = collections.Counter(re.findall(r"(?<![\w-])([A-Za-z_]\w*)\+?=", command))
+    for line in re.findall(r"\b(?:read|for)\b([^\n;]*)", command):
+        sets.update(re.findall(r"\w+", line))
+    return {k: v for k, v in found.items() if sets[k] == 1}
+
+
+def filled(name, args, known):
+    """(name, args) with the known variables filled in, and the words of one that names the program
+    split, as bash splits them: `SSH="ssh me@host"; $SSH ls`."""
+    def fill(word):
+        for _ in range(4):  # one value may hold another
+            word = re.sub(r"\$(?:\{(\w+)\}|(\w+))",
+                          lambda m: known.get(m[1] or m[2], m[0]), word)
+        return word
+    if "$" not in name:
+        return name, list(map(fill, args))
+    first, *more = fill(name).split() or [name]
+    return os.path.basename(first), more + list(map(fill, args))
+
+
 def script_writes(command, outside, cwd, depth=0):
     """Where a Bash command may write outside this PC, or None."""
     bw, og = reader(), outward()
@@ -949,6 +1002,7 @@ def script_writes(command, outside, cwd, depth=0):
             raise ValueError("too long or too deep to read")
         heads = og.HEADS | named_words(command) | GATED | {"env -S"}
         found = bw.calls(command, heads, cwd)
+        known = literals(command) if "=" in command and "$" in command else {}
         fed, docs, inner = [], [], []
         bw.prepass(command, [], docs)
         if any(name in bw.SHELLS and bw.reads_stdin(args)
@@ -957,13 +1011,17 @@ def script_writes(command, outside, cwd, depth=0):
             fed += docs
         elif docs and re.search(r"<<-?\s*[\w.]", command):  # the shell fills in this text's $(...)
             for text in docs:
-                with contextlib.suppress(ValueError):
-                    bw.prepass(text, inner)
+                # Prose with an apostrophe hides what follows it, so each line is read alone too.
+                for part in {text, *(n for n in text.splitlines() if "$(" in n and "'" in n)}:
+                    for start in {0, part.find("$(") if part != text else 0}:
+                        with contextlib.suppress(ValueError):
+                            bw.prepass(part[start:], inner)
             fed += inner
     except (ValueError, RecursionError):
         return "a place that can't be read (the command can't be parsed)" \
             if named(command, outside) else None
-    hits = [call_writes(name, args, outside, cwd, depth) for name, args, *_ in found]
+    hits = [call_writes(*filled(name, args, known), outside, cwd, depth)
+            for name, args, *_ in found]
     hits += [script_writes(body, outside, cwd, depth + 1) for body in fed]
     return next(filter(None, hits), None)
 
@@ -971,15 +1029,15 @@ def script_writes(command, outside, cwd, depth=0):
 # ---------------------------------------------------------------- the gate's other tools
 
 READ_VERBS = {"get", "list", "read", "search", "query", "find", "fetch", "describe", "guide",
-              "show", "view", "download", "resolve", "export"}
+              "show", "view", "download", "resolve", "export", "whoami"}
 # `get_or_create`, `read_and_delete`: the verb is only half of what these do.
 JOINS = {"and", "or", "then"}
 WRITES = {"create", "delete", "update", "remove", "insert", "write", "send", "publish"}
 # To resolve one of these closes it for everyone; other names are looked up.
 RESOLVED = re.compile(r"(?:comment|thread|conversation|discussion|issue|ticket|incident|alert)s?")
 # Servers that act on this PC: the browser, the icon library, the Tray.
-LOCAL_SERVERS = {"chrome-devtools", "plugin_chrome-devtools-mcp_chrome-devtools", "nucleo-icons",
-                 "tray"}
+LOCAL_SERVERS = {"playwright", "chrome-devtools", "plugin_chrome-devtools-mcp_chrome-devtools",
+                 "nucleo-icons", "tray"}
 # The built-in tools, beside Bash, that run a shell command or start a cloud agent.
 RUNNERS = ("Monitor", "Agent")
 PUBLISHERS = {"Artifact": "a published page", "RemoteTrigger": "a scheduled cloud session",
@@ -993,7 +1051,8 @@ SQL_WRITES = re.compile(r"""\b(?:insert|update|delete|merge|upsert|replace|trunc
 # A statement that writes, wherever it stands in a text that may be no SQL at all; a GraphQL one.
 STATEMENT = re.compile(r"""\b(?:insert\s+into|update\s+\S+\s+set|delete\s+from|merge\s+into
     |truncate\s|(?:drop|alter|create)\s+(?:or\s+replace\s+)?(?:temp\w*\s+|unique\s+)?
-     (?:table|index|view|schema|database|function|procedure|trigger|role|user|policy|type|extension|sequence|materialized)\b
+     (?:table|index|view|schema|database|function|procedure|trigger|role|user|policy|type
+        |extension|sequence|materialized)\b
     |grant\s.*\sto\s|revoke\s.*\sfrom\s)|^\s*(?:mutation\b|call\s+\w|do\s+\$)""",
                        re.I | re.X | re.S)
 
@@ -1003,8 +1062,15 @@ def parts(name):
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name).lower().replace("-", "_").split("_")
 
 
-def verb_reads(name):
-    first, *rest = parts(name)
+def verb_reads(name, server=""):
+    """Whether a tool's name opens with a read's verb, past its server's name (`slack_read_channel`
+    on `claude_ai_Slack`) or `db`."""
+    words, skip = parts(name), {"db", *parts(server)}
+    while len(words) > 1 and words[0] in skip - READ_VERBS:
+        words = words[1:]
+    if words[-1] == "read" and not {"mark", "set"} & set(words):  # `issue_read`
+        return not (JOINS | WRITES) & set(words)
+    first, *rest = words
     return first in READ_VERBS and not (JOINS | WRITES) & set(rest) and not (
         first == "resolve" and any(map(RESOLVED.fullmatch, rest)))
 
@@ -1037,7 +1103,7 @@ def connector_reads(name, given):
             and STATEMENT.search(given["query"]) \
             or str(given.get("method", "GET")).upper() not in READ_METHODS:
         return False
-    if server and verb_reads(last):
+    if server and verb_reads(last, server):
         return True
     import tomllib
     with open(POLICY, "rb") as f:

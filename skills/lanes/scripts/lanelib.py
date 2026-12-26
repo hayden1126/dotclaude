@@ -3240,8 +3240,8 @@ def commanded(rec) -> bool:
     """Whether a turn is a slash or ! command queued while the model worked. One typed at rest has
     no human origin, but a queued one has it: its mode tells, or its text."""
     att = rec.get("attachment")
-    return isinstance(att, dict) and (att.get("commandMode") != "prompt" or
-                                      (turn_text(rec) or "").lstrip().startswith(("/", "!")))
+    return isinstance(att, dict) and bool(att.get("commandMode") != "prompt" or
+                                      re.match(r"\s*(?:!|/[A-Za-z][\w:-]*(?:\s|$))", turn_text(rec) or ""))
 
 
 def plan_unclicked(path: str) -> bool:
