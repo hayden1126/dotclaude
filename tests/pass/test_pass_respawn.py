@@ -551,6 +551,23 @@ class Plain(Base):
         self.assertIn("mode: plain (default)", out)
         self.assertIn(shlex.join(self.respawn(prompt=self.GO)), out.splitlines())
 
+    def test_a_plan_a_hook_started_carries_no_approval(self):
+        # Hayden never saw it. With no marker the next session plans again, and a marker written
+        # for it fails the gate.
+        self.say({"type": "user", "toolUseResult": {"plan": "# Plan", "isAgent": False},
+                  "permissionDecision": {"decision": "accept", "source": "hook",
+                                         "reasonType": "hook", "reasonCode": "unknown"},
+                  "message": {"role": "user", "content": [
+                      {"type": "tool_result", "tool_use_id": "toolu_1",
+                       "content": "User has approved your plan."}]}})
+        code, out = self.run_pass("--print")
+        self.assertEqual(code, 0, out)
+        self.assertIn("mode: plain (plan)", out)
+        self.commit("STATUS.md", self.approved, msg="Handoff")
+        code, out = self.run_pass("--print")
+        self.assertEqual(code, 1, out)
+        self.assertIn("started without Hayden's click", out)
+
     def test_a_marker_on_the_second_item_resumes_in_plan_mode(self):
         self.commit("STATUS.md", GOOD + f"- Then merge it (approved by Hayden {self.day}).\n",
                     msg="Handoff")
