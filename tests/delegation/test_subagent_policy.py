@@ -83,7 +83,8 @@ class Base(unittest.TestCase):
             self.home, "etc", "dotclaude", "policy.local.toml"))
         overlay.start()
         self.addCleanup(overlay.stop)
-        # And the managed settings file, which outranks every tier these tests write.
+        # And the managed settings file, which outranks every tier these tests write. A subprocess
+        # still reads the machine's: a case that needs a call allowed runs main_in_process.
         self.managed = os.path.join(self.home, "etc", "claude-code", "managed-settings.json")
         managed = mock.patch.object(sp.dc, "MANAGED_SETTINGS", self.managed)
         managed.start()
@@ -211,8 +212,7 @@ class Gate(Base):
                          ("policy", "deadline", "stop_and_explain", "WebFetch"))
 
     def test_an_allowed_call_prints_nothing(self):
-        p = self.run_main(self.ev("Bash", {"command": "ls -la src"}))
-        self.assertEqual((p.returncode, p.stdout), (0, ""))
+        self.assertEqual(self.main_in_process(self.ev("Bash", {"command": "ls -la src"})), "")
 
     def test_policy_error_denies_policed_tools_and_allows_handbacks(self):
         bad = os.path.join(self.home, "bad.toml")
@@ -230,7 +230,7 @@ class Gate(Base):
         # Skipped, a settings file would drop its deny lists, and a meta.json a writer's root.
         self.meta("w1", agentType="writer", worktreePath=self.wt)
         payload = self.ev("Bash", {"command": "touch x"}, atype="writer", cwd=self.wt, aid="w1")
-        self.assertEqual(self.run_main(payload).stdout, "")
+        self.assertEqual(self.main_in_process(payload), "")
         settings = os.path.join(self.home, ".claude", "settings.json")
         meta = os.path.join(self.slug_dir, "s1", "subagents", "agent-w1.meta.json")
         for path in (settings, meta):
@@ -239,11 +239,10 @@ class Gate(Base):
             for text in ("{", "[" * 100000, "[]"):  # RecursionError in json; not an object
                 with open(path, "w") as f:
                     f.write(text)
-                p = self.run_main(payload)
-                self.assertIn("policy-error", p.stdout, (path, text[:5]))
+                self.assertIn("policy-error", self.main_in_process(payload), (path, text[:5]))
                 handback = self.ev("SubagentHandback", {"message": "r"}, atype="writer",
                                    cwd=self.wt, aid="w1")
-                self.assertEqual(self.run_main(handback).stdout, "")
+                self.assertEqual(self.main_in_process(handback), "")
             with open(path, "w") as f:
                 f.write(good)
 
@@ -258,7 +257,7 @@ class Gate(Base):
         self.addCleanup(signal.signal, signal.SIGALRM, signal.getsignal(signal.SIGALRM))
         out = io.StringIO()
         with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))), \
-                contextlib.redirect_stdout(out):
+                mock.patch.dict(os.environ, HOME=self.home), contextlib.redirect_stdout(out):
             self.assertEqual(sp.main(), 0)
         return out.getvalue()
 
