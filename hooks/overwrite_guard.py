@@ -78,8 +78,8 @@ rule: the new size can't be known.
   2026-12-02, fail toward a deny once, not an allow.
   Deny once: each reason carries a marker per key, `[overwrite-guard bash <sha1[:12]>]`, keyed
   by the file's real path (one deny per file per session) or by the command (unresolved,
-  unparsed). A call passes when every key it would deny sits in an earlier tool_result of the
-  transcript, which is where Claude Code records a deny's reason. There is no state file: when
+  unparsed). A call passes when every key it would deny sits in an earlier errored result of a
+  Bash call in the transcript, which is where Claude Code records a deny's reason. There is no state file: when
   two hooks deny one call Claude Code shows one reason, and with the marker alone a swallowed
   reason is shown on the next try instead of lost. No transcript allows (logged no-transcript).
   A call the practices hook also denies (a git commit or a package install with a write) shows
@@ -963,7 +963,7 @@ def key(kind, value):
 
 
 def told(event, keys):
-    """The keys whose marker sits in a tool_result of this session's transcript (an earlier deny
+    """The keys whose marker sits in an errored Bash result of this session's transcript (a deny
     of this guard reached the model), or None when there is no transcript."""
     path = transcript_of(event)
     try:
@@ -977,9 +977,12 @@ def told(event, keys):
 
 
 def marked(m, marker):
+    """Whether an errored result of a Bash call holds marker, which is how a deny is recorded. A
+    call whose own row is gone (a compaction dropped it) counts, so no deny repeats forever."""
     for _, entry in lines_with(m, marker.encode()):
         for b in content(entry):
-            if b.get("type") != "tool_result":
+            if b.get("type") != "tool_result" or not b.get("is_error") or \
+                    call_name(m, b.get("tool_use_id")) not in (None, "Bash"):
                 continue
             c = b.get("content")
             texts = [c] if isinstance(c, str) else [
@@ -987,6 +990,15 @@ def marked(m, marker):
             if any(isinstance(t, str) and marker in t for t in texts):
                 return True
     return False
+
+
+def call_name(m, tool_id):
+    """The tool of the call with this id, or None when no row holds it."""
+    for _, entry in lines_with(m, str(tool_id).encode()):
+        for b in content(entry):
+            if b.get("type") == "tool_use" and b.get("id") == tool_id:
+                return b.get("name")
+    return None
 
 
 def file_size(real):

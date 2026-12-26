@@ -452,6 +452,19 @@ class BashGuard(Fixture):
         self.entries([said])
         self.denied(command)
 
+    def test_the_marker_counts_only_in_an_errored_bash_result(self):
+        command = f"echo x > {self.NAME}"
+        reason = self.denied(command)
+        for rows in ([use("t1", "Bash", command="echo it"), result("t1", content=reason)],
+                     [use("t1", "Read", file_path="/a/b.log"), result("t1", content=reason)],
+                     [use("t1", "Read", file_path="/a/b"), result("t1", error=True, content=reason)]):
+            with self.subTest(rows=rows[0]["message"]["content"][0]["name"]):
+                self.entries(rows)
+                self.denied(command)
+        # A deny whose own call a compaction dropped still counts, so it can't repeat forever.
+        self.entries([result("t1", error=True, content=reason)])
+        self.assertIsNone(self.run_bash(command))
+
     def test_a_marker_in_a_list_content_counts(self):
         command = f"echo x > {self.NAME}"
         reason = self.denied(command)
