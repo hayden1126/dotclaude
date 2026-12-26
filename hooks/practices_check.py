@@ -240,11 +240,11 @@ transcript or, for a subagent, the parent's.
 A finding's key is `<level>|<skill>|<rule>|<path>|sha1(the stripped line)`; a level denies or
 tells only the findings whose key is new for this session and agent (the denies/ state file),
 so the resend passes and a partial fix re-tells only what is new. Each commit is judged by itself,
-so a fix or a marker in a later commit clears nothing: another session is told once more. (Judging
-at the head was tried, and each version could clear a finding the head still had.) An L2 deny also
-records a key per line it named (`L2|<skill>|<rule>|<path>|sha1(the stripped line)`); a finding on
-one of those lines was accepted at edit time and is skipped, and any other line of that rule in
-that file is still told (a transcript marker names no line, so it accepts none). A deny or
+so a fix or a marker in a later commit clears nothing: another session or agent is told once more.
+(Judging at the head was tried, and each version could clear a finding the head still had.) An L2
+deny also records a key per line it named (`L2|<skill>|<rule>|<path>|sha1(the stripped line)`); a
+finding on one of those lines was accepted at edit time and is skipped, and any other line of that
+rule in that file is still told (a transcript marker names no line, so it accepts none). A deny or
 tell names a finding by rule, path and line, never the matched text, and so does errors.log.
 
 L2b runs in PreToolUse(Bash) right after SEC-64 and reads no repo and no file. Its rule gives
@@ -2511,20 +2511,27 @@ def post_tool_use(event):
     if not new:
         return None
     state_add(event, [f.key for f in new] + cuts)
-    text = ("[practices:L3s] This commit added code that a practices rule flags. Fix it and "
-            "amend the commit, or, when one is a false positive, add `practices-allow: <id> "
-            "<reason>` to the code (on the flagged line itself for a line-scoped rule) and "
-            f"amend. {JUDGED}. Each finding is told once here.\n"
-            + (CUT_NOTE + "\n" if cuts else "")
+    text = ("[practices:L3s] " + (
+                "This commit added code that a practices rule flags. Fix it and amend the commit, "
+                "or, when one is a false positive, add `practices-allow: <id> <reason>` to the "
+                "code (on the flagged line itself for a line-scoped rule) and amend. "
+                f"{JUDGED}." if on_code(new) else LOCKED.format("This commit changed"))
+            + " Each finding is told once here.\n" + (CUT_NOTE + "\n" if cuts else "")
             + findings_text(new))
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}
 
 
-# What the deny texts say of a scan's findings: state_keys is per session, and a scan reads each
-# commit's own lines and files, never the head's.
+# What the deny texts say of a scan's findings: state_keys is per session and agent, and a scan
+# reads each commit's own lines and files, never the head's. SEC-60 is cleared by an audit, not by
+# a commit or a marker, so alone it gets LOCKED and what it says itself.
 JUDGED = ("Each commit is judged by itself, so a fix or a marker in a later commit doesn't clear a "
           "finding at a push or when a PR goes ready")
-RESEND = "a resend isn't stopped for these again in this session"
+RESEND = "a resend by the same agent isn't stopped for these again in this session"
+LOCKED = "{} a file that a practices rule asks a check for."
+
+
+def on_code(findings):
+    return any(f.skill is not ENGINE for f in findings)
 
 
 # The push gate: what a git push would send, scanned before it goes.
@@ -2616,12 +2623,15 @@ def push_gate(event, pushes, skills, cfg, ts, ctx, bounds):
 
 
 def push_reason(findings, cut=False):
-    return ("[practices:push] The commits this push would send add code that a practices rule "
-            f"flags. {JUDGED}. Fix it in the commit that added it (amend or rebase), or in a new "
-            "commit and push again. A secret has to leave the commit that added it, since the push "
-            "publishes every commit. When one is a false positive, add `practices-allow: <id> "
-            "<reason>` to the code (on the flagged line itself for a line-scoped rule). After that, "
-            f"{RESEND}.\n"
+    return ("[practices:push] " + (
+                "The commits this push would send add code that a practices rule flags. "
+                f"{JUDGED}. Fix it in the commit that added it (amend or rebase), or in a new "
+                "commit and push again. A secret has to leave the commit that added it, since the "
+                "push publishes every commit. When one is a false positive, add `practices-allow: "
+                "<id> <reason>` to the code (on the flagged line itself for a line-scoped rule)."
+                if on_code(findings) else
+                LOCKED.format("The commits this push would send change") + " Run it.")
+            + f" After that, {RESEND}.\n"
             + (CUT_NOTE + "\n" if cut else "") + findings_text(findings))
 
 

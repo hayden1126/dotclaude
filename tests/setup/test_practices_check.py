@@ -3370,7 +3370,7 @@ class L3r(BashBase):
         self.assertIn("a.ts:1", out)
         self.assertNotIn("b.ts:1", out)
         self.assertNotIn("passes this check", out)
-        self.assertIn("a resend isn't stopped for these again", out)
+        self.assertIn("a resend by the same agent isn't stopped for these again", out)
         self.review()
         reason, _ = self.pre_watching(command, sid)
         self.assertIn("b.ts:1", reason)
@@ -4047,7 +4047,7 @@ class LaterCommit(BashBase):
     text at each level says so."""
 
     JUDGED = "Each commit is judged by itself, so a fix or a marker in a later commit doesn't clear"
-    RESEND = "a resend isn't stopped for these again in this session"
+    RESEND = "a resend by the same agent isn't stopped for these again in this session"
     BAD = "x({ ...body })\n"
 
     def run_hook(self, event, stdin=None):
@@ -4084,6 +4084,25 @@ class LaterCommit(BashBase):
         for command in ("git push origin HEAD", "gh pr ready 12"):
             with self.subTest(command=command):
                 self.assertIsNone(self.told(command, "s-after"))
+
+    def test_a_subagents_deny_doesnt_pass_the_main_agents_push(self):
+        self.commit(**{"a.ts": self.BAD})
+        push = {"command": "git push origin HEAD", "session_id": "s-two"}
+        self.assertIn(self.RESEND, self.pre(**push, agent_id="a1"))
+        self.assertIsNone(self.pre(**push, agent_id="a1"))
+        self.assertIn(self.RESEND, self.pre(**push))
+
+    def test_a_lockfile_alone_gets_no_advice_on_code(self):
+        # An audit clears SEC-60, never a change to the commit or a marker.
+        self.assertIsNone(self.pre("git commit -m a", "b-lock"))
+        self.commit(**{"package-lock.json": "{}\n"})
+        texts = [self.post("git commit -m a", "b-lock"), self.told("git push origin HEAD", "s-lock")]
+        for out in texts:
+            with self.subTest(out[:20]):
+                self.assertIn("SEC-60", out)
+                for part in ("amend", "practices-allow", self.JUDGED):
+                    self.assertNotIn(part, out)
+        self.assertIn(self.RESEND, texts[1])
 
     def test_the_push_says_a_later_commit_still_publishes_a_secret(self):
         self.commit(**{"a.ts": self.BAD})

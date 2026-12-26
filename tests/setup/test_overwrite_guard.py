@@ -570,7 +570,8 @@ class BashGuard(Fixture):
         # The last two stay under the shim's 16 KB limit, so its bash cuts run (0.58 s measured
         # for 5,400 `é>>` at 16,365 characters). ${#event} counts characters only in a UTF-8
         # locale, as Claude Code's hooks get here; under C it counts bytes. A loaded machine took
-        # 2.2 s for one try, so one of five in time is enough: slow cuts are slow in each.
+        # 2.2 s for one try, so one of five in time is enough: slow cuts are slow in each (2.1 s a
+        # try with the 16 KB limit raised past the second command).
         self.fire_env["LC_ALL"] = "C.UTF-8"
         for command in ("echo é >> f; " * 5000 + "x" * 400000, "echo é >> f; " * 5000,
                         "echo é >> f; " * 1200, "é>>" * 5200):
@@ -578,9 +579,9 @@ class BashGuard(Fixture):
                 start = time.monotonic()
                 self.assertIsNone(self.run_bash(command))
                 took = time.monotonic() - start
-                if took < 2:
+                if took < 1.5:
                     break
-            self.assertLess(took, 2, len(command))
+            self.assertLess(took, 1.5, len(command))
 
     def test_review_round_2_cases(self):
         os.makedirs(os.path.join(self.proj, "sub"))

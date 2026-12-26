@@ -929,7 +929,7 @@ need nothing extra.
     scans every unpushed commit the same way and denies the push once per new finding. A commit and
     a push in one call are denied once, so the commit gets its scan first. Here and at L3r each
     commit is judged by itself, so a fix or a marker in a later commit doesn't clear a finding:
-    the resend passes, and another session is told once more.
+    the resend passes, and another session or agent is told once more.
   - **L3r:** `gh pr ready` (or `gh pr create` without `--draft`) is denied once unless this session
     ran a reviewer agent whose brief carries the head commit's `[practices:review:<sha12>]`
     marker, so a review clears only the commit it judged. The deny holds the marker and the gate
