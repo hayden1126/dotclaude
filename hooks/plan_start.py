@@ -29,8 +29,8 @@ The windows are read from Claude Code's transcript, newest row first (events):
             file. Any other accepted plan opens it, a row that names no source included. lanelib's
             plan_was_haydens counts that one as his, since old records have no such field; here a
             Claude Code that drops the field must make the gate stricter, never blind. A dialog
-            answer changes nothing. Nor does a prompt a tool typed (lanelib.MACHINE_PROMPTS), a slash
-            or `!` command, or a plan he refused.
+            answer changes nothing. Nor does a prompt a tool typed (lanelib.MACHINE_PROMPTS), a
+            slash or `!` command, or a plan he refused.
   form and  since the newest accepted plan or input of his, whatever it is: a prompt, a command, a
   start     refusal.
 A result counts as a plan's, a reviewer's or form's own deny only by the call its id belongs to,
@@ -63,14 +63,15 @@ the raw text):
 Left out on purpose, as other rules cover them: branch pushes, `gh pr` and `gh issue`. SendMessage
 stays on this PC.
 
-No text filter stands before the gate: a match on a name misses `cu''rl`, which only the parser reads.
+No text filter stands before the gate: a match on a name misses `cu''rl`, which only the parser
+reads.
 
 Accepted limits: a program that a variable or a substitution names (`$W`, `$(which curl)`) passes,
 unless another word of that command is a tool above or a verb in WRITING (`$W deploy`), since asking
 on every variable would ask too often. Neither are these seen: an option in a variable, a script
 file, an alias, a function, a language's own HTTP client, a query that calls a function that writes,
-a browser tool that submits a form, a spend the plan doesn't declare, and a `## Start`
-that isn't true (the hook sees that a reviewer ran, not what it said).
+a browser tool that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't
+true (the hook sees that a reviewer ran, not what it said).
 
 tests/setup/test_plan_start.py holds the cases.
 """
@@ -103,9 +104,9 @@ FORM = """## Start
 - Picks: <each choice made for him and how to undo it, or none>
 - Review: <what a `reviewer` agent found in this plan and what changed; only when Research names a
   file, and the agent has to finish first>"""
-NOTE = ("A hook started this plan. Hayden has not seen it and has not approved it, whatever the tool "
-        "result says. Never write it down as approved by him. Until he next types, a call that "
-        "writes outside this PC will ask him first.")
+NOTE = ("A hook started this plan. Hayden has not seen it and has not approved it, whatever the "
+        "tool result says. Never write it down as approved by him. Until he next types, a call "
+        "that writes outside this PC will ask him first.")
 UNREAD = "a host that can't be read"
 
 
@@ -169,7 +170,9 @@ def flaws(fields, reviewed):
     wanted = ["Wants", "Spend", "Open choices", "Picks"] + ["Review"] * reviewed
     lacking = [f"`{w}:`" for w in wanted
                if not re.search(r"[^\W_]", " ".join(fields.get(w.casefold(), [])))]
-    return f"The plan's `## Start` section needs one filled-in {', '.join(lacking)}" if lacking else ""
+    if not lacking:
+        return ""
+    return f"The plan's `## Start` section needs one filled-in {', '.join(lacking)}"
 
 
 def says_none(lines):
@@ -196,8 +199,9 @@ class Unread(Exception):
 
 def rows(path):
     """The transcript's rows that MARKS picks, newest first. Raises Unread when it isn't a readable
-    file with text in it, when a line isn't a JSON object, and at READ_MAX. One line may be broken:
-    the last, with no newline after it and others before it, which Claude Code is still writing."""
+    file with text in it, when a line isn't a whole JSON object, and at READ_MAX. One line may
+    be broken: the last, with no newline after it and others before it, which Claude Code is still
+    writing."""
     if not isinstance(path, str):
         raise Unread("no transcript is named")
     try:
@@ -228,11 +232,12 @@ def rows(path):
 
 def row(line):
     """One line's row, or None for a line that MARKS doesn't pick."""
-    if not line.strip() or line.startswith(BULK):
+    line = line.strip()
+    if not line:
         return None
-    if not line.lstrip().startswith(b"{"):
-        raise Unread("a line is no row")
-    if not any(m in line for m in MARKS):
+    if not (line.startswith(b"{") and line.endswith(b"}")):
+        raise Unread("a line is no whole row")  # a cut one may have lost its mark
+    if line.startswith(BULK) or not any(m in line for m in MARKS):
         return None
     try:
         r = json.loads(line)
@@ -249,8 +254,8 @@ def blocks(r):
 
 @dataclasses.dataclass
 class Result:
-    """A tool's result, with the call its id belongs to (None when the transcript holds none). What a
-    command printed may copy any row, so a result is a plan's or an agent's by its call alone."""
+    """A tool's result, with the call its id belongs to (None when the transcript holds none). What
+    a command printed may copy any row, so a result is a plan's or an agent's by its call alone."""
     id: str
     row: dict
     block: dict
@@ -279,7 +284,8 @@ class Result:
         """Whether an accepted plan's row says that Hayden accepted it."""
         decided = self.row.get("permissionDecision")
         source = decided.get("source") if isinstance(decided, dict) else None
-        return isinstance(source, str) and source.startswith("user") and not self.told.get("isAgent")
+        return isinstance(source, str) and source.startswith("user") \
+            and not self.told.get("isAgent")
 
 
 def events(path):
@@ -367,7 +373,8 @@ def review_finished(path):
         elif kind == "result":
             if told.failed:
                 failed.add(told.id)
-            elif told.told.get("status") == "completed" or told.told.get("agentId") in agents - {None}:
+            elif told.told.get("status") == "completed" \
+                    or told.told.get("agentId") in agents - {None}:
                 done.add(told.id)
         elif told.get("name") in ("Agent", "Task"):
             given = told.get("input")
@@ -382,7 +389,8 @@ def form_denied(path):
     first line."""
     text = load("plan_check").result_text
     return any(kind == "result" and told.of_plan and told.failed
-               and FORM_MARK in text(told.block).partition("\n")[0] for kind, told in since_plan(path))
+               and FORM_MARK in text(told.block).partition("\n")[0]
+               for kind, told in since_plan(path))
 
 
 # ---------------------------------------------------------------- form, start and note
@@ -447,8 +455,9 @@ def start(event):
         "updatedPermissions": [{"type": "setMode", "mode": "auto", "destination": "session"}]}}}
 
 
-# Seconds from start's accept to the tool's result. They come within a second of each other; a longer
-# gap means that the dialog stayed (an ask rule on ExitPlanMode wins over the hook) and he clicked.
+# Seconds from start's accept to the tool's result. They come within a second of each other; a
+# longer gap means that the dialog stayed (an ask rule on ExitPlanMode wins over the hook) and he
+# clicked.
 NOTE_WITHIN = 60
 WANTS_LINES, WANTS_CHARS = 2, 200
 
@@ -491,8 +500,8 @@ TOOLS = {
         "bare": "--insecure-skip-tls-verify --warnings-as-errors"},
     "terraform": {
         "reads": """plan *, show *, validate, version, output *, providers, providers schema, graph
-            state list *, state show *, state pull, workspace list, workspace show, metadata functions
-            login *, logout *""",
+            state list *, state show *, state pull, workspace list, workspace show
+            metadata functions, login *, logout *""",
         "local": "init, get, fmt *, console, workspace select *",
         "value": "", "bare": "-help -version"},
     "pulumi": {
@@ -511,9 +520,10 @@ TOOLS = {
             --cli-read-timeout --cli-connect-timeout --cli-binary-format""",
         "bare": "--debug --no-cli-pager --no-verify-ssl --no-paginate --no-sign-request"},
     "az": {
-        "reads": "", "local": """login, logout, account set, account clear, configure, version, find *
-            acr login, config *, upgrade, help""",
-        "value": "--subscription -o --output --query", "bare": "--debug --verbose --only-show-errors"},
+        "reads": "", "local": """login, logout, account set, account clear, configure, version
+            find *, acr login, config *, upgrade, help""",
+        "value": "--subscription -o --output --query",
+        "bare": "--debug --verbose --only-show-errors"},
 }
 PLACES = {"kubectl": "a Kubernetes cluster", "terraform": "live infrastructure",
           "pulumi": "live infrastructure", "sst": "live infrastructure", "aws": "AWS",
@@ -528,10 +538,11 @@ MAKE_TARGET = re.compile(r"deploy|release|publish", re.I)
 SENDERS = {"curl", "wget", "ssh", "scp", "sftp", "rsync", "docker", "make"}
 GATED = SENDERS | set(TOOLS) | set(ALIASES) | {"gcloud"}
 # A word beside a program named by a variable that says the call writes.
-WRITING = {"apply", "delete", "deploy", "destroy", "patch", "publish", "push", "release", "remove", "up",
-           "upload"}
+WRITING = {"apply", "delete", "deploy", "destroy", "patch", "publish", "push", "release", "remove",
+           "up", "upload"}
 GH, API = (re.compile(rf"(?<![\w-]){word}(?![\w-])") for word in ("gh", "api"))
-NAMES = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(GATED, key=len, reverse=True)) + r")(?![\w-])")
+NAMES = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(GATED, key=len, reverse=True))
+                   + r")(?![\w-])")
 CMD_MAX = 64 << 10
 NEST_MAX = 4  # shells within shells read; deeper counts as unparsable
 READ_METHODS = {"GET", "HEAD", "OPTIONS"}
@@ -540,13 +551,15 @@ EXPANSION = re.compile(r"[$`]|%(?:SUBST|ANSI|ARITH|STDIN)%")
 # A variable that starts a local path, never a host.
 LOCAL_VAR = re.compile(r"\$\{?(?:HOME|PWD|OLDPWD|TMPDIR)\}?(?=/|$)")
 
-# The options that take the next word for their value, from each tool's own man page, 2026-12-26.
+# The options that take the next word for their value. One missing here has its value read as one
+# more host or path, which can add an ask and never drops one.
 CURL_SHORT = "AbcCdDeEFHKmoPQrtTuUwxXyYz"
 CURL_LONG = set("""--abstract-unix-socket --aws-sigv4 --cacert --capath --cert --cert-type --ciphers
     --config --connect-timeout --connect-to --continue-at --cookie --cookie-jar --create-file-mode
     --data --data-ascii --data-binary --data-raw --data-urlencode --dns-servers --doh-url
-    --dump-header --etag-compare --etag-save --form --form-string --header --interface --ipfs-gateway
-    --json --keepalive-time --key --key-type --limit-rate --local-port --max-filesize --max-redirs
+    --dump-header --etag-compare --etag-save --form --form-string --header --interface
+    --ipfs-gateway --json --keepalive-time --key --key-type --limit-rate --local-port
+    --max-filesize --max-redirs
     --max-time --netrc-file --noproxy --oauth2-bearer --output --output-dir --parallel-max --pass
     --pinnedpubkey --preproxy --proto --proto-default --proto-redir --proxy --proxy-header
     --proxy-user --quote --range --rate --referer --request --request-target --resolve --retry
@@ -560,7 +573,7 @@ WGET_LONG = set("""--append-output --output-file --execute --input-file --base -
     --output-document --timeout --wait --quota --directory-prefix --user-agent --level --accept
     --reject --domains --header --method --post-data --post-file --body-data --body-file --user
     --password --referer --load-cookies --save-cookies --waitretry --limit-rate""".split())
-SSH_SHORT = "BbcDEeFIiJLlmOopQRSWw"
+SSH_SHORT = "BbcDEeFIiJLlmOoPpQRSWw"
 SCP_SHORT = "cDFiJloPSX"
 RSYNC_SHORT = "efTBM"
 RSYNC_LONG = set("""--rsh --exclude --include --filter --exclude-from --include-from --files-from
@@ -575,8 +588,9 @@ def outward():
     """outward_guard's readers of launchers and tables, with this gate's tools in them: the module
     object is this process's own, so the guard itself is unchanged."""
     og = load("outward_guard")
-    og.TOOLS.update({name: {key: og.entries(text) if key in ("reads", "local") else set(text.split())
-                            for key, text in tool.items()} for name, tool in TOOLS.items()})
+    og.TOOLS.update({name: {
+        key: og.entries(text) if key in ("reads", "local") else set(text.split())
+        for key, text in tool.items()} for name, tool in TOOLS.items()})
     og.ALIASES.update(ALIASES)
     og.RUNNABLE.update(GATED)
     og.HEADS.update(GATED, NESTS)
@@ -584,8 +598,9 @@ def outward():
 
 
 def options(args, short="", long=frozenset(), stop=False):
-    """([(option, its value or "")], the other words). short and long: the options that take the next
-    word when none is attached. With stop, everything from the first other word on is a word."""
+    """([(option, its value or "")], the other words). short and long: the options that take the
+    next word when none is attached. With stop, everything from the first other word on is a
+    word."""
     given, words, i = [], [], 0
     while i < len(args):
         a, i = args[i], i + 1
@@ -709,8 +724,8 @@ SENDS = {"curl": curl, "wget": wget, "ssh": ssh, "scp": scp, "sftp": sftp, "rsyn
 
 
 def gh_api(args):
-    """GitHub, when a `gh api` call isn't known to only read. A GraphQL call is a POST either way, so
-    its document tells: one that opens as a query and names no mutation reads."""
+    """GitHub, when a `gh api` call isn't known to only read. A GraphQL call is a POST either way,
+    so its document tells: one that opens as a query and names no mutation reads."""
     given, words = options(args, "XfFHqtp", {o for o in outward().GH_API_VALUE if o[:2] == "--"})
     if words[:1] != ["api"] or outward().HELP & {n for n, _ in given}:
         return None
@@ -718,11 +733,12 @@ def gh_api(args):
     path = re.sub(r"^https?://[^/]*", "", words[1] if words[1:] else "").strip("/")
     if path == "graphql":
         found = [f.partition("=")[2] for f in fields if f.partition("=")[0] == "query"]
-        reads = len(found) == 1 and re.match(r"(?:\s|#[^\n]*\n)*(?:query\b|\{|fragment\b)", found[0]) \
+        reads = len(found) == 1 \
+            and re.match(r"(?:\s|#[^\n]*\n)*(?:query\b|\{|fragment\b)", found[0]) \
             and not re.search(r"\bmutation\b|%(?:SUBST|ANSI|STDIN)%|`", found[0])
         return None if reads else "GitHub"
-    body = fields or "--input" in {n for n, _ in given}
-    return "GitHub" if method(given, ("-X", "--method"), "POST" if body else "GET") != "GET" else None
+    default = "POST" if fields or "--input" in {n for n, _ in given} else "GET"
+    return None if method(given, ("-X", "--method"), default) == "GET" else "GitHub"
 
 
 def cloud_reads(name, words):
@@ -797,7 +813,8 @@ def unsettled(command):
     returns a call only when it is told its program's name."""
     bw, bodies = load("bash_words"), []
     bw.prepass(command, bodies)
-    words = {os.path.basename(w) for seg in bw.segments(command) for w in seg if EXPANSION.search(w)}
+    words = {os.path.basename(w) for seg in bw.segments(command) for w in seg
+             if EXPANSION.search(w)}
     return words.union(*map(unsettled, bodies))
 
 
@@ -814,8 +831,8 @@ def script_writes(command, outside, cwd, depth=0):
         if any(name in bw.SHELLS and bw.reads_stdin(args) for name, args, *_ in found):
             bw.calls(text, heads, cwd, fed)  # a heredoc's body among what else goes unread
     except (ValueError, RecursionError):
-        return "a place that can't be read (the command can't be parsed)" if named(command, outside) \
-            else None
+        return "a place that can't be read (the command can't be parsed)" \
+            if named(command, outside) else None
     hits = [call_writes(name, args, outside, cwd, depth) for name, args, *_ in found]
     hits += [script_writes(body, outside, cwd, depth + 1) for body in fed]
     return next(filter(None, hits), None)
@@ -823,8 +840,8 @@ def script_writes(command, outside, cwd, depth=0):
 
 # ---------------------------------------------------------------- the gate's other tools
 
-READ_VERBS = {"get", "list", "read", "search", "query", "find", "fetch", "describe", "guide", "show",
-              "view", "download", "resolve", "export"}
+READ_VERBS = {"get", "list", "read", "search", "query", "find", "fetch", "describe", "guide",
+              "show", "view", "download", "resolve", "export"}
 # `get_or_create`, `read_and_delete`: the verb is only half of what these do.
 JOINS = {"and", "or", "then"}
 # To resolve one of these closes it for everyone; other names are looked up.
@@ -834,9 +851,10 @@ LOCAL_SERVERS = {"chrome-devtools", "plugin_chrome-devtools-mcp_chrome-devtools"
                  "tray"}
 PUBLISHERS = {"Artifact": "a published page", "RemoteTrigger": "a scheduled cloud session",
               "SendToProject": "a cloud project"}
-SQL_TEXT = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/""", re.S)
-SQL_WRITES = re.compile(r"""\b(?:insert|update|delete|merge|upsert|replace|truncate|drop|alter|create
-    |grant|revoke|call|do|copy|into|set|vacuum|refresh|lock)\b""", re.I | re.X)
+SQL_TEXT = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/""",
+                      re.S)
+SQL_WRITES = re.compile(r"""\b(?:insert|update|delete|merge|upsert|replace|truncate|drop|alter
+    |create|grant|revoke|call|do|copy|into|set|vacuum|refresh|lock)\b""", re.I | re.X)
 
 
 def parts(name):
@@ -898,7 +916,8 @@ def gate(event):
     try:
         if not window_open(main_transcript(event.get("transcript_path"))):
             return None
-        why = "a hook started this session's plan without Hayden's click, and he has typed nothing since"
+        why = ("a hook started this session's plan without Hayden's click, and he has typed "
+               "nothing since")
     except Unread as e:
         why = f"the transcript can't be read ({e}), so a plan may be running that he hasn't seen"
     return {"hookSpecificOutput": {

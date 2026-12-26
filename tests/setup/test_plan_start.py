@@ -208,6 +208,8 @@ class Window(Files):
                            ("a cut row before others", self.transcript(
                                typed(), raw=self.CUT + b"\n" + json.dumps(call("Bash")).encode()
                                + b"\n", name="cut")),
+                           ("a row cut before its mark", self.transcript(
+                               typed(), *HOOKED, raw=b'{"parentUuid":"x","type":"us\n', name="us")),
                            ("a cut row at the start", self.transcript(
                                raw=self.CUT[5:] + b"\n" + json.dumps(call("Bash")).encode() + b"\n",
                                name="head"))):
