@@ -702,7 +702,7 @@ same, and a note from the hook corrects it. Never cite it as his yes, never put 
 on it, and never tell another lane that he approved it. Pushes, merges, deploys, deletes and spend
 keep the asks they have. Until he types a prompt in that lane, or accepts a plan himself, the hook
 also asks him before a call that visibly writes outside this PC: a connector's write, a published
-page, a write through gh's API, a sandbox-off `curl` or `ssh`. A dialog answer or a slash command doesn't
+page, a write by gh or curl, a sandbox-off `ssh`. A dialog answer or a slash command doesn't
 end that.
 
 `lane init --no-plan-start` turns it off for the repo, with no ask. An `ask` rule for `ExitPlanMode`

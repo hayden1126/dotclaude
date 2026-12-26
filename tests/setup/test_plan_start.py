@@ -194,7 +194,7 @@ class Window(Files):
                 ("a printed prompt", [*HOOKED, *printed(typed(), midturn(), **user)], True),
                 ("a printed hook's plan", [*CLICKED, *printed(*HOOKED)], False)):
             with self.subTest(name):
-                self.assertIs(P.window_open(self.transcript(*rows)), is_open)
+                self.assertIs(bool(P.window_open(self.transcript(*rows))), is_open)
 
     def test_a_prompt_a_tool_types_and_a_command_close_nothing(self):
         lane = {"id": "alpha", "path": "/x"}
@@ -206,6 +206,14 @@ class Window(Files):
             for row in (typed(text), typed([{"type": "text", "text": text}]), midturn(text)):
                 with self.subTest(text=text, row=row["type"]):
                     self.assertTrue(P.window_open(self.transcript(*HOOKED, row)))
+
+    def test_the_reason_says_what_is_known(self):
+        self.assertEqual(P.window_open(self.transcript(typed(), *HOOKED)), P.STARTED)
+        self.assertEqual(P.window_open(self.transcript(typed(), HOOKED[0])), P.UNSETTLED)
+
+    def test_startup_rows_out_of_order_are_a_start(self):
+        path = self.lost({**typed("/model")}, {**FIRST}, call("Bash"))
+        self.assertFalse(P.window_open(path))
 
     def test_a_prompt_with_a_picture_closes_it(self):
         row = typed([{"type": "text", "text": "like this [Image #1]"}, {"type": "image"}])
@@ -655,6 +663,8 @@ gh api graphql
 gh api /graphql -f query='mutation($x:ID!){a}'
 command gh api -X POST repos/o/r/issues
 gh run cancel 5
+gh run cancel 5 -Rhayden/x
+lane trial --run "gh run cancel 5"
 gh run delete 5
 gh -R o/r run cancel 5
 gh secret set T --body x
@@ -694,6 +704,11 @@ gh api graphql -f query='query($o:String!){a(o:$o){b}}' -f o=x --jq .data
 gh api repos/o/r/issues --help
 gh pr create --title x --body 'gh api -X POST y'
 gh issue comment 5 --body x
+lane note "asked gh to rerun the check"
+lane note "Hayden's ok, curl says 200"
+stat -c '%n' /usr/bin/gh /usr/bin/git
+cp stubs/gh "$T/bin/"
+[[ $t == gh ]]
 gh pr merge 5
 gh run list --limit 5
 gh run view 5 --log-failed
@@ -833,6 +848,8 @@ source <(echo ssh host rm x)
 dash -c 'kubectl apply -f x'
 ksh -c "ssh host rm x"
 flock /tmp/l bash -c 'kubectl apply -f x'
+setsid flock /tmp/l -c 'kubectl apply -f x'
+timeout -s KILL 60 flock /tmp/l -c 'kubectl apply -f x'
 $W deploy
 $(which tool) publish
 x=$($W deploy)
@@ -1026,6 +1043,8 @@ class Table(unittest.TestCase):
                       {"query": "query { x }"}, {"method": "get"}, {"method": "HEAD"}):
             with self.subTest(given=given):
                 self.assertIsNone(P.outside_write("mcp__db__query", given, None))
+        for text in ("truncate text with ellipsis", "create policy for authenticated users"):
+            self.assertIsNone(P.outside_write("mcp__x__query-docs", {"query": text}, None))
 
     def test_a_monitor_s_command_is_read_as_bash_s_and_a_cloud_agent_asks(self):
         for given in ({"command": "gh api -X PUT x"}, {"command": "curl -d a=1 https://x.example"},

@@ -3248,15 +3248,18 @@ def plan_unclicked(path: str) -> bool:
     """Whether the newest accepted plan in the transcript at path started without Hayden's click
     and he has given no input of his own since: a prompt he typed (not one a tool typed,
     MACHINE_PROMPTS) or a dialog he answered. A slash or ! command and a refused call say
-    nothing about the plan, so they don't count. By file order, since the wall clock steps.
+    nothing about the plan, so they don't count, nor does a prompt that he sent before the start
+    and that waited for the model. By file order but for that one, since the wall clock steps.
     False with no file; raises TurnUnread as transcript_records does."""
-    unclicked = False
+    unclicked, began = False, ""
     for _, rec in transcript_records(path, may_be_turn):
         is_turn, kind = turn_kind(rec)
         if not is_turn:
             continue
         if kind == "plan-start":
-            unclicked = True
+            unclicked, began = True, str(rec.get("timestamp") or "~")
+        elif rec.get("type") == "attachment" and str(rec.get("timestamp") or "") <= began:
+            continue  # stamps of one form, which sort as text
         elif kind in ("approval", "answer") or kind == "human" and not commanded(rec) and not (
                 turn_text(rec) or "").lstrip().startswith(MACHINE_PROMPTS):
             unclicked = False

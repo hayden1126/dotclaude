@@ -915,8 +915,8 @@ need nothing extra.
   prompt or accepts a plan himself, asks before each call that visibly writes outside this PC (a
   connector's write, a published page, a write by `gh` or `curl`, a sandbox-off `ssh` or `kubectl`).
   The start
-  fails to the dialog and the gate fails closed to an ask, so a broken gate asks before every Bash
-  and connector call, in every repo. docs/lanes.md, "Plans that start without a click", has the
+  fails to the dialog and the gate fails closed to an ask, so a broken gate asks before every Bash,
+  Monitor, Agent and connector call, in every repo. docs/lanes.md, "Plans that start without a click", has the
   design, who can write what decides it, and the limits.
 - **PreToolUse(`Edit|Write|MultiEdit|Bash`), PostToolUse(`Bash`) and SessionStart:
   `practices-check.sh`** (in this repo).

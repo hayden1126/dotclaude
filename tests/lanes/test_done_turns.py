@@ -171,6 +171,8 @@ class LastTurn(unittest.TestCase):
                 ("a start, then a click", [start, at(clicked, 20)], False),
                 ("he typed", [start, at(typed, 20)], False),
                 ("he typed mid-turn", [start, queued(self.t + 20)], False),
+                ("he sent it before the start", [start, queued(self.t + 5)], True),
+                ("the same, and typed after", [start, queued(self.t + 5), at(typed, 20)], False),
                 ("he sent an image", [start, at(typed, 20, [{"type": "image"}])], False),
                 ("he answered a dialog", [start, at(answer, 20)], False),
                 ("he typed before it", [at(typed, 5), start], True),

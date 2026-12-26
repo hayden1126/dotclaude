@@ -215,7 +215,8 @@ def rows(path):
             pos = end = f.seek(0, os.SEEK_END)
             if not end:
                 raise Unread("it is empty")
-            carry, writing, oldest = b"", True, None
+            # The startup rows may be out of order, so the parentless one is among the first few.
+            carry, writing, oldest = b"", True, collections.deque(maxlen=20)
             while pos:
                 if end - pos >= READ_MAX:
                     raise Unread("it is too long")
@@ -231,9 +232,9 @@ def rows(path):
                     with contextlib.suppress(Unread) if lines or pos else contextlib.nullcontext():
                         lines.append(b"" if row(last) is None else last)
                 yield from filter(None, map(row, reversed(lines)))
-                oldest = next((n for n in lines if b'"parentUuid"' in n
-                               and not n.startswith(BULK)), oldest)
-            if oldest is None or json.loads(oldest).get("parentUuid", "") is not None:
+                oldest.extend(n for n in reversed(lines) if b'"parentUuid"' in n
+                              and not n.startswith(BULK))
+            if all(json.loads(n).get("parentUuid", "") is not None for n in oldest):
                 raise Unread("its start is lost")
     except (OSError, ValueError) as e:  # ValueError: a NUL in the path
         raise Unread(f"{type(e).__name__}")
@@ -354,10 +355,16 @@ def is_prompt(text):
     return bool(text) and not text.startswith((*COMMANDS, *lanelib().MACHINE_PROMPTS))
 
 
+STARTED = ("a hook started this session's plan without Hayden's click, and he has typed nothing "
+           "since")
+UNSETTLED = "this session's newest plan has no recorded answer yet"
+
+
 def window_open(path):
-    """Whether the newest plan started without his click and he has typed no prompt since. One
+    """Why the window is open, or "": the newest plan started without his click (STARTED) and he has
+    typed no prompt since. One
     that he sent before the start and that waited says nothing of the plan, so it doesn't count. A
-    plan with no result counts as started: its row may still be on its way."""
+    plan with no result counts too (UNSETTLED): its row may still be on its way."""
     ended, unsettled, waited = set(), set(), ""  # a call may have a copy after its result
     for kind, told in events(path):
         if kind == "result":
@@ -365,15 +372,16 @@ def window_open(path):
             unsettled.discard(told.id)
             if told.accepted_plan:
                 # ISO 8601 stamps of one form, so they sort as text; a row without one is no proof.
-                return bool(unsettled) or not told.clicked \
-                    and not str(told.row.get("timestamp", "~")) <= waited
+                if told.clicked or str(told.row.get("timestamp", "~")) <= waited:
+                    break
+                return STARTED
         elif kind == "call" and told.get("name") == "ExitPlanMode":
             unsettled |= {told.get("id")} - ended
         elif kind == "input" and is_prompt(told[0]):
             if told[1] is None:
                 break
             waited = max(waited, told[1] if told[1][:1].isdigit() else "")
-    return bool(unsettled)
+    return UNSETTLED if unsettled else ""
 
 
 def since_plan(path):
@@ -569,7 +577,7 @@ GATED = SENDERS | set(TOOLS) | set(ALIASES) | {"gcloud"}
 # A word beside a program named by a variable that says the call writes.
 WRITING = {"apply", "delete", "deploy", "destroy", "patch", "publish", "push", "release", "remove",
            "up", "upload"}
-# gh's own commands that pass, beside `gh api` (gh_api) and the two that other rules cover, `pr` and
+# gh's own commands that pass, beside `gh api` and the two that other rules cover, `pr` and
 # `issue`: they read, or act on this PC alone.
 GH = """run list *, run view *, run watch *, run download *, workflow list *, workflow view *
     repo view *, repo list *, repo clone *, release list *, release view *, release download *
@@ -773,7 +781,7 @@ def gh(args):
     document tells: one that opens as a query and names no mutation reads."""
     og = outward()
     given, words = options(args, "XfFHqtp", {o for o in og.GH_API_VALUE if o[:2] == "--"})
-    if og.HELP & {n for n, _ in given}:
+    if og.HELP & set(args):  # not given's names: `-Rh/r` holds an h
         return None
     if words[:1] != ["api"]:
         words = og.words_of({"value": {"-R", "--repo"}, "bare": {"--version"}}, args)
@@ -821,10 +829,12 @@ NESTS = SHELLS | {"eval", "xargs", "find"}
 TEXT = {"echo", "printf", "cat", "ls", "man", "tldr", "which", "whereis", "type", "hash", "alias",
         "apt", "apt-get", "brew", "dpkg", "pacman", "dnf", "yum", "snap", "pip", "git", "test", "[",
         "pgrep", "pkill", "killall", "cd", "export", "set", "read", "for", "case", "grep", "egrep",
-        "fgrep", "rg", "sed", "awk", "jq"}
+        "fgrep", "rg", "sed", "awk", "jq", "stat", "file", "cp", "mv", "ln", "rm", "mkdir", "touch",
+        "chmod", "chown", "diff", "cmp", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "tee",
+        "readlink", "realpath", "basename", "dirname", "du", "tar", "ps", "[["}
 # Programs that also run a command given as one quoted word: `watch 'curl ...'`.
 QUOTED = {"watch", "flock", "parallel", "script", "su", "runuser", "tmux", "screen", "entr",
-          "hyperfine", "strace", "unbuffer", "lane", "trap", "doppler", "mise", "env -S"}
+          "hyperfine", "strace", "unbuffer", "trap", "doppler", "mise", "env -S"}
 
 
 def nested(name, args):
@@ -844,7 +854,7 @@ def nested(name, args):
 
 def call_writes(name, args, outside, cwd, depth):
     """Where one simple command may write outside this PC, or None. outside: whether the sandbox is
-    off or has extra hosts, without which only gh reaches anything."""
+    off or has extra hosts, without which only gh, curl and wget are judged."""
     og = outward()
     name, args, _ = og.unwrap(name, args)
     name = og.program(name)
@@ -870,10 +880,16 @@ def call_writes(name, args, outside, cwd, depth):
         return tool(name, args) if outside else None
     if name in SENDS or name in TEXT:
         return None
+    if name == "lane":  # its other words are prose (`lane note`) and names
+        runs = [args[i:] for i, a in enumerate(args, 1) if a == "--"][:1]
+        found = [call_writes(r[0], r[1:], outside, cwd, depth + 1) for r in runs if r]
+        found += [script_writes(v, outside, cwd, depth + 1)
+                  for n, v in options(args, long={"--run"})[0] if n == "--run"]
+        return next(filter(None, found), None)
     # Any other program may run the command among its words (`flock /tmp/l kubectl apply`), so the
     # names are looked for there, not the launchers in a list.
     found = (call_writes(a, args[i:], outside, cwd, depth + 1) for i, a in enumerate(args, 1)
-             if og.program(a) in GATED | NESTS | {"gh"}) if depth <= NEST_MAX else ()
+             if og.program(a) in GATED | NESTS | QUOTED | {"gh"}) if depth <= NEST_MAX else ()
     if place := next(filter(None, found), None):
         return place
     scripts = (re.sub(r"^--?[\w-]+=", "", a) for a in args if re.search(r"\s", a)) \
@@ -1002,6 +1018,10 @@ def sql_reads(text):
         and ";" not in bare and not SQL_WRITES.search(bare)
 
 
+# Words of a tool whose `query` is prose: `query-docs`.
+PROSE = {"docs", "doc", "documentation", "search", "web"}
+
+
 def connector_reads(name, given):
     """Whether an MCP tool passes: a local server's, a read by its name, a select, or one of the
     reads a delegated agent is allowed (policy.toml)."""
@@ -1013,7 +1033,8 @@ def connector_reads(name, given):
         return bool(texts) and all(map(sql_reads, texts))
     # A read's name says nothing of the statement it is given (`query`, `query_rw`).
     if any(key in given and not sql_reads(given[key]) for key in ("sql", "statement")) \
-            or isinstance(given.get("query"), str) and STATEMENT.search(given["query"]) \
+            or isinstance(given.get("query"), str) and not PROSE & set(parts(last)) \
+            and STATEMENT.search(given["query"]) \
             or str(given.get("method", "GET")).upper() not in READ_METHODS:
         return False
     if server and verb_reads(last):
@@ -1050,10 +1071,9 @@ def gate(event):
     if not place:
         return None
     try:
-        if not window_open(main_transcript(event.get("transcript_path"))):
+        why = window_open(main_transcript(event.get("transcript_path")))
+        if not why:
             return None
-        why = ("a hook started this session's plan without Hayden's click, and he has typed "
-               "nothing since")
     except Unread as e:
         why = f"the transcript can't be read ({e}), so a plan may be running that he hasn't seen"
     return {"hookSpecificOutput": {
