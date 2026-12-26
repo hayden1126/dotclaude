@@ -568,9 +568,37 @@ class Keys(Drawn):
                     self.assertEqual(self.press("w"), [("width",)])
                     self.assertEqual(self.view.selected, {"enter": None, "esc": None, "tab": ("open", 1),
                                                           "back tab": ("open", 1)}.get(end, ("open", 2)))
-        self.press("s")
-        self.click("Run it")
-        self.assertEqual(self.press("w"), [("width",)])
+        for end in (lambda: self.click("Run it"), lambda: self.view.on(Key("blur"))):  # he went to Claude
+            self.press("s")
+            end()
+            self.assertEqual(self.press("w"), [("width",)])
+
+    def test_words_that_begin_with_a_are_words_too(self):
+        """In one read, or after another letter: with a row to write on, one of no use, and none."""
+        shown = board(item(1, copy="ls"), item(2, state="ticked"))
+        for row, texts in ((None, ["and so on"]), (("checked", ""), ["and so on"]), (("checked", ""), ["a"]),
+                           (("open", 1), ["c", "an you"]), (("open", 1), ["c", "a"])):
+            with self.subTest(row=row, texts=texts):
+                self.press("esc")
+                self.draw(shown)
+                self.view.selected = row
+                for text in texts:
+                    self.view.on(Text(text))
+                self.assertIsNone(self.view.field)
+                self.assertIn("This isn't Claude's pane", self.draw())
+                self.assertEqual(self.press("w", "m", "h"), [])
+
+    def test_no_letter_counts_right_after_words_and_enter(self):
+        self.draw(board(item(1)))
+        for end in ("enter", "esc"):
+            self.view.on(Text("s"))
+            self.time += 0.1
+            self.view.on(Key(end))
+            self.time += 0.1
+            self.assertEqual(self.view.on(Text("w")), [])
+            self.time += trayview.STILL + 0.1
+            self.assertEqual(self.view.on(Text("w")), [("width",)])
+            self.time += 1
 
     def test_an_arrow_goes_back_to_the_row_that_words_left(self):
         self.draw(board(item(1), item(2), item(3)))
@@ -766,6 +794,7 @@ class Keys(Drawn):
         self.assertEqual(self.view.on(Text("ayes")), [("draft", 1, "yes")])
         self.assertEqual(self.view.field, 1)
         self.press("esc")
+        self.assertEqual(self.press("w"), [("width",)])  # they were words for the item, not for Claude
         self.assertEqual(self.view.on(Text("xx")), [])
 
     def test_the_last_row_names_no_key_for_what_is_only_under_the_pointer(self):

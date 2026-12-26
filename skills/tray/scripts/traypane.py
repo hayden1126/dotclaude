@@ -384,8 +384,10 @@ class Pane:
         if event == trayterm.Key("focus"):
             self.asked = float("-inf")  # its title shows from now on
         acts = self.view.on(event)
+        start = time.monotonic()
         for act, *args in acts:
             getattr(self, f"do_{act}")(*args)
+        self.view.waited(time.monotonic() - start)
         return bool(acts)
 
     def do_small(self) -> None:

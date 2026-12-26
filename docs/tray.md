@@ -82,13 +82,14 @@ item do nothing until a row is selected with the arrows, so words meant for Clau
 anything. For the same reason a letter counts for nothing within 0.4 seconds of a different one, unless an
 arrow or Tab came between them (`w` and `m` may follow each other, and `a` a Space or `x`). After a letter
 that is no key, or a paste, he is taken to be typing to Claude: the selected row is given up, no letter
-counts at any pace, and the last row says so, until an arrow, Tab, Enter, Esc or a click. An arrow goes
-back to that row, and Esc to Claude. Only what is on the screen can be selected. A click counts for
-nothing where the rows moved less than 0.4 seconds ago, and a click or key does on an item that came or
-changed that recently. A key held down or pressed twice ticks, removes or takes back one item, not the
-next one too, unless the keyboard starts repeating later than those 0.4 seconds. `a` on a row with no open
-item says that there is nothing to write on, and gives up the selected row. The selection moves on once
-the store has taken a tick or removal, so when that fails, a second try is for the same item.
+counts at any pace, and the last row says so, until an arrow, Tab, Enter, Esc or a click, or until he
+leaves the Tray. An arrow goes back to that row, and Esc to Claude. Only what is on the screen can be
+selected. A click counts for nothing where the rows moved less than 0.4 seconds ago, and a click or key
+does on an item that came or changed that recently. A key held down or pressed twice ticks, removes or
+takes back one item, not the next one too, unless the keyboard starts repeating later than those 0.4
+seconds. `a` on a row with no open item says that there is nothing to write on, and gives up the selected
+row. The selection moves on once the store has taken a tick or removal, so when that fails, a second try
+is for the same item.
 
 **What he types** is stored with each key, so it outlives the pane. When the item changes meanwhile, Enter
 first shows him that, and sends only when pressed again after 0.4 seconds. The same goes for the Enter

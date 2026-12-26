@@ -330,8 +330,8 @@ class View:
 
     def waited(self, seconds: float) -> None:
         """The Tray was busy for so long. What he pressed meanwhile came sooner than it seems."""
-        self.acted += seconds
-        self.entered += seconds
+        self.acted = min(self.acted + seconds, self.clock())
+        self.entered = min(self.entered + seconds, self.clock())
 
     def copied(self, *target) -> None:
         self.is_copied = target
@@ -763,6 +763,7 @@ class View:
                 self.wheel(y, WHEEL if way == "wheel down" else -WHEEL)
             case Key("blur"):
                 self.hover = self.cut = None
+                self.is_talking = False
             case Key("focus"):
                 self.cut = None  # the item was closed while he was elsewhere, so nothing goes on here
             case Key(name) if self.typing_on() is not None:
@@ -772,11 +773,11 @@ class View:
             case Key(name):
                 return self.key(name)
             case Text(text, is_paste):
-                if not is_paste and (text[0] == "a" or not set(text) - LETTERS):
-                    return self.letter(text)
-                self.is_talking = True
-                if self.selected:
-                    self.selected, self.left = None, self.selected
+                is_word = is_paste or bool(set(text) - LETTERS)
+                acts = self.letter(text) if not is_word or not is_paste and text[0] == "a" else []
+                if is_word and self.field is None:
+                    self.talk()
+                return acts
         return []
 
     @staticmethod
@@ -981,6 +982,13 @@ class View:
                 self.selected = None
         return []
 
+    def talk(self) -> None:
+        """What he types is for Claude, so the row he is on is given up."""
+        self.is_talking = True
+        self.letter_was, self.was_key, self.acted = "words", False, self.clock()
+        if self.selected:
+            self.selected, self.left = None, self.selected
+
     def letter(self, text: str) -> list[tuple]:
         """The letters that change something need a row to be selected: he may be typing to Claude
         with the focus still here. For the same reason a letter silences those that come within STILL
@@ -1000,8 +1008,7 @@ class View:
         elif text[0] == "a" and kind:
             if item and not is_word:
                 return self.begin(item, text[1:])
-            # So that the words he goes on with are no keys here, and Enter sends none of them.
-            self.selected, self.left = None, self.selected
+            self.talk()  # so that the words he goes on with are no keys here, and Enter sends none
             if not item:
                 self.say("There is nothing to write on in that row. Select an open item first.")
         elif is_word:

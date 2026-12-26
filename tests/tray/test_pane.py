@@ -122,6 +122,40 @@ class OnAStore(unittest.TestCase):
         self.assertEqual([r["data"] for r in self.d.execute("select data from event where what='note'")],
                          ["run it on staging!"])
 
+    def test_words_that_come_while_a_copy_waits_for_tmux_are_words(self):
+        traystore.op(self.d, self.pane.at, "s", {"action": "edit", "id": 1, "rev": 1,
+                                                "body": {"copy": "ls"}})
+        self.pane.stamp = None
+        self.pane.look()
+        self.pane.draw()
+        time.sleep(trayview.STILL)
+        self.does(trayterm.Key("down"))
+
+        def slow(*_):
+            time.sleep(trayview.STILL + 0.1)
+            return "on"
+        with mock.patch.object(traypane, "tmux", slow):
+            self.does(trayterm.Text("c"), trayterm.Text("an you look"), trayterm.Key("enter"))
+        self.assertIsNotNone(self.pane.to_copy)
+        self.assertEqual(self.d.execute("select count(*) from event where what='note'").fetchone()[0], 0)
+
+    def test_enter_twice_while_the_store_is_slow_opens_the_field_and_sends_nothing(self):
+        traystore.keep_draft(self.d, 1, "maybe not")
+        self.pane.stamp = None
+        self.pane.look()
+        self.pane.draw()
+        time.sleep(trayview.STILL)
+        opened = traystore.opened
+
+        def slow(*args):
+            time.sleep(trayview.STILL + 0.1)
+            opened(*args)
+        self.does(trayterm.Key("down"), trayterm.Key("down"))
+        with mock.patch.object(traystore, "opened", slow):
+            self.does(trayterm.Key("enter"), trayterm.Key("enter"))
+        self.assertEqual(self.pane.view.field, 1)
+        self.assertEqual(self.d.execute("select count(*) from event where what='note'").fetchone()[0], 0)
+
     def test_a_key_pressed_twice_while_tmux_is_slow_acts_on_one_item(self):
         def slow(*_):
             time.sleep(trayview.STILL + 0.1)
