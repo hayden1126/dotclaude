@@ -460,45 +460,62 @@ class Digest(Hub):
         a lecture form is checked the same way, and so is a run of a'a'a' with no possessive in
         it: the bare form's possessive once rescanned it from every letter (one search took 0.58 s
         at n=5000 and 8.83 s at n=20000). The forms for a lecture with no recording are checked
-        too: many possessives before one, many copies of one cut short, and long numbers."""
+        too: many possessives before one, many copies of one cut short, and long numbers.
+
+        A busy machine slows any search, so the limit is on growth: 8 times the text may cost up to
+        24 times the CPU time. A linear search costs 8 to 12 times, a quadratic one about 64. The
+        least of up to three times counts, and one try is enough when it is under the limit."""
         code = (
-            "import importlib.machinery, importlib.util, sys, time\n"
+            "import importlib.machinery, importlib.util, json, sys, time\n"
             "loader = importlib.machinery.SourceFileLoader('ed_pull', sys.argv[1])\n"
             "ed_pull = importlib.util.module_from_spec(importlib.util.spec_from_loader('ed_pull', loader))\n"
             "loader.exec_module(ed_pull)\n"
-            "crafted = sys.stdin.read()  # 20000 possessives are too long for an argument\n"
-            "post = {'title': crafted, 'document': 'Thanks.'}\n"
-            "body = {'title': 'A question', 'document': crafted}\n"
-            "start = time.monotonic()\n"
-            "why = (ed_pull.important(post), ed_pull.important(body), ed_pull.tags_of(crafted),\n"
-            "       ed_pull.quote(crafted))\n"
-            "print(time.monotonic() - start, why[:3])\n")
-        # A lecture's number gives a post the scope tag, never the logistics one here.
-        for crafted, tags in (("recording of " + "today's " * 60 + "x", []),
-                              ("captions for " + "today's " * 60 + "x", []),
-                              ("was " + "today's " * 20000 + "x", []),
-                              ("no recording of " + "today's " * 20000 + "x", []),
-                              ("was " + "a'" * 20000, []),
-                              ("my missing recording " * 20000, []),
-                              ("a'" * 20000, []),
-                              ("today's " * 20000 + "lecture doesn't have a x", []),
-                              ("today's " * 20000 + "lecture is missing a x", []),
-                              ("were " + "today's " * 20000 + "lectures 12 and 13 x", ["scope"]),
-                              ("lectures 12 and 13 don't have any " * 5000, ["scope"]),
-                              ("lectures 12, 13 are missing the " * 5000, ["scope"]),
-                              ("lectures " + "1" * 20000 + "-" + "1" * 20000 + " have no x", ["scope"]),
-                              ("captions for lectures " + "1" * 20000 + "-" + "1" * 20000 + "'s slides", ["scope"]),
-                              ("re-recorded " + "today's " * 20000 + "lec and x", []),
-                              ("lectures 12 and 13 have still got " * 5000, ["scope"])):
-            try:
-                r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT], input=crafted,
-                                   capture_output=True, text=True, timeout=20)
-            except subprocess.TimeoutExpired:
-                self.fail(f"the recording terms took over 20 s on a crafted post: {crafted[:30]}...")
-            self.assertEqual(r.returncode, 0, r.stderr)
-            took, why = r.stdout.split(" ", 1)
-            self.assertLess(float(took), 1.0)
-            self.assertEqual(why.strip(), f"([], [], {tags})")
+            "def search(crafted):\n"
+            "    post = {'title': crafted, 'document': 'Thanks.'}\n"
+            "    body = {'title': 'A question', 'document': crafted}\n"
+            "    start = time.process_time()\n"
+            "    why = (ed_pull.important(post), ed_pull.important(body), ed_pull.tags_of(crafted),\n"
+            "           ed_pull.quote(crafted))\n"
+            "    return time.process_time() - start, why[:3]\n"
+            "small, big = json.load(sys.stdin)  # too long for an argument\n"
+            "least = [float('inf')] * 2\n"
+            "for _ in range(3):\n"
+            "    (few, _), (many, why) = search(small), search(big)\n"
+            "    least = [min(least[0], few), min(least[1], many)]\n"
+            "    growth = least[1] / least[0]\n"
+            "    if growth < 24:\n"
+            "        break\n"
+            "print(growth, why)\n")
+        # A lecture's number gives a post the scope tag, never the logistics one here. The two of
+        # 60 copies, whatever n is, are for the doubling search, which only the timeout can end.
+        for craft, tags in ((lambda n: "recording of " + "today's " * 60 + "x", []),
+                            (lambda n: "captions for " + "today's " * 60 + "x", []),
+                            (lambda n: "was " + "today's " * n + "x", []),
+                            (lambda n: "no recording of " + "today's " * n + "x", []),
+                            (lambda n: "was " + "a'" * n, []),
+                            (lambda n: "my missing recording " * n, []),
+                            (lambda n: "a'" * n, []),
+                            (lambda n: "today's " * n + "lecture doesn't have a x", []),
+                            (lambda n: "today's " * n + "lecture is missing a x", []),
+                            (lambda n: "were " + "today's " * n + "lectures 12 and 13 x", ["scope"]),
+                            (lambda n: "lectures 12 and 13 don't have any " * (n // 4), ["scope"]),
+                            (lambda n: "lectures 12, 13 are missing the " * (n // 4), ["scope"]),
+                            (lambda n: "lectures " + "1" * n + "-" + "1" * n + " have no x", ["scope"]),
+                            (lambda n: "captions for lectures " + "1" * n + "-" + "1" * n + "'s slides", ["scope"]),
+                            (lambda n: "re-recorded " + "today's " * n + "lec and x", []),
+                            (lambda n: "lectures 12 and 13 have still got " * (n // 4), ["scope"])):
+            small, big = craft(2500), craft(20000)
+            with self.subTest(crafted=big[:30]):
+                try:
+                    r = subprocess.run([sys.executable, "-I", "-c", code, SCRIPT],
+                                       input=json.dumps([small, big]), capture_output=True, text=True,
+                                       timeout=20)
+                except subprocess.TimeoutExpired:
+                    self.fail("the recording terms took over 20 s on a crafted post")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                growth, why = r.stdout.split(" ", 1)
+                self.assertLess(float(growth), 24)
+                self.assertEqual(why.strip(), f"([], [], {tags})")
 
 
 class Cursor(Hub):
