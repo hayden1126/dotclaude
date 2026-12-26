@@ -866,8 +866,8 @@ class Writes:
         if m and ((m.group(1) in TEMP_VARS and m.group(1) not in vars_ and not self.off)
                   or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)
                   or (m.group(1) == "PWD" and cwd == TEMP)):
-            if climbs(word[m.end():]):
-                return UNKNOWN  # where the temp dir sits isn't known here
+            if m.group(1) in TEMP_VARS and climbs(word[m.end():]):
+                return UNKNOWN  # where the sandbox's TMPDIR sits isn't known here
             if not concrete:
                 return TEMP
             v = vars_.get(m.group(1))

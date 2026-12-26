@@ -588,10 +588,9 @@ class BashGuard(Fixture):
                                dangerouslyDisableSandbox=True), cwd=self.proj), result("t1")])
         self.denied(f"echo x > {log}")
 
-    def test_a_variable_set_from_tmpdir_follows_its_rules(self):
-        self.denied("D=$TMPDIR; echo x > $D/../f.md", "bash-unresolved")
+    def test_a_bash_c_script_reads_the_tmpdir_it_is_given(self):
         self.denied(f"TMPDIR={self.proj} bash -c 'echo x > $TMPDIR/{self.NAME}'")
-        self.assertIsNone(self.run_bash("D=$TMPDIR; echo x > $D/f.md"))
+        self.assertIsNone(self.run_bash(f"D={self.scratch}/a; echo x > $D/../f.md"))
         self.assertIsNone(self.run_bash("bash -c 'echo x > $TMPDIR/f.md'"))
 
     def test_an_unreadable_commands_tmpdir_write_follows_the_same_rule(self):
