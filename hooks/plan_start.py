@@ -587,12 +587,16 @@ DOCKER_PUSH = """push, image push, manifest push, compose push, build: --push, b
 DOCKER_OUTPUT = re.compile(r"\b(?:type=registry|push=true)\b")  # build's --output, bake's --set
 DOCKER_READS = {"ps", "logs", "images", "inspect", "info", "version", "stats", "top", "events",
                 "ls", "list"}
-DOCKER_NOUNS = {"builder", "buildx", "config", "container", "context", "image", "manifest", "network",
-                "node", "plugin", "pod", "secret", "service", "stack", "swarm", "system", "volume"}
+DOCKER_NOUNS = {"builder", "buildx", "config", "container", "context", "image", "manifest",
+                "network", "node", "plugin", "pod", "secret", "service", "stack", "swarm", "system",
+                "volume"}
+DOCKER_LONG = {"--config", "--log-level", "--tlscacert", "--tlscert", "--tlskey", "--identity"}
 COMPOSE_LONG = {"--file", "--project-name", "--profile", "--env-file", "--project-directory",
                 "--ansi", "--progress", "--parallel"}
-DOCKER_HERE = {"", "default", "desktop-linux", "rootless", "colima", "orbstack"}  # contexts
-DOCKER_ENV = {"DOCKER_HOST": "--host", "DOCKER_CONTEXT": "--context"}
+DOCKER_HERE = {"", "default", "desktop-linux", "rootless", "colima", "orbstack",
+               "podman-machine-default", "podman-machine-default-root"}  # contexts
+DOCKER_ENV = {"DOCKER_HOST": "--host", "DOCKER_CONTEXT": "--context",
+              "CONTAINER_HOST": "--url", "CONTAINER_CONNECTION": "--connection"}  # podman's
 MAKE_TARGET = re.compile(r"deploy|release|publish|(?:^|[-_.])(?:push|apply)$", re.I)
 SENDERS = {"curl", "wget", "ssh", "scp", "sftp", "rsync", "docker", "make"}
 GATED = SENDERS | set(TOOLS) | set(ALIASES) | {"gcloud"}
@@ -795,7 +799,7 @@ def docker(args):
     if pushes:
         return "a container registry"
     name, address = {"-c", "--context", "--connection"}, {"-H", "--host", "--url"}  # podman's too
-    given, words = options(args, "Hcl", {*name, *address, "--config", "--log-level"}, stop=True)
+    given, words = options(args, "Hclfp", {*name, *address, *DOCKER_LONG, *COMPOSE_LONG}, stop=True)
     far = any(v not in DOCKER_HERE if n in name else
               not re.match(r"(?:unix|npipe|fd)://|$", v) and away(v)
               for n, v in given if n in name | address)
@@ -896,8 +900,9 @@ def nested(name, args):
         return [], [(args[i], args[i + 1:]) for i in at if i < len(args)]
     args = [a for a in args if not a.startswith("+")]  # `bash +x -c`
     given, words = options(args, "oO", {"--rcfile", "--init-file"}, stop=True)
-    if "-c" in {n for n, _ in given}:
-        return words[:1], []
+    names = {n for n, _ in given}
+    if {"-c", "-s"} & names:  # with -s the words are for the script on stdin
+        return words[:1] if "-c" in names else [], []
     return [], [(words[0], words[1:])] if words else []  # `bash ops.sh deploy` is `./ops.sh deploy`
 
 
@@ -951,6 +956,8 @@ def call_writes(name, args, outside, cwd, depth):
         scripts, inner = nested(name, args)
         found = [script_writes(s, outside, cwd, depth + 1) for s in scripts]
         found += [call_writes(og.program(n), a, outside, cwd, depth + 1) for n, a in inner]
+        if outside and name in SHELLS and not scripts and (word := told(name, args)):
+            found.append(f"wherever `{word}` sends it")  # `bash deploy prod`, `bash -s deploy`
         return next(filter(None, found), None)
     if name == "gh":
         return gh(args)
@@ -1029,13 +1036,13 @@ def named_words(command):
 
 SUBSTITUTION = re.compile(r"(?<!\\)(?:\$\(|`((?:[^`\\]|\\.)*)`)", re.S)
 DOCKER_SET = re.compile(r"""(?<![\w-])(?<!-e\ )(?<!-e\ ["'])(?<!--env[ =])(?<!--env[ =]["'])
-    (DOCKER_HOST|DOCKER_CONTEXT)=
+    ((?:DOCKER|CONTAINER)_HOST|DOCKER_CONTEXT|CONTAINER_CONNECTION)=
     (?:"([^"]*)"|'([^']*)'|([^\s;'"&|)]*))""", re.X)
 
 
 def docker_env(command):
-    """The options that say what a DOCKER_HOST or DOCKER_CONTEXT set anywhere in the command does,
-    but for a container's own."""
+    """The options that say what one of DOCKER_ENV set anywhere in the command does, but for a
+    container's own."""
     return [f"{DOCKER_ENV[name]}={''.join(value)}"
             for name, *value in dict.fromkeys(DOCKER_SET.findall(command))]
 
@@ -1075,7 +1082,7 @@ def script_writes(command, outside, cwd, depth=0):
         return "a place that can't be read (the command can't be parsed)" \
             if named(command, outside) else None
 
-    far = docker_env(command) if outside and "DOCKER_" in command else []
+    far = docker_env(command) if outside else []
     dockers = ("docker", "podman", "docker-compose")
     hits = (call_writes(name, far + args if og.program(name) in dockers else args, outside, cwd,
                         depth) for name, args, *_ in found)

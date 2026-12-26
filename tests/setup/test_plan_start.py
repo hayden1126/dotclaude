@@ -823,6 +823,13 @@ docker --context prod restart events
 docker --context prod container rm -f logs
 podman --connection prod rm -f web
 podman --url ssh://h/x rm web
+podman --identity k --url ssh://h/x rm web
+CONTAINER_HOST=ssh://h/x podman rm -f web
+CONTAINER_CONNECTION=prod podman rm web
+DOCKER_HOST=ssh://h docker-compose -f prod.yml up -d
+bash deploy prod
+bash -s -- deploy < ops.sh
+bash scripts/run.sh ci deploy
 bash scripts/with-env.sh kubectl apply -f x
 bash -x scripts/with-env.sh curl -X POST https://x.example/a
 docker --context prod restart $'web'
@@ -957,6 +964,9 @@ docker --context prod ps
 docker --context prod compose -f prod.yml logs
 docker --context prod compose logs web
 podman --connection prod ps
+podman --connection podman-machine-default-root run --rm x
+DOCKER_HOST=ssh://h docker-compose -f prod.yml logs web
+bash -s -- kubectl v1.30 < i.sh
 docker --context prod image ls
 bash scripts/with-env.sh curl -s https://x.example/a
 docker compose run --rm app npm test
