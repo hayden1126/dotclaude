@@ -31,8 +31,8 @@ The stop passes (prints nothing) when any of these holds, checked in this order:
    human), or it starts with a typed slash command, and no ExitPlanMode in the turn came back
    approved. He reads the reply before anything moves on (Hayden's pick, 2026-11-09). The
    prompts pass-respawn and `lane open` type into a pane read as human too, so a prompt opening
-   "Read your lane record " or "You are lane `" is not his. A plan approved in the turn hands
-   the session the whole plan, so that turn gets the test.
+   "Read your lane record " or "You are lane `" is not his. A plan approved in the turn, by him
+   or by a hook, hands the session the whole plan, so that turn gets the test.
 
 The turn is the transcript from the first user entry carrying the payload's prompt_id (Claude
 Code stamps it on every user entry of the turn) to the end; that entry's line is found with one
@@ -72,7 +72,6 @@ WAITING = re.compile(r"^[\W_]*waiting (on|for)\b", re.IGNORECASE | re.MULTILINE)
 WAIT_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(.*\S)")
 ITEMS_MAX, ITEM_MAX = 20, 300   # the record keeps at most this many items, each this long
 PRUNE_AGE, PRUNE_EVERY = 7 * 86400, 86400
-MACHINE_PROMPTS = ("Read your lane record ", "You are lane `")
 SLASH = "<command-message>"
 PROMPT_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 SID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -246,7 +245,9 @@ def hayden_started(rows, calls) -> bool:
         return False
     text = text_of(start).lstrip()
     if isinstance(start.get("origin"), dict):
-        return start["origin"].get("kind") == "human" and not text.startswith(MACHINE_PROMPTS)
+        # Not all of MACHINE_PROMPTS: its /compact, which a compact pass types, stays his here.
+        return (start["origin"].get("kind") == "human"
+                and not text.startswith(lanes_lib().LAUNCH_OPENINGS))
     return text.startswith(SLASH)
 
 

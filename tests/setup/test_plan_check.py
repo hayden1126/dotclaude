@@ -251,6 +251,16 @@ class Skip(Base):
                      use("t3", "Bash"), result("t3", "ok"))
         self.assertIn("[practices:RESEARCH:skip]", self.decide(plan))
 
+    def test_a_plan_a_hook_started_ends_the_window(self):
+        # The next plan is a new one, whoever accepted the last.
+        plan = SKIP_PLAN.format("Add an OAuth sign-in.")
+        started = dict(result("t2", "User has approved your plan. You can now start coding."),
+                       toolUseResult={"plan": "# Plan", "isAgent": False, "filePath": "/p.md"},
+                       permissionDecision={"decision": "accept", "source": "hook",
+                                           "reasonType": "hook", "reasonCode": "unknown"})
+        self.entries(typed(), use("t1"), denied("t1"), use("t2"), started)
+        self.assertIn("[practices:RESEARCH:skip]", self.decide(plan))
+
     def test_an_approval_quoting_the_marker_still_ends_the_window(self):
         # the reviewer's repro: an approval is never is_error and repeats the plan
         plan = SKIP_PLAN.format("Add an OAuth sign-in.")
