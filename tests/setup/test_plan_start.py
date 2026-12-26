@@ -826,6 +826,7 @@ aws-vault exec me -- aws s3 rm s3://b/f
 mise exec -- terraform apply
 doppler run --command='terraform apply'
 bash +x -c 'ssh host rm x'
+bash +x -c "ssh $H rm x"
 echo 'ssh host rm x' | sh
 printf %s 'ssh host rm x' | bash -s
 source <(echo ssh host rm x)
@@ -838,7 +839,7 @@ x=$($W deploy)
 "$T" 4 curl https://x.example
 curl -d a=1 'https://x.example""".splitlines() + [
     "cat > n.md <<EOF\n$(ssh host rm x)\nEOF", "cat <<EOF | tee f | sh\nssh host rm x\nEOF",
-    "bash <<'EOF'\nssh host rm x\nEOF"]
+    "bash <<'EOF'\nssh host rm x\nEOF", "dash <<'EOF'\nssh host rm x\nEOF"]
 OFF_PASSES = """curl https://x.example/a
 curl -sSL -o f -H 'A: b' "$URL"
 curl -X GET https://x.example/a
@@ -962,6 +963,12 @@ class Table(unittest.TestCase):
             with self.subTest(command):
                 self.assertIsNone(writes(command, **OFF))
                 self.assertIsNone(writes(command))
+
+    def test_a_sandbox_flag_of_any_odd_type_counts_as_off(self):
+        for flag, off in (("True", True), ([True], True), (1, True), ("no", True),
+                          (None, False), (False, False), ("false", False), ("", False)):
+            with self.subTest(flag=flag):
+                self.assertIs(writes("ssh host", dangerouslyDisableSandbox=flag) is not None, off)
 
     def test_each_tool_passes_its_table_and_asks_for_the_rest(self):
         og = P.outward()

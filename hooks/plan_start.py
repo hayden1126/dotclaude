@@ -13,8 +13,9 @@ this PC while such a plan runs. hooks/plan-start.sh <role> runs it, one role for
   note   PostToolUse, ExitPlanMode: on a plan `start` accepted, tells the model and auto mode's
          classifier that Hayden has neither seen nor approved it (the tool's result says that he
          has), and shows him that it started, with its `Wants:` lines.
-  gate   PreToolUse, Bash, Monitor, Agent and the connector and publishing tools: asks before a call that visibly
-         writes outside this PC (outside_write) while the newest plan is one he didn't accept.
+  gate   PreToolUse, Bash, Monitor, Agent and the connector and publishing tools: asks before a call
+         that visibly writes outside this PC (outside_write) while the newest plan is one he didn't
+         accept.
 
 It removes a stop, so what it can't tell counts as the strict side: `start` leaves the dialog, and
 `gate` asks. The other two fail silent. Accidents are the target, not an adversary.
@@ -73,18 +74,17 @@ reads.
 Accepted limits: a program that a variable or a substitution names (`$W`, `$(which curl)`) passes,
 unless another word of that command is a tool above or a verb in WRITING (`$W deploy`), since asking
 on every variable would ask too often. Neither are these seen: an option in a variable, a
-substitution in arithmetic, a script file, an alias, a function, a language's own HTTP client, a query that calls a function that writes,
-a browser tool that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't
-true (the hook sees that a reviewer ran, not what it said).
+substitution in arithmetic, a script file, an alias, a function, a language's own HTTP client, a
+query that calls a function that writes, a browser tool that submits a form, a spend the plan
+doesn't declare, and a `## Start` that isn't true (the hook sees that a reviewer ran, not what it
+said).
 
 tests/setup/test_plan_start.py holds the cases.
 """
 import collections
 import contextlib
-import dataclasses
 import fnmatch
 import functools
-import hashlib
 import importlib
 import importlib.util
 import json
@@ -93,7 +93,6 @@ import re
 import stat
 import sys
 import time
-import tomllib
 import unicodedata
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -262,14 +261,11 @@ def blocks(r):
     return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
 
 
-@dataclasses.dataclass
 class Result:
     """A tool's result, with the call its id belongs to (None when the transcript holds none). What
     a command printed may copy any row, so a result is a plan's or an agent's by its call alone."""
-    id: str
-    row: dict
-    block: dict
-    call: dict | None = None
+    def __init__(self, tid, row, block):
+        self.id, self.row, self.block, self.call = tid, row, block, None
 
     @property
     def failed(self):
@@ -465,6 +461,7 @@ def record_path(event):
 
 
 def digest(plan):
+    import hashlib  # here and in connector_reads: the gate runs on every call, and most need neither
     return hashlib.sha256(plan.encode("utf-8", "surrogatepass")).hexdigest()
 
 
@@ -484,8 +481,8 @@ def start(event):
 
 
 # Seconds from start's accept to the tool's result: 0.2 at most in the live runs, and 8 leaves room
-# for a loaded PC. A longer gap means that the dialog stayed (an ask rule on ExitPlanMode wins over the hook) and he
-# clicked.
+# for a loaded PC. A longer gap means that the dialog stayed (an ask rule on ExitPlanMode wins over
+# the hook) and he clicked.
 NOTE_WITHIN = 8
 WANTS_LINES, WANTS_CHARS = 2, 200
 
@@ -709,7 +706,7 @@ def curl(args):
 
 def wget(args):
     given, words = options(args, WGET_SHORT, WGET_LONG)
-    sends = any(n.startswith(("--po", "--bo")) or n in ("-e", "--execute")
+    sends = any(n.startswith(("--post", "--body")) or n in ("-e", "--execute")
                 and re.match(r"\s*(post|body|method)", v, re.I) for n, v in given)
     # wget takes a long option cut short
     if not sends and method(given, ("--method", "--metho", "--meth", "--met")) in READ_METHODS:
@@ -895,7 +892,8 @@ def named(command, outside):
 @functools.cache
 def reader():
     """bash_words, reading four things more: SHELLS, `command -v x` as no call of x, a command in
-    braces, and `env -S 'a script'` as a call of "env -S". The module object is this process's own."""
+    braces, and `env -S 'a script'` as a call of "env -S". The module object is this
+    process's own."""
     bw = load("bash_words")
     bw.SHELLS |= SHELLS
     plain = bw.command_words
@@ -970,17 +968,18 @@ LOCAL_SERVERS = {"chrome-devtools", "plugin_chrome-devtools-mcp_chrome-devtools"
 RUNNERS = ("Monitor", "Agent")
 PUBLISHERS = {"Artifact": "a published page", "RemoteTrigger": "a scheduled cloud session",
               "SendToProject": "a cloud project"}
-SQL_TEXT = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|(?<![\w$])\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/""",
-                      re.S)
+SQL_TEXT = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|(?<![\w$])\$(\w*)\$.*?\$\1\$
+    |--[^\n]*|/\*.*?\*/""", re.S | re.X)
 SQL_WRITES = re.compile(r"""\b(?:insert|update|delete|merge|upsert|replace|truncate|drop|alter
     |create|grant|revoke|call|do|copy|into|set|vacuum|refresh|lock)\b""", re.I | re.X)
 
 
 # A statement that writes, wherever it stands in a text that may be no SQL at all; a GraphQL one.
-STATEMENT = re.compile(r"""\b(?:insert\s+into|update\s+\S+\s+set|delete\s+from|merge\s+into|truncate\s
-    |(?:drop|alter|create)\s+(?:or\s+replace\s+)?(?:temp\w*\s+|unique\s+)?(?:table|index|view|schema
-    |database|function|procedure|trigger|role|user|policy|type|extension|sequence|materialized)\b
-    |grant\s.*\sto\s|revoke\s.*\sfrom\s)|^\s*(?:mutation\b|call\s+\w|do\s+\$)""", re.I | re.X | re.S)
+STATEMENT = re.compile(r"""\b(?:insert\s+into|update\s+\S+\s+set|delete\s+from|merge\s+into
+    |truncate\s|(?:drop|alter|create)\s+(?:or\s+replace\s+)?(?:temp\w*\s+|unique\s+)?
+     (?:table|index|view|schema|database|function|procedure|trigger|role|user|policy|type|extension|sequence|materialized)\b
+    |grant\s.*\sto\s|revoke\s.*\sfrom\s)|^\s*(?:mutation\b|call\s+\w|do\s+\$)""",
+                       re.I | re.X | re.S)
 
 
 def parts(name):
@@ -1019,6 +1018,7 @@ def connector_reads(name, given):
         return False
     if server and verb_reads(last):
         return True
+    import tomllib
     with open(POLICY, "rb") as f:
         listed = tomllib.load(f)["mcp"]["read_tools"]
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in listed)
