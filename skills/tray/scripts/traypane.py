@@ -235,6 +235,12 @@ class Pane:
     # ---- what it knows
     def look(self) -> str | None:
         """One look at the store and at tmux. Returns why the pane should close, or None."""
+        start = time.monotonic()
+        why = self.look_now()
+        self.view.waited(time.monotonic() - start)
+        return why
+
+    def look_now(self) -> str | None:
         t = time.monotonic()
         if not self.switch.on():
             return "switched off"

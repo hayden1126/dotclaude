@@ -278,6 +278,7 @@ class View:
         self.acted = float("-inf")  # when a letter last came, or the store's answer to one
         self.letter_was = ""  # which one
         self.was_key = False  # whether it counted as a key
+        self.is_talking = False  # what he types is for Claude, until a key that isn't a letter
         self.left: tuple | None = None  # the row that words took the selection from
         self.is_from_h = False  # whether `h` selected the row he is on, and no arrow
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
@@ -326,6 +327,11 @@ class View:
         if item and item["answer"] and not self.draft(item):
             return self.keep(number, item["answer"])
         return []
+
+    def waited(self, seconds: float) -> None:
+        """The Tray was busy for so long. What he pressed meanwhile came sooner than it seems."""
+        self.acted += seconds
+        self.entered += seconds
 
     def copied(self, *target) -> None:
         self.is_copied = target
@@ -584,9 +590,9 @@ class View:
         self.stops, self.boxes = [], []
         last = Frame(self.clock(), self.hits, self.revs, self.latest)
         self.hits, self.revs = [], {i["id"]: i["rev"] for i in self.all_items(board)}
-        if is_news:  # one that is open again, or gone, has nothing left to take back
-            self.did = [n for n in self.did if (item := self.item(n)) and item["state"] != "open"]
-        done = self.did or [i["id"] for i in being_checked(self.all_items(board))]
+        if is_news:  # one that is open again has nothing left to take back
+            self.did = [n for n in self.did if not (item := self.item(n)) or item["state"] != "open"]
+        done = [n for n in self.did if self.item(n)] or [i["id"] for i in being_checked(self.all_items(board))]
         self.latest = done[-1] if done else None
         if board:
             self.forget(board, is_news)
@@ -732,6 +738,8 @@ class View:
             parts = ["your words are kept", "Esc stop writing"]
         elif self.field is not None:
             parts = ["Enter send", "Esc keep for later"]
+        elif self.is_talking:
+            parts = ["This isn't Claude's pane", "Esc goes there"]
         elif kind in ("open", "tick", "copy", "type", "remove") and (item := self.item(rest[0])):
             parts = ["Enter open", *(["space tick"] if item["kind"] != "note" else []),
                      *(["c copy"] if self.copy_chip(item) else []), "a write", "x remove"]
@@ -763,8 +771,12 @@ class View:
                 return self.typed(text)
             case Key(name):
                 return self.key(name)
-            case Text(text, False):
-                return self.letter(text)
+            case Text(text, is_paste):
+                if not is_paste and (text[0] == "a" or not set(text) - LETTERS):
+                    return self.letter(text)
+                self.is_talking = True
+                if self.selected:
+                    self.selected, self.left = None, self.selected
         return []
 
     @staticmethod
@@ -775,7 +787,7 @@ class View:
     def press(self, target: tuple | None, x: int, y: int) -> list[tuple]:
         """A click. What moved under his pointer a moment ago isn't what he aimed at, and neither
         is what the first click of a double click brought there."""
-        self.cut = None
+        self.cut, self.is_talking = None, False
         for frame in self.recent():
             if self.hit(frame.hits, x, y) != target:
                 return []
@@ -946,6 +958,8 @@ class View:
 
     # ---- keys
     def key(self, name: str) -> list[tuple]:
+        if name in ("up", "down", "tab", "back tab", "enter", "esc"):
+            self.is_talking = False
         match name:
             case "up" | "down":
                 self.letter_was, self.is_from_h = "", False  # he has chosen what the next letter is for
@@ -972,7 +986,7 @@ class View:
         with the focus still here. For the same reason a letter silences those that come within STILL
         of it: they are words. The same one again after one that counted is a key held down or pressed
         twice, which counts too where it changes no item. `m` and `w` go together, to find a size.
-        One that is no key here ends the selection, so whatever the pace, the rest is no key either."""
+        After one that is no key here, or a paste, no letter is one, whatever the pace."""
         kind, *rest = self.selected or ("",)
         item = self.item(rest[0]) if kind in ("open", "type") else None
         was, self.letter_was = self.letter_was, text
@@ -981,15 +995,15 @@ class View:
         is_word = was and self.clock() - self.acted < STILL and not (is_again and self.was_key)
         self.was_key = not is_word
         self.acted = self.clock()
-        if text[0] == "a" and kind:
+        if self.is_talking:
+            pass
+        elif text[0] == "a" and kind:
             if item and not is_word:
                 return self.begin(item, text[1:])
             # So that the words he goes on with are no keys here, and Enter sends none of them.
             self.selected, self.left = None, self.selected
             if not item:
                 self.say("There is nothing to write on in that row. Select an open item first.")
-        elif set(text) - LETTERS and kind:
-            self.selected, self.left = None, self.selected
         elif is_word:
             pass
         elif text in ("m", "w"):

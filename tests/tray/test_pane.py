@@ -80,39 +80,58 @@ class Rules(unittest.TestCase):
             self.assertEqual((p.returncode, p.stderr), (traypane.NO_TMUX, ""), env)
 
 
-class Drafts(unittest.TestCase):
+class OnAStore(unittest.TestCase):
+    """The pane with a store of its own and no tmux."""
+
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        for fake in (mock.patch.dict(os.environ, TMUX="/x,1,0", TMUX_PANE="%1", XDG_CONFIG_HOME=tmp),
+                     mock.patch.object(traypane, "look_around", lambda *_: PLACE),
+                     mock.patch.object(traypane, "tmux")):
+            fake.start()
+            self.addCleanup(fake.stop)
+        Path(tmp, "lanes.toml").write_text("tray = true\n")
+        self.d = traystore.connect(":memory:")
+        self.addCleanup(self.d.close)
+        at = traystore.At(f"{KEY}/lane-a", f"{tmp}/lanes.toml", f"{tmp}/.git")
+        for title in ("Run it", "Then this"):
+            traystore.op(self.d, at, "s", {"action": "add", "kind": "step", "title": title})
+        screen = mock.Mock()
+        screen.size.return_value = (52, 30)
+        self.pane = traypane.Pane(self.d, at, "%2", "%1", screen)
+        self.pane.look()
+        self.pane.draw()
+
+    def does(self, *events):
+        for event in events:
+            if self.pane.on(event):
+                self.pane.look()
+            self.pane.draw()
+
     def test_what_the_store_missed_stays_in_the_field_once_it_is_stored(self):
         """The next key goes on with it, and Enter sends it, before the store is looked at again."""
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
-                os.environ, TMUX="/x,1,0", TMUX_PANE="%1", XDG_CONFIG_HOME=tmp), \
-                mock.patch.object(traypane, "look_around", lambda *_: PLACE), \
-                mock.patch.object(traypane, "tmux"):
-            Path(tmp, "lanes.toml").write_text("tray = true\n")
-            d = traystore.connect(":memory:")
-            self.addCleanup(d.close)
-            at = traystore.At(f"{KEY}/lane-a", f"{tmp}/lanes.toml", f"{tmp}/.git")
-            traystore.op(d, at, "s", {"action": "add", "kind": "step", "title": "Run it"})
-            screen = mock.Mock()
-            screen.size.return_value = (52, 30)
-            pane = traypane.Pane(d, at, "%2", "%1", screen)
+        self.does(trayterm.Key("down"), trayterm.Text("a"), trayterm.Text("run it"))
+        with mock.patch.object(traystore, "keep_draft", side_effect=sqlite3.OperationalError):
+            self.does(trayterm.Text(" on staging"))
+        self.pane.beat = float("-inf")  # the next look is the one that tries again
+        self.pane.look()
+        self.pane.draw()
+        self.assertEqual(self.pane.view.missed, set())
+        self.does(trayterm.Text("!"), trayterm.Key("enter"))
+        self.assertEqual([r["data"] for r in self.d.execute("select data from event where what='note'")],
+                         ["run it on staging!"])
 
-            def does(*events):
-                for event in events:
-                    if pane.on(event):
-                        pane.look()
-                    pane.draw()
-            pane.look()
-            pane.draw()
-            does(trayterm.Key("down"), trayterm.Text("a"), trayterm.Text("run it"))
-            with mock.patch.object(traystore, "keep_draft", side_effect=sqlite3.OperationalError):
-                does(trayterm.Text(" on staging"))
-            pane.beat = float("-inf")  # the next look is the one that tries again
-            pane.look()
-            pane.draw()
-            self.assertEqual(pane.view.missed, set())
-            does(trayterm.Text("!"), trayterm.Key("enter"))
-            self.assertEqual([r["data"] for r in d.execute("select data from event where what='note'")],
-                             ["run it on staging!"])
+    def test_a_key_pressed_twice_while_tmux_is_slow_acts_on_one_item(self):
+        def slow(*_):
+            time.sleep(trayview.STILL + 0.1)
+            return PLACE
+        time.sleep(trayview.STILL)  # the items have been there for a moment
+        self.does(trayterm.Key("down"))
+        self.pane.asked = float("-inf")
+        with mock.patch.object(traypane, "look_around", slow):
+            self.does(trayterm.Text(" "), trayterm.Text(" "))
+        self.assertEqual(self.d.execute("select count(*) from event where what='tick'").fetchone()[0], 1)
 
 
 class InTmux(unittest.TestCase):

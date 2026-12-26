@@ -382,7 +382,10 @@ class Keys(Drawn):
         self.draw(board(item(1, copy="ls"), item(2, state="ticked")))
         self.assertEqual(self.press("u", "x", " ", "c", "a", "enter", "left", "ctrl-c", "ctrl-d"), [])
         self.assertEqual(self.view.on(Text("mw", is_paste=True)), [])
-        self.assertEqual(self.press("m", "w"), [("small",), ("width",)])
+        self.assertEqual(self.press("m", "w"), [])
+        self.assertIn("This isn't Claude's pane · Esc goes there", self.text[-1])
+        self.assertIn("This isn't Claude's pane · Esc goes there", self.draw(size=(44, 40)))
+        self.assertEqual(self.press("esc", "m", "w"), [("leave",), ("small",), ("width",)])
         self.assertEqual(self.press("esc"), [("leave",)])
 
     def test_the_keys_on_an_item(self):
@@ -457,8 +460,12 @@ class Keys(Drawn):
         self.assertEqual([kind for kind, *_ in got],
                          ["width", "width", "small", "small", "width", "copy", "copy"])
         self.time += 1
-        for is_open in (True, False):
+        for is_open in (True, False):  # the mm of "hmm" is a part of a word
             self.view.on(Text("h"))
+            for text in "mm":
+                self.time += 0.1
+                self.assertEqual(self.view.on(Text(text)), [])
+            self.time += 1
             self.assertEqual(("closed",) in self.view.opened, is_open)
 
     def test_a_field_opens_whatever_he_did_just_before(self):
@@ -546,6 +553,25 @@ class Keys(Drawn):
                     self.assertLessEqual({kind for kind, *_ in acts}, {"copy", "width", "small"})
                     self.assertEqual(self.view.drafts, {})
 
+    def test_after_words_or_a_paste_no_letter_is_a_key(self):
+        shown = board(item(1), item(2, copy="ls"), closed=[item(4, state="closed", reason="done")])
+        for first in (Text("s"), Text("so "), Text("https://x/y", is_paste=True), Text("", is_paste=True),
+                      Text("a", is_paste=True)):
+            for end in ("down", "up", "tab", "back tab", "enter", "esc"):
+                with self.subTest(first=first, end=end):
+                    self.draw(shown)
+                    self.view.selected = ("open", 2)
+                    self.assertEqual(self.view.on(first), [])
+                    self.draw()
+                    self.assertEqual(self.press(*" xucamwh"), [])
+                    self.press(end)
+                    self.assertEqual(self.press("w"), [("width",)])
+                    self.assertEqual(self.view.selected, {"enter": None, "esc": None, "tab": ("open", 1),
+                                                          "back tab": ("open", 1)}.get(end, ("open", 2)))
+        self.press("s")
+        self.click("Run it")
+        self.assertEqual(self.press("w"), [("width",)])
+
     def test_an_arrow_goes_back_to_the_row_that_words_left(self):
         self.draw(board(item(1), item(2), item(3)))
         self.press("down", "down", "s", "o")
@@ -621,6 +647,16 @@ class Keys(Drawn):
         self.press("down")
         self.assertEqual(self.take(self.press("u")), [("item", "untick", 2, 3)])
         self.draw(board(item(1), item(2, rev=4), item(3, state="ticked")))
+        self.assertEqual(self.press("u"), [("item", "untick", 3, 1)])
+
+    def test_u_keeps_what_is_off_the_list_of_closed_ones_for_a_while(self):
+        shut = lambda n: item(n, state="closed", rev=2, reason="done")
+        self.view.did = [1, 2]
+        self.draw(board(item(3, state="ticked"), item(5), closed=[shut(2)]))
+        self.assertEqual(self.take(self.press("down", "u")), [("item", "untick", 2, 2)])
+        self.draw(board(item(2, rev=3), item(3, state="ticked"), item(5), closed=[shut(1)]))
+        self.assertEqual(self.press("u"), [("item", "untick", 1, 2)])
+        self.draw(board(item(2, rev=3), item(3, state="ticked"), item(5)))
         self.assertEqual(self.press("u"), [("item", "untick", 3, 1)])
 
     def test_u_for_one_that_is_open_again_takes_back_no_other(self):
