@@ -3370,7 +3370,7 @@ class L3r(BashBase):
         self.assertIn("a.ts:1", out)
         self.assertNotIn("b.ts:1", out)
         self.assertNotIn("passes this check", out)
-        self.assertIn("A resend isn't stopped for these again", out)
+        self.assertIn("a resend isn't stopped for these again", out)
         self.review()
         reason, _ = self.pre_watching(command, sid)
         self.assertIn("b.ts:1", reason)
@@ -4040,6 +4040,61 @@ class HandoffGateYield(BashBase):
         self.assertTrue(callable(gate.local_denies))
         self.assertEqual(os.path.realpath(gate.__file__),
                          os.path.join(REPO, "hooks", "handoff_gate.py"))
+
+
+class LaterCommit(BashBase):
+    """Each commit is judged by itself, so a later one clears no finding of an older one, and the
+    text at each level says so."""
+
+    JUDGED = "Each commit is judged by itself, so a fix or a marker in a later commit doesn't clear"
+    RESEND = "a resend isn't stopped for these again in this session"
+    BAD = "x({ ...body })\n"
+
+    def run_hook(self, event, stdin=None):
+        return hook_with_gh(self, event, stdin, ())
+
+    def setUp(self):
+        super().setUp()
+        self.base = self.commit(**{"seed.txt": "1\n"})
+        self.sh("update-ref", "refs/remotes/origin/main", self.base)
+
+    def told(self, command, session):
+        """The deny in this session, with the head already reviewed."""
+        head = self.sh("rev-parse", "HEAD")[:12]
+        self.add(use(f"t-{session}-{head}", "Agent", prompt=f"[practices:review:{head}]"))
+        return self.pre(command, session_id=session)
+
+    def test_a_later_fix_or_marker_clears_nothing_and_the_resend_passes(self):
+        self.commit(**{"a.ts": self.BAD, "b.ts": self.BAD})
+        self.commit(**{"a.ts": "x(pick(body))\n",
+                       "b.ts": "// practices-allow: SEC-17 checked above\n" + self.BAD})
+        for command, session in (("git push origin HEAD", "s-push"), ("gh pr ready 12", "s-ready")):
+            with self.subTest(command=command):
+                out = self.told(command, session) or ""
+                for part in ("a.ts:1", "b.ts:1", self.JUDGED, self.RESEND):
+                    self.assertIn(part, out)
+                self.assertIsNone(self.told(command, session))
+
+    def test_an_amended_commit_clears_it(self):
+        self.commit(**{"a.ts": self.BAD})
+        self.assertIn("amend or rebase", self.told("git push origin HEAD", "s-before"))
+        with open(os.path.join(self.proj, "a.ts"), "w") as f:
+            f.write("x(pick(body))\n")
+        self.sh("commit", "-qa", "--amend", "-m", "c")
+        for command in ("git push origin HEAD", "gh pr ready 12"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.told(command, "s-after"))
+
+    def test_the_push_says_a_later_commit_still_publishes_a_secret(self):
+        self.commit(**{"a.ts": self.BAD})
+        self.assertIn("the push publishes every commit", self.told("git push origin HEAD", "s-key"))
+
+    def test_the_commit_level_says_to_amend_and_why(self):
+        self.assertIsNone(self.pre("git commit -m a", "b-one"))
+        self.commit(**{"a.ts": self.BAD})
+        out = self.post("git commit -m a", "b-one")
+        self.assertIn("amend the commit", out)
+        self.assertIn(self.JUDGED, out)
 
 
 class SkippedLine(BashBase):

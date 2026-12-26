@@ -239,9 +239,11 @@ lockfile changed in the range (LOCKFILES, requirements*.txt) with no audit Bash 
 transcript or, for a subagent, the parent's.
 A finding's key is `<level>|<skill>|<rule>|<path>|sha1(the stripped line)`; a level denies or
 tells only the findings whose key is new for this session and agent (the denies/ state file),
-so the resend passes and a partial fix re-tells only what is new. An L2 deny also records a
-key per line it named (`L2|<skill>|<rule>|<path>|sha1(the stripped line)`); a finding on one
-of those lines was accepted at edit time and is skipped, and any other line of that rule in
+so the resend passes and a partial fix re-tells only what is new. Each commit is judged by itself,
+so a fix or a marker in a later commit clears nothing: another session is told once more. (Judging
+at the head was tried, and each version could clear a finding the head still had.) An L2 deny also
+records a key per line it named (`L2|<skill>|<rule>|<path>|sha1(the stripped line)`); a finding on
+one of those lines was accepted at edit time and is skipped, and any other line of that rule in
 that file is still told (a transcript marker names no line, so it accepts none). A deny or
 tell names a finding by rule, path and line, never the matched text, and so does errors.log.
 
@@ -2512,9 +2514,17 @@ def post_tool_use(event):
     text = ("[practices:L3s] This commit added code that a practices rule flags. Fix it and "
             "amend the commit, or, when one is a false positive, add `practices-allow: <id> "
             "<reason>` to the code (on the flagged line itself for a line-scoped rule) and "
-            "amend. Each finding is told once.\n" + (CUT_NOTE + "\n" if cuts else "")
+            f"amend. {JUDGED}. Each finding is told once here.\n"
+            + (CUT_NOTE + "\n" if cuts else "")
             + findings_text(new))
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}
+
+
+# What the deny texts say of a scan's findings: state_keys is per session, and a scan reads each
+# commit's own lines and files, never the head's.
+JUDGED = ("Each commit is judged by itself, so a fix or a marker in a later commit doesn't clear a "
+          "finding at a push or when a PR goes ready")
+RESEND = "a resend isn't stopped for these again in this session"
 
 
 # The push gate: what a git push would send, scanned before it goes.
@@ -2607,10 +2617,12 @@ def push_gate(event, pushes, skills, cfg, ts, ctx, bounds):
 
 def push_reason(findings, cut=False):
     return ("[practices:push] The commits this push would send add code that a practices rule "
-            "flags. Fix it in a new commit (or amend one that isn't pushed yet) and push again, "
-            "or, when one is a false positive, add `practices-allow: <id> <reason>` to the code "
-            "(on the flagged line itself for a line-scoped rule). A resend isn't stopped for these "
-            "again.\n" + (CUT_NOTE + "\n" if cut else "") + findings_text(findings))
+            f"flags. {JUDGED}. Fix it in the commit that added it (amend or rebase), or in a new "
+            "commit and push again. A secret has to leave the commit that added it, since the push "
+            "publishes every commit. When one is a false positive, add `practices-allow: <id> "
+            "<reason>` to the code (on the flagged line itself for a line-scoped rule). After that, "
+            f"{RESEND}.\n"
+            + (CUT_NOTE + "\n" if cut else "") + findings_text(findings))
 
 
 # L3r: a PR marked ready (or opened as one) waits for a reviewer briefed with the gate lines.
@@ -3864,10 +3876,11 @@ def bash_pre(event):
                     if found:
                         reasons.append(
                             "[practices:L3r] This PR's commits add code that a practices rule "
-                            "flags. Fix it in a new commit and push, or, when one is a false "
-                            "positive, add `practices-allow: <id> <reason>` to the code. A resend "
-                            "isn't stopped for these again.\n" + (CUT_NOTE + "\n" if cuts else "")
-                            + findings_text(found))
+                            f"flags. {JUDGED}. Fix it in a new commit and push, or, when one is a "
+                            "false positive, add `practices-allow: <id> <reason>` to the code (on "
+                            "the flagged line itself for a line-scoped rule). After that, "
+                            f"{RESEND}.\n"
+                            + (CUT_NOTE + "\n" if cuts else "") + findings_text(found))
                         keys += [f.key for f in found]
                     reasons += notes
                 # The calls after a cut go unchecked; each gets a key tied to the cut, so the
