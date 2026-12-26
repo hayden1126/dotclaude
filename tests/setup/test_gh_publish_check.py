@@ -345,7 +345,8 @@ class Files(Base):
         self.assertIn("read denies can't be checked", self.denied("gh pr create -F open/b.md"))
 
     def test_a_projects_read_deny_rules_refuse_the_file(self):
-        for rel in ("private/x.md", "deep/private/x.md", "a/.env", "notes/x.secret.md", "open/b.md"):
+        for rel in ("private/x.md", "deep/private/x.md", "a/.env", "notes/x.secret.md", "open/b.md",
+                    "notes/deep/x.secret.md"):
             self.write("proj/" + rel, "x\n")
         home = pwd.getpwuid(os.getuid()).pw_dir
         for rule, hit, miss in (
@@ -356,7 +357,7 @@ class Files(Base):
                 (f"/{self.proj}/private/**", "private/x.md", "open/b.md"),
                 (f"/{self.proj}/private", "private/x.md", "open/b.md"),
                 (".env", "a/.env", "open/b.md"), ("**/.env", "a/.env", "open/b.md"),
-                ("notes/*.secret.md", "notes/x.secret.md", "open/b.md"),
+                ("notes/*.secret.md", "notes/x.secret.md", "notes/deep/x.secret.md"),
                 ("*.secret.md", "notes/x.secret.md", "open/b.md"),
                 ("**/private/**", "deep/private/x.md", "open/b.md"),
                 ("**", "open/b.md", None)):

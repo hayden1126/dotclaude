@@ -552,6 +552,9 @@ class BashGuard(Fixture):
         self.assertIsNone(self.run_bash(command))
         self.denied(command, **off(command))
         self.assertIsNone(self.run_bash(command, **off('make > "$TMPDIR/new.txt"')))
+        # Set where it may not run, it may still hold what it held before.
+        maybe = "true && TMPDIR=/a/b; make > $TMPDIR/log.txt"
+        self.denied(maybe, **off(maybe))
         # A file this session's own sandbox-off command named is known, however it was spelled.
         for spelled in ('"$TMPDIR/log.txt"', "$TMPDIR/log.txt", "${TMPDIR}/log.txt",
                         '"$TMPDIR"/log.txt', "${TMPDIR:-/tmp}/log.txt"):

@@ -208,8 +208,11 @@ class Forms(Base):
                 self.refused(f"git checkout {name}", ".claude/skills/x")
                 self.refused(f"git checkout -f {name}", ".claude/skills/x")
         # One of two moves a protected path: which one git takes is up to its config.
+        for plain, moves in (("origin", "fork"), ("fork", "origin")):
+            self.git("update-ref", f"refs/remotes/{plain}/both", "plain")
+            self.git("update-ref", f"refs/remotes/{moves}/both", "main")
+            self.refused("git checkout both", ".claude/skills/x")
         self.git("update-ref", "refs/remotes/origin/both", "plain")
-        self.refused("git checkout both", ".claude/skills/x")
         self.git("update-ref", "refs/remotes/fork/both", "plain")
         self.git("update-ref", "refs/remotes/origin/feat+y", "plain")
         for command in ("git checkout both", "git checkout feat+y", "git checkout 'feat*'",
