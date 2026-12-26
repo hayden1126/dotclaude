@@ -586,7 +586,7 @@ DOCKER_PUSH = """push, image push, manifest push, compose push, build: --push, b
     buildx bake: --push, compose build: --push"""
 DOCKER_OUTPUT = re.compile(r"\b(?:type=registry|push=true)\b")  # build's --output, bake's --set
 DOCKER_READS = {"ps", "logs", "images", "inspect", "info", "version", "stats", "top", "events",
-                "ls", "list"}
+                "ls", "list", "df", "history", "port", "diff", "config"}
 DOCKER_NOUNS = {"builder", "buildx", "config", "container", "context", "image", "manifest",
                 "network", "node", "plugin", "pod", "secret", "service", "stack", "swarm", "system",
                 "volume"}
@@ -936,9 +936,10 @@ def hides_option(name, args):
         or any(a.startswith(load("bash_words").ANSI) for a in words)
 
 
-def call_writes(name, args, outside, cwd, depth):
+def call_writes(name, args, outside, cwd, depth, far=()):
     """Where one simple command may write outside this PC, or None. outside: whether the sandbox is
-    off or has extra hosts, without which only gh, curl and wget are judged."""
+    off or has extra hosts, without which only gh, curl and wget are judged. far: docker_env's
+    options, from the text around the command."""
     og = outward()
     name, args, _ = og.unwrap(name, args)
     name = og.program(name)
@@ -954,23 +955,23 @@ def call_writes(name, args, outside, cwd, depth):
             if outside and words & (GATED | {"gh"} | WRITING) else None
     if name in NESTS:
         scripts, inner = nested(name, args)
-        found = [script_writes(s, outside, cwd, depth + 1) for s in scripts]
-        found += [call_writes(og.program(n), a, outside, cwd, depth + 1) for n, a in inner]
+        found = [script_writes(s, outside, cwd, depth + 1, far) for s in scripts]
+        found += [call_writes(og.program(n), a, outside, cwd, depth + 1, far) for n, a in inner]
         if outside and name in SHELLS and not scripts and (word := told(name, args)):
             found.append(f"wherever `{word}` sends it")  # `bash deploy prod`, `bash -s deploy`
         return next(filter(None, found), None)
     if name == "gh":
         return gh(args)
     if name in ("curl", "wget") or outside and name in SENDS:  # some hosts are open to the sandbox
-        return SENDS[name](args)
+        return SENDS[name]([*far, *args] if name == "docker" else args)
     if name in PLACES:
         return tool(name, args) if outside else None
     if name in SENDS or name in TEXT or set(args[:2]) & INSTALLS:  # `uv add awscli`
         return None
     if name == "lane":  # its other words are prose (`lane note`) and names
         runs = [args[i:] for i, a in enumerate(args, 1) if a == "--"][:1]
-        found = [call_writes(r[0], r[1:], outside, cwd, depth + 1) for r in runs if r]
-        found += [script_writes(v, outside, cwd, depth + 1)
+        found = [call_writes(r[0], r[1:], outside, cwd, depth + 1, far) for r in runs if r]
+        found += [script_writes(v, outside, cwd, depth + 1, far)
                   for n, v in options(args, long={"--run"})[0] if n == "--run"]
         return next(filter(None, found), None)
     # Any other program may run the command among its words (`flock /tmp/l kubectl apply`), so the
@@ -979,7 +980,7 @@ def call_writes(name, args, outside, cwd, depth):
         if depth <= NEST_MAX else []
     if len(launched) > LAUNCHED_MAX:
         return "a place that can't be read (it names too many programs)"
-    found = (call_writes(args[i], args[i + 1:], outside, cwd, depth + 1) for i in launched
+    found = (call_writes(args[i], args[i + 1:], outside, cwd, depth + 1, far) for i in launched
              if og.program(args[i]) != "gh" or GH_COMMANDS & set(args[i:]))
     if place := next(filter(None, found), None):
         return place
@@ -987,7 +988,8 @@ def call_writes(name, args, outside, cwd, depth):
         return f"wherever `{word}` sends it"
     scripts = (re.sub(r"^--?[\w-]+=", "", a) for a in args if re.search(r"\s", a)) \
         if name in QUOTED else ()
-    return next(filter(None, (script_writes(s, outside, cwd, depth + 1) for s in scripts)), None)
+    found = (script_writes(s, outside, cwd, depth + 1, far) for s in scripts)
+    return next(filter(None, found), None)
 
 
 def named(command, outside):
@@ -1054,7 +1056,7 @@ def without(command, docs):
     return command
 
 
-def script_writes(command, outside, cwd, depth=0):
+def script_writes(command, outside, cwd, depth=0, far=()):
     """Where a Bash command may write outside this PC, or None."""
     bw, og = reader(), outward()
     try:
@@ -1082,11 +1084,9 @@ def script_writes(command, outside, cwd, depth=0):
         return "a place that can't be read (the command can't be parsed)" \
             if named(command, outside) else None
 
-    far = docker_env(command) if outside else []
-    dockers = ("docker", "podman", "docker-compose")
-    hits = (call_writes(name, far + args if og.program(name) in dockers else args, outside, cwd,
-                        depth) for name, args, *_ in found)
-    inner = (script_writes(body, outside, cwd, depth + 1) for body in fed)
+    far = [*far, *docker_env(command)] if outside else []
+    hits = (call_writes(name, args, outside, cwd, depth, far) for name, args, *_ in found)
+    inner = (script_writes(body, outside, cwd, depth + 1, far) for body in fed)
     return next(filter(None, itertools.chain(hits, inner)), None)
 
 
@@ -1108,12 +1108,13 @@ PUBLISHERS = {"Artifact": "a published page", "RemoteTrigger": "a scheduled clou
               "SendToProject": "a cloud project"}
 SQL_TEXT = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|(?<![\w$])\$(\w*)\$.*?\$\1\$
     |--[^\n]*|/\*.*?\*/""", re.S | re.X)
-SQL_WRITES = re.compile(r"""\b(?:insert|update|delete|merge|upsert|replace|truncate|drop|alter
+SQL_WRITES = re.compile(r"""\b(?:insert|update|delete|merge|upsert|truncate|drop|alter
     |create|grant|revoke|call|do|copy|into|set|vacuum|refresh|lock)\b""", re.I | re.X)
 
 
 # A statement that writes, wherever it stands in a text that may be no SQL at all; a GraphQL one.
-STATEMENT = re.compile(r"""\b(?:insert\s+into|update\s+\S+\s+set|delete\s+from|merge\s+into
+STATEMENT = re.compile(r"""\b(?:(?:insert|replace|merge)\s+into|delete\s+from
+    |update\s+(?:only\s+)?\S+\s+(?:(?:as\s+)?\w+\s+)?set\b
     |truncate\s|(?:drop|alter|create)\s+(?:or\s+replace\s+)?(?:temp\w*\s+|unique\s+)?
      (?:table|index|view|schema|database|function|procedure|trigger|role|user|policy|type
         |extension|sequence|materialized)\b

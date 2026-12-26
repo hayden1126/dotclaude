@@ -826,6 +826,10 @@ podman --url ssh://h/x rm web
 podman --identity k --url ssh://h/x rm web
 CONTAINER_HOST=ssh://h/x podman rm -f web
 CONTAINER_CONNECTION=prod podman rm web
+export DOCKER_HOST=ssh://me@host; docker ps -aq | xargs docker rm -f
+DOCKER_CONTEXT=prod flock l docker compose up -d
+DOCKER_HOST=ssh://h bash -c "docker compose -f $F up -d"
+DOCKER_HOST=ssh://h watch 'docker rm x'
 DOCKER_HOST=ssh://h docker-compose -f prod.yml up -d
 bash deploy prod
 bash -s -- deploy < ops.sh
@@ -968,6 +972,10 @@ podman --connection podman-machine-default-root run --rm x
 DOCKER_HOST=ssh://h docker-compose -f prod.yml logs web
 bash -s -- kubectl v1.30 < i.sh
 docker --context prod image ls
+docker --context prod system df
+docker --context prod compose config
+DOCKER_HOST=ssh://h bash -c "docker compose -f $F ps"
+docker ps -aq | xargs docker rm -f
 bash scripts/with-env.sh curl -s https://x.example/a
 docker compose run --rm app npm test
 docker exec db psql -c $'select 1;\\nselect 2;'
@@ -1076,11 +1084,11 @@ SQL_ASKS = ("delete from t", "select 1; delete from t",
             "with d as (delete from t returning 1) select 1", "explain analyze update t set a=1",
             "select * into t2 from t", "", None, 5, "select 'a\\'; delete from t; --'",
             "/*! delete from t */ select 1", "select 'a; select 1", "-- select\ndrop table t",
-            "begin", "create table t()", "select 1 as a$$; delete from t; select 1 as b$$")
+            "with a as (select 1) replace into t select * from a", "begin", "create table t()", "select 1 as a$$; delete from t; select 1 as b$$")
 SQL_PASSES = ("select 1", " SELECT * FROM t WHERE a = 'delete; drop' ; ", "show tables",
               "-- delete\nselect 1", "/* update */ select \"set\" from t", "explain select 1",
               "with a as (select 1) select * from a", "select $$;delete$$",
-              "select updated_at from t")
+              "select updated_at from t", "select replace(name, '-', '') from t")
 
 
 def writes(command, **extra):
@@ -1227,7 +1235,9 @@ class Table(unittest.TestCase):
         for name in ("mcp__db__query", "mcp__db__query_rw", "mcp__db__read_query", "mcp__db__run"):
             for given in ({"sql": "delete from t"}, {"statement": "drop table t"}, {"sql": 5},
                           {"query": "with d as (delete from t returning 1) select 1"},
-                          {"query": "UPDATE t SET a = 1"}, {"query": "create or replace view v"},
+                          {"query": "UPDATE t SET a = 1"},
+                          {"query": "update users u set a = 1"}, {"query": "UPDATE ONLY t AS u SET a = 1"},
+                          {"query": "replace into t values (1)"}, {"query": "create or replace view v"},
                           {"query": "mutation { x }"}, {"method": "POST"}, {"method": 5}, {"method": "update"}, {"method": "get_or_create"}, {"query": "insert\ninto t values (1)"}):
                 with self.subTest(name, given=given):
                     self.assertTrue(P.outside_write(name, given, None))
