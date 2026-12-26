@@ -1004,7 +1004,7 @@ def leave(s: Session, parked: bool = True):
     """The lane as a session that went a minute ago leaves it, so not long enough to count as empty
     unless it is parked: with the flag `lane park` writes, or without."""
     with s.store() as d, d:
-        d.execute("insert into reader values(?, 'gone', ?)", (s.scope, traystore.now() - 60))
+        d.execute("insert into reader(scope,session,beat) values(?,'gone',?)", (s.scope, traystore.now() - 60))
     if parked:
         subprocess.run([sys.executable, "-c", PARK, os.path.dirname(lanelib.__file__),
                         str(s.main_checkout), s.at.common, s.lane], env=s.world.env, check=True)
