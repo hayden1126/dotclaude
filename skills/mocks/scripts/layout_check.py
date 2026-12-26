@@ -616,7 +616,7 @@ class Page:
                   {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False})
 
     def load(self, url: str, width: int, height: int):
-        """Navigate at this viewport and wait for the load event's state."""
+        """Navigate at this viewport and wait for the load event's state and the first render."""
         self.set_viewport(width, height)
         self.call("Page.navigate", {"url": url})
         deadline = time.monotonic() + 15

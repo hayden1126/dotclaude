@@ -290,8 +290,8 @@ const DETAIL_FORMS = ["tip", "collapsed", "inline"];
 // A box takes half the panel's width beside another when its buttons fit on this many lines there.
 const PAIR_LINES = 3;
 
-// Every config mistake the shell can name. The page still builds without the bad parts, then the
-// script throws them at its end, so a check sees a script error on a page it can measure.
+// Every config mistake the shell can name. The script throws them at its end, and the page still
+// builds without the bad parts, so a check sees a script error on a page it can measure.
 function configProblems() {
   const problems = [];
   if (typeof MOCK_ID !== "string" || !MOCK_ID.trim()) {
@@ -1118,11 +1118,11 @@ app.addEventListener("load", () => {
 document.addEventListener("pointermove", panMove);
 document.addEventListener("pointerup", panEnd);
 
-// The first touch of storage waits for two frames after the page's load. A page opened from a file has to
-// ask the browser for its storage, and Chromium drops a request that comes before it has finished opening
-// the page: that tab then reads nothing and saves nothing, with no error. On a busy machine that hit 11 of 300
-// opens, and none of 300 with this wait (2026-12-26). The first draw waits with it, so the page never
-// shows the defaults and then jumps to the saved picks.
+// The first touch of storage waits for two frames after the page's load, or for the timer below. A page
+// opened from a file has to ask the browser for its storage, and Chromium drops a request that comes
+// before it has finished opening the page: that tab then reads nothing and saves nothing, with no error.
+// On a busy machine that hit 11 of 300 opens, and none of 300 with this wait (2026-12-26). The first draw
+// waits with it, so the page never shows the defaults and then jumps to the saved picks.
 function start() {
   loadPicks();
   buildControls();

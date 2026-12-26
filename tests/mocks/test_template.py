@@ -67,6 +67,7 @@ Object.defineProperty(window, "localStorage", { get() {
   return realStorage.call(window);
 } });
 """
+TIMER_LINE = "setTimeout(startOnce, 1000);\n"
 THROWING_STORAGE = ('Object.defineProperty(window, "localStorage", '
                     '{ get() { throw new DOMException("denied", "SecurityError"); } });\n')
 
@@ -173,7 +174,7 @@ class StaticFiles(unittest.TestCase):
         source = TEMPLATE.read_text(encoding="utf-8")
         for target in (MAIN_OPEN, SCREENS_LINE, CUSTOMERS_SCREENS, ORDERS_SCREENS, DENSITY_ENTRY, ID_LINE,
                        f'"{STATUS_QUESTION}"', f'"{SUMMARY_QUESTION}"', LEAVE_IT_OUT, f'"{DETAIL_ONLY_A}"',
-                       DETAILS_LINE, SUMMARY_DETAIL, STATUS_TIPS, SETS_LINE):
+                       DETAILS_LINE, SUMMARY_DETAIL, STATUS_TIPS, SETS_LINE, TIMER_LINE):
             with self.subTest(target):
                 self.assertEqual(source.count(target), 1)
 
@@ -659,16 +660,18 @@ class Template(unittest.TestCase):
 
     def test_storage_is_first_touched_two_frames_after_the_load(self):
         # Sooner, and Chromium may cut the tab off from storage: mock.html's start() says why.
-        tab = self.open([(SCREENS_LINE, SCREENS_LINE + FIRST_TOUCH)])
+        # Without the timer, which starts the mock first when an open takes over a second.
+        tab = self.open([(SCREENS_LINE, SCREENS_LINE + FIRST_TOUCH), (TIMER_LINE, "")])
         self.assertGreaterEqual(tab.evaluate("window.firstTouch"), 2)
 
     def test_the_mock_draws_with_no_frames_and_with_no_load_event(self):
         # A background tab runs no frames; an image that never arrives holds the load event back.
+        ready = f"!!document.querySelector({question(1)!r}) && !document.documentElement.dataset.mock"
         with socket.create_server(("127.0.0.1", 0)) as silent:
             image = f'<img src="http://127.0.0.1:{silent.getsockname()[1]}/x.png" alt="" hidden>'
-            for name, edit, loads in (
-                    ("no frames", (SCREENS_LINE, SCREENS_LINE + "window.requestAnimationFrame = () => 0;\n"), True),
-                    ("no load event", ("</aside>", f"</aside>{image}"), False)):
+            for name, edit, state in (
+                    ("no frames", (SCREENS_LINE, SCREENS_LINE + "window.requestAnimationFrame = () => 0;\n"), "complete"),
+                    ("no load event", ("</aside>", f"</aside>{image}"), "interactive")):
                 with self.subTest(name):
                     path = self.write([edit])
                     tab = layout_check.Page(self.browser)
@@ -676,10 +679,9 @@ class Template(unittest.TestCase):
                     tab.set_viewport(*SIZE)
                     tab.call("Page.navigate", {"url": path.as_uri()})
                     deadline = time.monotonic() + 10
-                    while not tab.evaluate(f"!!document.querySelector({question(1)!r}) && !document.documentElement.dataset.mock"):
+                    while not tab.evaluate(f"{ready} && document.readyState === {state!r}"):
                         self.assertLess(time.monotonic(), deadline, "the mock never drew")
                         time.sleep(0.02)
-                    self.assertEqual(tab.evaluate("document.readyState") == "complete", loads)
                     self.assertTrue(self.has_pills(tab))
                     self.assertEqual(self.errors(tab), [])
 
@@ -1101,6 +1103,7 @@ class Template(unittest.TestCase):
                 self.assertTrue(again.evaluate('document.getElementById("c-view").hidden'))
                 self.paste(again, self.theirs(), "Carol")
                 self.assertIn("Carol", again.evaluate(f"localStorage.getItem({key!r})"))
+                self.wait_stored(again, tab)   # so the next bad value lands after Carol's set
 
     def test_a_first_line_that_names_a_gone_question_is_listed(self):
         tab = self.open()

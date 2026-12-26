@@ -254,7 +254,7 @@ MUTANTS = {
         "kind": "zoom 200% reaches 2x",
         "also": set(),
     },
-    # A question's screens names a screen SCREENS lacks: the shell throws once the page is built.
+    # A question's screens names a screen SCREENS lacks: the shell throws, and the page still builds.
     "screens_typo": {
         "edits": [(CUSTOMERS_SCREENS, 'screens: ["Customer"] }')],
         "kind": "no script errors",
@@ -644,10 +644,9 @@ class CleanPages(TemporaryPages):
         self.assertRegex(warnings[0], r"^WARN controls: Two \(Unwired\) changed nothing")
 
     def test_a_render_whose_source_changes_once_after_the_open_warns_on_a_dead_control(self):
-        # The shell's first render() runs while its page is still loading, and every later one after,
-        # so the pre-click alone changes the source here. The click must not read that reload as its
-        # own change.
-        once = (RENDER_END, '</main><p>${document.readyState === "complete" ? "after load" : "at load"}</p></body></html>`;')
+        # Only the shell's first render() call differs, so the pre-click alone changes the source here.
+        # The click must not read that reload as its own change.
+        once = (RENDER_END, '</main><p>${(window.calls = (window.calls ?? 0) + 1) > 1 ? "later" : "first"}</p></body></html>`;')
         result = run_check(self.page([UNWIRED, once]))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         warnings = [line for line in result.stdout.splitlines() if line.startswith("WARN")]
@@ -1010,7 +1009,7 @@ class LivePage(TemporaryPages):
 
     def test_the_pre_click_changes_no_state_on_a_fresh_open(self):
         # PRIME_JS picks a group's pressed option again. From a fresh open, where every click starts,
-        # that changes nothing the shell shows, on today's template and on the three before it. A
+        # that changes nothing the shell shows, on today's template and on the four before it. A
         # shipped set shows Render shows, so its pressed Mine is picked again too. Storage isn't
         # compared: a question's pick is saved again there, and every open clears it.
         titles = re.findall(r'\{ title: "([^"]+)"', self.template)
