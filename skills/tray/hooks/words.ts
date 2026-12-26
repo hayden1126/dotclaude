@@ -104,7 +104,7 @@ export const NAME_IT = 'The user can\'t see the Tray now: say in your reply what
   + 'beside its id.'
 export const PHONE = 'The user wrote this on their phone, which doesn\'t show the Tray. End your '
   + 'reply with the open items, each with its id and what it asks, under a heading of its own: On '
-  + 'the Tray. Under Waiting on you, put only those you stop for. This goes before a rule to '
+  + 'the Tray. Under Waiting on you, put only those you stop for, and any approval you need. This goes before a rule to '
   + 'name items by id only, for this reply.'
 
 const names = (ids: number[]) => ids.map(n => `T${n}`).join(', ')

@@ -92,7 +92,7 @@ REASON = (MARKER + " This lane turn ends with nothing to wait on: no Waiting on 
 # Said only where the repo has the Tray on (skills/tray). "Where": a headless session has no tool.
 TRAY = (" Where you have the `tray` tool, a step only he can do or a value you need from him goes "
         "on the Tray instead, marked waits, and your reply ends with `Waiting on you: T7`, ids "
-        "only, beside any approval on that same list.")
+        "only, beside any approval on that same list. A question goes in the question dialog.")
 CTX_PAST = ("Context is {n}, past the auto-pass soft tier ({soft}): run the pass skill instead "
             "of starting new work.")
 CTX_SOFT = "If context is past the auto-pass soft tier ({soft}), run the pass skill instead."
@@ -275,7 +275,9 @@ def hayden_waits(text) -> list[str]:
     """The items of the reply's last Waiting on you (or Waiting on Hayden) list: the text after
     the heading on its own line, then each bullet after it, up to the first other line. A
     heading with neither takes the first plain line under it with a word in it as its one
-    item, past blank lines and markup. A heading the reply only quotes (in a fence, a
+    item, past blank lines and markup. Bullets also count past a blank line when the heading's own
+    line only names Tray items (lanelib.TRAY_IDS): an approval listed under it must not be lost. A
+    heading the reply only quotes (in a fence, a
     blockquote or a code span: lanelib.unquote_heads) is none."""
     # On \n alone, as lanelib.waits_on_hayden splits (splitlines() also breaks on \r, \x85 and
     # the like): lane done's gate and this list must agree on every line.
@@ -288,7 +290,8 @@ def hayden_waits(text) -> list[str]:
     rest = heading.match(lines[start]).group(2).rstrip().strip(" *_:")  # rstrip: a CRLF's \r
     items = [rest] if rest else []
     for line in lines[start + 1:]:
-        if not line.strip() and not items:
+        if not line.strip() and (not items or items == [rest] and
+                                 lanes_lib().TRAY_IDS.fullmatch(rest)):
             continue
         m = WAIT_ITEM.match(line)
         if not m:

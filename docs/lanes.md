@@ -1017,8 +1017,8 @@ sessions only:
   with no reply text keeps the same prompt's earlier list.
 - **With the Tray on** (docs/tray.md), `lane asks` lists each lane's open steps and values from
   the Tray's store after the record's Asks, and the lead's last. It leaves out notes the lane
-  doesn't stop for, what Hayden ticked or answered already, and a chat entry that only names such
-  items or ones it has listed. A store that can't be read
+  doesn't stop for, what Hayden ticked or answered already, and a chat entry that names only items
+  it has listed or he has dealt with. A store that can't be read
   gives a warning, and the other two sources still show. The record's Asks holds no copy of an
   item: a copy would go stale each time an item closes. The stop-check hook's reason and the
   lane-identity text each say one thing more, only where the switch is on.

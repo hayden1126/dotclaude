@@ -3189,9 +3189,6 @@ def asks_him(item: dict) -> bool:
     return item["state"] == "open" and (item["kind"] != "note" or item["waits"])
 
 
-ONLY_IDS = re.compile(r"[\W_]*T[0-9]+(?:(?:[\W_]|\band\b)+T[0-9]+)*[\W_]*")  # "T7, T9 and T12"
-
-
 def cmd_asks(args) -> None:
     repo = lanes_repo()
     found = False
@@ -3223,7 +3220,7 @@ def cmd_asks(args) -> None:
         said = say_tray(lane["id"])
         sid, items = chat_asks(lane, files)
         for item in items:
-            if ONLY_IDS.fullmatch(item) and said.issuperset(
+            if lanelib.TRAY_IDS.fullmatch(item) and said.issuperset(
                     int(n) for n in re.findall(r"[0-9]+", item)):
                 continue
             found = True

@@ -803,16 +803,18 @@ def waiting_entries(reply: str) -> list[str]:
     if HOOKS not in sys.path:
         sys.path.insert(0, HOOKS)
     import stop_check
+    act = r"(?:push|merge|deploy|release|publish|delete|drop|remove|spend|buy)"
     drop = re.compile(r"^[\W_]*(?:nothing|none|n/a|neither of (?:these|those|them))\b"
-                      r"|\b(?:approv\w*|go-?ahead|your (?:yes|ok|okay|permission))\b"
-                      r"|\byour go\b|\b(?:may|can) I\b|\bif I may\b|\bsay[\W_]+(?:yes|go)\b"
-                      r"|\byes or no\b[^.:?]*\bto \w+ing\b"
-                      r"|\bok(?:ay)? (?:if I|to (?!you|me|us|him|her|them))\b"
-                      r"|\b(?:(?:shall|should) I|want me to) "
-                      r"(?:push|merge|deploy|release|publish|delete|drop|remove|spend|buy)\b"
+                      r"|\b(?:approv\w*|go-?ahead|your (?:yes|ok|okay|permission|go))\b"
+                      r"|\bmay I\b|\bif I may\b|\b(?:(?:can|shall|should) I|want me to) " + act +
+                      r"|\bsay[\W_]+(?:yes|go)\b(?! to (?:its|any|each|every)\b)"
+                      r"|\byes or no\b(?:[^.:?]*\bto\b|[\W_]*" + act + r"\b)"
+                      r"|\bok(?:ay)?[ *_`\"']+(?:if I|and I|to (?!you|me|us|him|her|them))\b"
                       r"|^[\W_]*(?:push|merge|deploy|delete)\b", re.IGNORECASE)
+    # One that opens with an id is that item in words, whatever it asks: "T7: approve the app".
     return [entry for entry in stop_check.hayden_waits(reply)
-            if re.search(r"[^\W_]", entry) and not drop.search(entry)]
+            if re.match(r"[\W_]*T[0-9]+\b", entry)
+            or re.search(r"[^\W_]", entry) and not drop.search(entry)]
 
 
 def judge(d: sqlite3.Connection, at: At, session: str, entries: list[str]) -> dict:

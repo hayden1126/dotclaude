@@ -81,8 +81,9 @@ an unregistered worktree: `lane whoami` tells you which.
    waits its merge turn (a lane with a next item plans it instead: step 6). The stop-check hook blocks a lane turn that ends with none of these
    once, unless Hayden's own prompt started it (docs/lanes.md, "Idle lanes"). Where you have the
    `tray` tool, a step only Hayden can do or a value you need from him is an item on the Tray:
-   end with `Waiting on you: T7`, and don't copy the item into Asks for Hayden. Approvals and
-   decisions stay in the list and in Asks for Hayden. Put evidence
+   end with `Waiting on you: T7`, and don't copy the item into Asks for Hayden. An approval stays
+   an entry of that list, a question goes in the question dialog, and Asks for Hayden still names
+   both. Put evidence
    under `.lane/artifacts/` and cite it in Decisions. Copy it in, don't link it: the mirror and the archive keep a symlink as a link, never what
    it points at, so a linked shot is gone once its target is. When `lane ls` flags your lane
    `overlap`, the lines under the board name the other lane and the files you both change:

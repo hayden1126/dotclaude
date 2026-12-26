@@ -3010,6 +3010,8 @@ REPLY_BYTES = re.compile(rb'"text"|"content"\s*:\s*"')
 # head and reads unquote_heads' lines, so the two never disagree on a line.
 HAYDEN_WAIT_HEAD = r"^[\W_]*waiting on (you|hayden)(?![^\W_])"  # no \b: "_you_" is a heading
 HAYDEN_WAIT = re.compile(HAYDEN_WAIT_HEAD, re.IGNORECASE | re.MULTILINE)
+# A wait that only names items on the Tray (skills/tray): "T7, T9 and T12".
+TRAY_IDS = re.compile(r"[\W_]*T[0-9]+(?:(?:[\W_]|\band\b)+T[0-9]+)*[\W_]*")
 BLOCKQUOTE = re.compile(r"\s{0,3}>")
 
 
