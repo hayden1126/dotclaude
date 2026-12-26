@@ -15,9 +15,10 @@ substitutions and literal `bash -c` scripts, read with hooks/bash_words.py), thr
    never have written, a symlink in the project pointing out of it included, is refused. The
    read denies are filesystem.denyRead of the user, managed and project settings (the
    project's $CLAUDE_PROJECT_DIR/.claude/settings.json and settings.local.json, which can only
-   add to the list) plus policy.toml's [protect] read_denied. A file that isn't regular, is
+   add to the list) plus policy.toml's [protect] read_denied, and the project files' own
+   `Read(...)` deny rules (rule_covers). A file that isn't regular, is
    over FILE_MAX or can't be read is refused too, and a settings or policy file that won't
-   parse denies, since skipping it would drop its list. A value of `-` (stdin: `--body-file
+   parse, or holds one of those lists in another shape, denies, since skipping it would drop its list. A value of `-` (stdin: `--body-file
    -`, api `--input -` or `-F key=@-`) always denies: a redirect or heredoc runs gh inside the
    sandbox, where it has no GitHub credential (probe 2, below).
 2. Private denylists. The index is <passwd home>/.config/dotclaude/gh-denylists, never moved by
@@ -309,6 +310,53 @@ def _read_object(path, what, reread_empty=True):
 
 
 _DENIED = []
+_RULES = []  # the paths of the project's own Read deny rules, set by read_denied()
+
+
+def _part(obj, key, kind, path):
+    """obj[key], an empty kind when it is missing or null; Unusable when it is anything else."""
+    value = obj.get(key)
+    if value is None:
+        return kind()
+    if not isinstance(value, kind):
+        raise Unusable(f"{key} in settings file {path} is not "
+                       f"{'a list' if kind is list else 'an object'}")
+    return value
+
+
+GLOB_TOKEN = re.compile(r"\*\*/|\*\*|\[[^\]/]+\]|.", re.S)
+GLOB_AS = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+
+
+def rule_covers(rule, path, *bases):
+    """Whether a Read(rule) of a project's settings covers the absolute path. `//x` starts at the
+    root, `~/x` at the passwd home and `/x` at the project, bases[0]; `x` and `./x` start at each
+    of bases (the docs don't say which folder counts), at any depth when x is one name. `*` stays
+    in one name and `**` doesn't, a rule for a folder covers what is in it, and `[...]` is read
+    as any one character, so a doubt refuses."""
+    if rule.startswith("//"):
+        bases, rule = ("/",), rule[2:]
+    elif rule.startswith("~/"):
+        bases, rule = (passwd_home() or "/",), rule[2:]
+    elif rule.startswith("/"):
+        bases, rule = bases[:1], rule[1:]
+    else:
+        rule = re.sub(r"^(\./)+", "", rule)
+        if "/" not in rule.rstrip("/"):
+            rule = "**/" + rule
+    parts = [p for p in rule.split("/") if p not in ("", ".")]
+    k = next((i for i, p in enumerate(parts) if re.search(r"[*?\[]", p)), len(parts))
+    tail = "".join(GLOB_AS.get(t, "[^/]" if len(t) > 1 else re.escape(t))
+                   for t in GLOB_TOKEN.findall("/".join(parts[k:])))
+    for base in filter(None, bases):  # the literal folders first, links in them followed too
+        folder = os.path.join(base, *parts[:k])
+        for d in {os.path.normpath(folder), os.path.realpath(folder)}:
+            for p in {os.path.normpath(path), os.path.realpath(path)}:
+                if p != d and not p.startswith(d.rstrip("/") + "/"):
+                    continue
+                if not tail or re.fullmatch(tail + "(?:/.*)?", p[len(d.rstrip("/")) + 1:], re.S):
+                    return True
+    return False
 
 
 def read_denied():
@@ -316,7 +364,9 @@ def read_denied():
     policy.toml's [protect] read_denied, each as its expanded path and its realpath
     (delegation_common's sandbox_paths, read side only, plus the project's files, which can
     only add roots). `~/` is the passwd home, and a relative entry resolves against
-    $CLAUDE_PROJECT_DIR. Unusable when one of those files can't be read."""
+    $CLAUDE_PROJECT_DIR. Fills _RULES with the project files' `Read(...)` deny rules on the way.
+    Unusable when one of those files can't be read, or holds one of these keys in another shape,
+    since its list can't be told."""
     if _DENIED:
         return _DENIED[0]
     home = passwd_home() or "/"
@@ -329,13 +379,15 @@ def read_denied():
         files += [os.path.join(project, ".claude", "settings.json"),
                   os.path.join(project, ".claude", "settings.local.json")]
     entries = []
+    del _RULES[:]
     for n, path in enumerate(files):
         settings = _read_object(path, "settings file", reread_empty=n < 3)
-        try:
-            fs = (settings.get("sandbox") or {}).get("filesystem") or {}
-            entries += [p for p in fs.get("denyRead") or [] if isinstance(p, str)]
-        except AttributeError:  # a sandbox or filesystem that isn't an object holds none
-            continue
+        fs = _part(_part(settings, "sandbox", dict, path), "filesystem", dict, path)
+        entries += [p for p in _part(fs, "denyRead", list, path) if isinstance(p, str)]
+        if n >= 3:  # the project's
+            deny = _part(_part(settings, "permissions", dict, path), "deny", list, path)
+            _RULES.extend("**" if r == "Read" else r[len("Read("):-1] for r in deny
+                          if isinstance(r, str) and re.fullmatch(r"Read(\(.+\))?", r))
     try:
         with open(POLICY, "rb") as f:
             raw = f.read()
@@ -742,6 +794,12 @@ def read_file(v, call, label, path_word, name_ok=False, limit=None):
         return None
     if root:
         v.denies.append(f"{label} ({shown}) lies under the sandbox read deny {v.safe(root)}")
+        return None
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or ""
+    rule = next((r for r in _RULES if rule_covers(r, path, project, call.cwd)), None)
+    if rule:
+        v.denies.append(f"{label} ({shown}) lies under the project's read deny "
+                        f"Read({v.safe(rule)})")
         return None
     if not path_conflict(path, write_roots()):
         v.denies.append(f"{label} ({shown}) lies outside the project and the session's temp "
