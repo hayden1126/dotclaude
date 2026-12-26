@@ -16,7 +16,7 @@ was told, which telling it again doesn't take back: the undo of a tick somebody 
 between lanes later adds rows and changes none.
 
 A tick is information, never permission. No command here ticks or answers: hayden() is a function
-for the pane that draws the Tray, and nothing Claude runs calls it.
+for the pane that draws the Tray (traypane.py), and nothing Claude runs calls it.
 
 tray-store runs outside the Bash sandbox, tray inside it. The switch is `tray = true` in the repo's
 lanes config (`lane init --tray`), read at every call, so switching it off works at once.
@@ -41,21 +41,28 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 LANE_SCRIPTS = os.path.join(REPO, "skills", "lanes", "scripts")
 HOOKS = os.path.join(REPO, "hooks")
 
-SCHEMA = 1
+SCHEMA = 2
 BUSY = 2.0       # seconds a call waits for a different writer
 LEASE = 15.0     # seconds without a beat before the lane's next session may take over
 BEAT = 5.0       # seconds between the bell's beats
 GONE = 600.0     # seconds with no session after which nobody is in a lane: longer than a restart
+PANE_LEASE = 12.0  # seconds without a beat after which the pane counts as gone
+RECENT = 3 * 86400.0  # seconds a closed item is still shown to him
+CLOSED_SHOWN = 10  # and at most so many
 LOCKED = 75      # exit code of a call that found the store locked for BUSY seconds
 AGAIN = 30.0     # seconds after which the bell rings again for something that should wake
 TOGETHER = 0.5   # seconds the bell waits, so that changes made close together ring once
 
 KINDS = ("step", "waiting", "guide", "note", "question")
 REASONS = ("answered elsewhere", "replaced", "no longer applies", "done")
+NOT_FOR_THE_TRAY = "not for the Tray"  # his own reason, when he removes one
+SHOWN = ("open", "strip", "empty")  # what the pane shows: all of it, a count, or nothing to show
+STOPPED = ("no", "esc", "error")
 CLAUDES = ("add", "edit", "withdraw", "list", "show")
 TITLE_MAX = 120
 BODY_MAX = 20_000  # characters of an item's details, as JSON
-BODY_KEYS = ("text", "copy", "options")
+BODY_KEYS = ("text", "copy", "file", "options")
+PATH_MAX = 4096
 # Claude Code cuts what goes along with a prompt at 100,000 characters, and the plugin's mark, which
 # says that the text got in, is at its end.
 WORDS_SHOWN = 2_000  # characters of one thing he wrote; `show` has it all
@@ -64,6 +71,7 @@ SAID = {"tick": "Hayden ticked it",
         "untick": "Hayden took that back, so it is open again",
         "answer": "Hayden answered",
         "note": "Hayden wrote",
+        "remove": "Hayden took it off the Tray, since it doesn't belong there",
         "problem": "Hayden says it's wrong",
         "question": "Hayden asks",
         "value": "Hayden gave the value"}
@@ -74,7 +82,7 @@ TABLES = (
     """create table item(id integer primary key, scope text not null, parent int, kind text not null,
          title text not null, body text not null, state text not null default 'open', answer text,
          author text not null, words int not null default 1, rev int not null default 1,
-         reason text)""",
+         reason text, opened int not null default 0)""",
     "create index item_scope on item(scope)",
     # title, words and was (its state) are the item's as they were before the act
     """create table event(seq integer primary key autoincrement, item int not null,
@@ -84,8 +92,20 @@ TABLES = (
     # need: the lane stops for this item, so his tick wakes it
     """create table follow(item int, scope text, need int not null default 0, told int not null,
          heard int not null, done int not null, primary key(item, scope)) without rowid""",
-    """create table reader(scope text primary key, session text not null, beat real not null)
-         without rowid""")
+    # stopped: why nothing starts a turn there until he types (STOPPED)
+    """create table reader(scope text primary key, session text not null, beat real not null,
+         stopped text not null default 'no') without rowid""",
+    # the pane that draws a scope's Tray and the Claude it is beside, each as pane_here says it, and
+    # what he can see of it (SHOWN)
+    """create table pane(scope text primary key, id text not null, beside text not null,
+         shown text not null, beat real not null) without rowid""",
+    # what he typed on an item and hasn't sent
+    "create table draft(item integer primary key, text text not null)")
+# From the schema before, by its number.
+UPGRADES = {1: (
+    "alter table item add column opened int not null default 0",  # the words he last opened
+    "alter table reader add column stopped text not null default 'no'",
+    *TABLES[-2:])}
 
 
 class Refused(Exception):
@@ -259,11 +279,13 @@ def connect(path: str) -> sqlite3.Connection:
     d.execute("PRAGMA synchronous=FULL")
     if version(d) == 0:
         use_wal(d)
+    while version(d) < SCHEMA:
         with transaction(d):
-            if version(d) == 0:  # again: a different process may have made it meanwhile
-                for table in TABLES:
-                    d.execute(table)
-                d.execute(f"PRAGMA user_version={SCHEMA}")
+            was = version(d)  # again: a different process may have made or upgraded it meanwhile
+            if was < SCHEMA:
+                for statement in UPGRADES[was] if was else TABLES:
+                    d.execute(statement)
+                d.execute(f"PRAGMA user_version={was + 1 if was else SCHEMA}")
     return d
 
 
@@ -348,24 +370,37 @@ def guide_finished(d: sqlite3.Connection, guide: int) -> bool:
     return not d.execute("select 1 from item where parent=? and state='open'", (guide,)).fetchone()
 
 
+def without_slips(news: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """News no session was told, without what he took back himself: only his notes are left of that.
+    Not if the lane had closed the item in between, since it must hear that it is open again."""
+    end, last = 0, None
+    for n, e in enumerate(news):
+        if e["what"] == "note":
+            continue
+        if e["what"] not in ("tick", "untick", "remove") or last is None and e["was"] != "open" \
+                or last and e["was"] == "closed" and last != "remove":
+            break
+        last = e["what"]
+        if last == "untick":
+            end = n + 1
+    return [e for e in news[:end] if e["what"] == "note"] + news[end:]
+
+
 def how_to_tell(d: sqlite3.Connection, row: sqlite3.Row, need: int, news: list[sqlite3.Row],
     unheard: bool,
 ) -> str:
     """wake, soon or quiet. unheard: no session was ever told any of the news."""
-    acts = {e["what"] for e in news}
-    if unheard and acts <= {"tick", "untick"} and news[0]["what"] == "tick" \
-            and row["state"] == "open" and "closed" not in {e["was"] for e in news}:
-        return "quiet"  # a wrong tick, taken back before the lane heard of it or acted on it
+    acts = {e["what"] for e in (without_slips(news) if unheard else news)}
     if acts & {"answer", "value", "problem", "question", "untick"}:
         return "wake"
-    if row["state"] == "answered" and "handed over" in acts:
+    if row["state"] == "answered" and "handed over" in acts or need and "remove" in acts:
         return "wake"
     guide = d.execute("select id from item where id=? and kind='guide'",
                       (row["parent"],)).fetchone()
     if row["state"] == "ticked" and acts & {"tick", "handed over"}:
         if need or guide and guide_finished(d, guide["id"]):
             return "wake"
-    if acts & {"note", "handed over"} or "tick" in acts and not guide:
+    if acts & {"note", "remove", "handed over"} or "tick" in acts and not guide:
         return "soon"
     return "quiet"
 
@@ -438,7 +473,8 @@ def take(d: sqlite3.Connection, scope: str, session: str, is_bell: bool = False)
                   "where scope=? and item in "
                   "(select id from item where scope=? and state in ('ticked','answered'))",
                   (scope, scope))
-    d.execute("insert into reader values(?,?,?) on conflict(scope) "
+        d.execute("update reader set stopped='no' where scope=?", (scope,))
+    d.execute("insert into reader(scope,session,beat) values(?,?,?) on conflict(scope) "
               "do update set session=excluded.session, beat=excluded.beat", (scope, session, now()))
     return True
 
@@ -463,13 +499,18 @@ def left_alone(d: sqlite3.Connection, at: At) -> str:
     """For the lead, as it starts a turn: what isn't finished on items of lanes with nobody there.
     That is what he did since the lane last changed the item, less what it heard and ended a turn
     on, unless the item is still ticked or answered. Read from the items as they are now, and
-    nothing is marked as told, so a restart or an undo can't put it out of step."""
+    nothing is marked as told, so a restart or an undo can't put it out of step. One he took off the
+    Tray is closed, and named until its lane has dealt with that."""
     out, empty = [], {}  # empty: whether nobody is in a lane, looked up once
-    for row in d.execute("select * from item where scope like ? and scope<>? and state<>'closed' "
-                         "order by scope, id", (f"{at.key}/%", at.scope)).fetchall():
+    for row in d.execute("select * from item where scope like ? and scope<>? and (state<>'closed' "
+                         "or reason=? and exists(select 1 from follow where item=id "
+                         "and follow.scope=item.scope and "
+                         "done<(select max(seq) from event where event.item=id))) "
+                         "order by scope, id",
+                         (f"{at.key}/%", at.scope, NOT_FOR_THE_TRAY)).fetchall():
         handled = d.execute("select coalesce(max(seq),0) from event where item=? "
                             "and actor<>'Hayden'", (row["id"],)).fetchone()[0]
-        if row["state"] == "open":
+        if row["state"] in ("open", "closed"):
             handled = max(handled, d.execute("select done from follow where item=? and scope=?",
                                              (row["id"], row["scope"])).fetchone()[0])
         news = news_since(d, row["id"], handled)
@@ -513,6 +554,15 @@ def string(value, name: str) -> str:
     return value
 
 
+def path_text(value, name: str) -> str:
+    """The path of a file whose contents he pastes. Whether the pane may read it is worked out when
+    it draws it (traypane.py)."""
+    if not (isinstance(value, str) and value.startswith("/") and value.isprintable()
+            and len(value) <= PATH_MAX):
+        raise Refused(f"{name} must be an absolute path, with no control or hidden characters")
+    return value
+
+
 def one_of(names: tuple):
     def check(value, name: str) -> str:
         if value not in names:
@@ -544,6 +594,8 @@ def details(value, name: str) -> dict:
     for c in "".join(line for part in value.values() for line in part):
         if not c.isprintable() and c not in "\n\t":
             raise Refused(f"{name}: no control or hidden characters, and it has U+{ord(c):04X}")
+    if "file" in value:
+        path_text(value["file"], f"{name}.file")
     if len(json.dumps(value, ensure_ascii=False)) > BODY_MAX:
         raise Refused(f"{name}: {BODY_MAX} characters at most, as JSON")
     return value
@@ -560,7 +612,7 @@ def marks(value, name: str) -> list[str]:
 FIELDS = {"action": string, "id": item_id, "rev": whole_number, "kind": one_of(KINDS),
           "title": one_line, "body": details, "parent": item_id, "waits": yes_or_no,
           "reason": one_of(REASONS), "skip": marks, "seqs": marks, "list": yes_or_no,
-          "lead": yes_or_no, "text": string}
+          "lead": yes_or_no, "text": string, "stopped": one_of(STOPPED)}
 
 
 def checked(request) -> dict:
@@ -604,7 +656,6 @@ def in_short(said: list[str]) -> list[str]:
 def open_items(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
     """The lane's open items; the lead's are all of its repo's, unless own. His words in short."""
     whole_repo = at.is_lead and not own
-    wakes = {w.item for w in waits_for(d, at.scope) if w.how == "wake"}
     rows = d.execute("select id, item.scope, kind, title, state, rev, answer, words, need as waits "
                      "from item join follow on item=id and follow.scope=item.scope "
                      "where state<>'closed' and (item.scope=? or ? and item.scope like ?) "
@@ -612,7 +663,6 @@ def open_items(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
                      (at.scope, whole_repo, f"{at.key}/%", at.scope)).fetchall()
     return [{**dict(row), "scope": lane_name(row["scope"]), "waits": bool(row["waits"]),
              "answer": row["answer"] and in_short([row["answer"]])[0],
-             "wakes": row["id"] in wakes,
              "he_said": in_short(his_words(d, row["id"], row["words"]))}
             for row in rows]
 
@@ -736,6 +786,14 @@ def mark_as(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
     return {"ok": 1}
 
 
+def set_stopped(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
+    """The session's turn broke off, or a new one started: the pane shows which."""
+    if not take(d, at.scope, session):
+        return {"reader": False}
+    d.execute("update reader set stopped=? where scope=?", (needed(request, "stopped"), at.scope))
+    return {"ok": 1}
+
+
 def waiting_entries(reply: str) -> list[str]:
     """The entries of a reply's last Waiting on you list that belong on the Tray: not `nothing`,
     and no request for an approval, which stays in the chat. hooks/stop_check.py reads the list,
@@ -753,24 +811,26 @@ def waiting_entries(reply: str) -> list[str]:
 def judge(d: sqlite3.Connection, at: At, session: str, entries: list[str]) -> dict:
     """What is wrong with a reply's list. unfiled: entries with no item. deaf: items it stops for
     whose tick wouldn't wake it. stale: ones he has ticked or answered already, with nothing on its
-    way that would wake it. foreign: ones that are no open item of this lane, so nothing he does
-    there reaches it."""
+    way that would wake it. foreign: ones that are no open item of this lane, so it would wait there
+    for nothing. One he has just taken off the Tray is neither if that is on its way to wake it."""
     out = {"reader": True, "unfiled": [], "deaf": [], "stale": [], "foreign": []}
     if not entries:  # reader says nothing here: the store wasn't asked
         return out
     if not take(d, at.scope, session):
         return {**out, "reader": False}
     mine = {item["id"]: item for item in open_items(d, at, own=True)}
+    waking = {w.item for w in waits_for(d, at.scope) if w.how == "wake"}
     out["unfiled"] = [entry for entry in entries if not re.search(r"\bT[0-9]+\b", entry)]
     for number in dict.fromkeys(int(n) for entry in entries
                                 for n in re.findall(r"\bT([0-9]{1,18})\b", entry)):
         item = mine.get(number)
         if item is None:
-            out["foreign"].append(number)
+            if number not in waking:
+                out["foreign"].append(number)
             continue
         if not item["waits"]:
             out["deaf"].append({"id": number, "rev": item["rev"]})
-        if item["state"] != "open" and not item["wakes"]:
+        if item["state"] != "open" and number not in waking:
             out["stale"].append(number)
     return out
 
@@ -784,6 +844,8 @@ def op(d: sqlite3.Connection, at: At, session: str, request) -> dict:
             return turn(d, at, session, request)
         if action in ("confirm", "finished", "again"):
             return mark_as(d, at, session, request)
+        if action == "state":
+            return set_stopped(d, at, session, request)
         if action == "reply":
             return judge(d, at, session, waiting_entries(needed(request, "text")))
         if action == "list":
@@ -813,12 +875,105 @@ def hayden(d: sqlite3.Connection, scope_key: str, act: dict) -> dict:
             raise Refused("already ticked or answered")  # a tick would wipe his answer
         if do == "untick" and row["state"] == "open":
             raise Refused("nothing to take back")
-        state = {"tick": "ticked", "untick": "open", "answer": "answered"}.get(do, row["state"])
+        state = {"tick": "ticked", "untick": "open", "answer": "answered",
+                 "remove": "closed"}.get(do, row["state"])
         answer = {"answer": act.get("text"), "tick": None, "untick": None}.get(do, row["answer"])
-        d.execute("update item set state=?, answer=?, reason=null, rev=rev+1 where id=?",
-                  (state, answer, row["id"]))
+        reason = NOT_FOR_THE_TRAY if do == "remove" else None
+        d.execute("update item set state=?, answer=?, reason=?, rev=rev+1, opened=words where id=?",
+                  (state, answer, reason, row["id"]))
+        if do in ("answer", "note"):
+            d.execute("delete from draft where item=?", (row["id"],))
         add_event(d, row, "Hayden", do, act.get("text"))
     return {"ok": 1}
+
+
+def keep_draft(d: sqlite3.Connection, item: int, text: str) -> None:
+    """What he has typed on an item so far. It is his alone: no session is told."""
+    if text:
+        d.execute("insert or replace into draft values(?,?)", (item, text))
+    else:
+        d.execute("delete from draft where item=?", (item,))
+
+
+def opened(d: sqlite3.Connection, key: str, item: int, rev: int) -> None:
+    """He opened the item, so it is no longer new to him. His sight alone: no event, no new rev."""
+    d.execute("update item set opened=words where id=? and rev=? and scope like ?",
+              (item, rev, f"{key}/%"))
+
+
+def shown_items(d: sqlite3.Connection, where: str, *args) -> list[dict]:
+    rows = d.execute("select id, item.scope, kind, title, body, state, answer, author, rev, reason, "
+                     "opened<words as new, need as waits, coalesce(text,'') as draft, "
+                     "(select max(seq) from event where event.item=id) as seq from item "
+                     "join follow on follow.item=id and follow.scope=item.scope "
+                     f"left join draft on draft.item=id where {where}", args)
+    return [{**dict(row), "scope": row["scope"], "body": json.loads(row["body"]),
+             "new": bool(row["new"]), "waits": bool(row["waits"])} for row in rows.fetchall()]
+
+
+def board(d: sqlite3.Connection, at: At) -> dict:
+    """All that a lane's pane draws, in one reading: its items, what closed lately, whether its
+    session listens, and for the lead every lane that has an item. What closed on a lane is the lead's
+    too when he did something on it, since he may have done it there. Words he never sent stay."""
+    d.execute("begin")
+    try:
+        items = shown_items(d, "state<>'closed' and item.scope=? order by id", at.scope)
+        whose = "item.scope=?"
+        if at.is_lead:
+            whose = (f"({whose} or item.scope like '{at.key}/%' and (text is not null or exists("
+                     "select 1 from event where event.item=id and actor='Hayden')))")
+        closed = shown_items(d, f"state='closed' and {whose} and (text is not null or (select max(t) "
+                             "from event where event.item=id)>?) order by text is null, seq desc limit ?", at.scope, time.time() - RECENT, CLOSED_SHOWN)
+        lanes = {}
+        if at.is_lead:
+            for item in shown_items(d, "state<>'closed' and item.scope like ? and item.scope<>? "
+                                    "order by item.scope, id", f"{at.key}/%", at.scope):
+                lanes.setdefault(lane_name(item["scope"]), []).append(item)
+        reader = d.execute("select * from reader where scope=?", (at.scope,)).fetchone()
+    finally:
+        d.execute("commit")
+    ago = now() - reader["beat"] if reader else LEASE + 1
+    return {"lane": lane_name(at.scope), "items": items, "closed": closed,
+            "lanes": [{"lane": lane, "items": its} for lane, its in lanes.items()],
+            "attended": 0 <= ago <= LEASE, "stopped": reader["stopped"] if reader else "no"}
+
+
+# ---- the pane's own row -----------------------------------------------------------------------
+def pane_here(pane: str | None = None) -> str | None:
+    """A tmux pane, this process's by default, named so that no pane of a different server has the
+    same name. None outside tmux."""
+    server, pane = os.environ.get("TMUX", "").rpartition(",")[0], pane or os.environ.get("TMUX_PANE")
+    return f"{server} {pane}" if server and pane else None
+
+
+def pane_row(d: sqlite3.Connection, scope: str) -> sqlite3.Row | None:
+    """The scope's pane, unless it stopped saying that it is there."""
+    row = d.execute("select * from pane where scope=?", (scope,)).fetchone()
+    return row if row and 0 <= now() - row["beat"] <= PANE_LEASE else None
+
+
+def pane_beat(d: sqlite3.Connection, scope: str, pane: str, beside: str, shown: str,
+              is_first: bool = False) -> bool:
+    """The pane says that it is there and what it shows. False: a newer one has taken its place,
+    as each does with its first beat, and this one should close."""
+    with transaction(d):
+        row = pane_row(d, scope)
+        if row and row["id"] != pane and not is_first:
+            return False
+        d.execute("insert or replace into pane values(?,?,?,?,?)",
+                  (scope, pane, beside, shown, now()))
+    return True
+
+
+def pane_left(d: sqlite3.Connection, scope: str, pane: str) -> None:
+    d.execute("delete from pane where scope=? and id=?", (scope, pane))
+
+
+def pane_shows(d: sqlite3.Connection, scope: str, beside: str | None) -> str:
+    """What he can see of a scope's Tray: one of SHOWN, or gone. beside: the asking session's pane.
+    A Tray beside a different one is gone too: the lane's session has moved, so it gets a new one."""
+    row = pane_row(d, scope)
+    return row["shown"] if row and beside in (None, row["beside"]) else "gone"
 
 
 def give_to_lead(d: sqlite3.Connection, key: str, lane_id: str) -> int:
@@ -837,6 +992,7 @@ def give_to_lead(d: sqlite3.Connection, key: str, lane_id: str) -> int:
         d.execute("update item set scope=? where scope=?", (lead, lane))
         d.execute("update follow set scope=?, told=min(told,done) where scope=?", (lead, lane))
         d.execute("delete from reader where scope=?", (lane,))
+        d.execute("delete from pane where scope=?", (lane,))
     return len(moved)
 
 
@@ -867,13 +1023,18 @@ class Bell:
         self.due = None      # when to ring for what was found
         self.offered = set()  # (mark, how) rung for already
         self.rung = now()
+        self.beside = pane_here()
+        self.pane = None     # what the plugin was told of the pane; None: nothing yet
+        self.looked = None   # the store's version when the pane was last looked at
 
     def step(self) -> float:
         """One look at the store. Returns the seconds until the next."""
-        if self.beat is None or now() - self.beat > BEAT:
+        due = self.beat is None or now() - self.beat > BEAT
+        if due:
             self.keep_place()
         if self.holder:
             self.look()
+            self.look_at_pane(due)
         return 0.1 if self.due else 0.25
 
     def keep_place(self) -> None:
@@ -882,8 +1043,18 @@ class Bell:
             self.holder = take(self.d, self.scope, self.session, is_bell=True)
         self.beat = now()
         if self.holder != was:
-            self.seen = self.due = None
+            self.seen = self.due = self.pane = self.looked = None
             say({"holder": self.holder})
+
+    def look_at_pane(self, due: bool) -> None:
+        """due: look though nothing was written, since a pane that was killed writes nothing."""
+        stamp = self.d.execute("PRAGMA data_version").fetchone()[0]
+        if stamp == self.looked and not due:
+            return
+        self.looked, was = stamp, self.pane
+        self.pane = pane_shows(self.d, self.scope, self.beside)
+        if self.pane != was:
+            say({"pane": self.pane})
 
     def look(self) -> None:
         if now() - self.rung > AGAIN:  # a wake that is still waiting got lost on its way

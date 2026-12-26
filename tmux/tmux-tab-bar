@@ -30,7 +30,8 @@ tmux/claude.conf runs `layout` from hooks (attach, detach, resize, a session swi
 opened, closed or selected), and tmux-claude-status runs it in its rate-limited pass, which
 catches what no hook reports (a cwd change, a lane opened or closed, a swap-window or a
 move-window -r, which fire no hook in tmux 3.7c) within about 4 s. Each window is classified
-by its active pane's cwd, from the filesystem alone: no git call. Writes are per session: every
+by its active pane's cwd (for the Tray's pane, its Claude's), from the filesystem alone: no git
+call. Writes are per session: every
 `status-format[0..N-1]` row (a session's first array write leaves the rows it didn't write blank),
 then `status` (the row count, set only when it changes), the header names as `@tab_bar_g<n>`, and
 `status-position`, `status-left` and `status-right` (set on the phone, unset on the desktop). A hash of all of it in
@@ -226,7 +227,8 @@ MOVE_FMT = ("#{client_name}\t#{session_id}\t#{window_id}\t#{start_time}\t#{pid}"
 # drops it) pushes its tail into the placement for one run, which then rewrites the name.
 WINDOW_FMT = ("#{session_id}\t#{window_id}\t#{window_index}\t#{window_active}\t#{@tab_group}"
               "\t#{@tab_row_custom}\t#{@tab_name}\t#{@tab_place}")
-PANE_FMT = "#{window_id}\t#{pane_active}\t#{pane_id}\t#{pane_current_path}"
+# @tray_of: on the Tray's pane (skills/tray), the pane of the Claude it belongs to.
+PANE_FMT = "#{window_id}\t#{pane_active}\t#{pane_id}\t#{@tray_of}\t#{pane_current_path}"
 NAME_IN_FMT = "#{window_id}\t#{@tab_row_name_in}"
 
 
@@ -1107,7 +1109,7 @@ class State:
     widths: dict                # sid -> its narrowest client's width
     windows: dict               # sid -> [(index, wid, active)]
     options: dict               # wid -> {"name", "group", "custom", "place"}, as read
-    cwds: dict                  # wid -> its active pane's cwd
+    cwds: dict                  # wid -> its active pane's cwd (for the Tray, its Claude's)
     panes: dict                 # wid -> [pane id]
     # (socket, pid, /proc start) of this server, the lead record's order (this_server); not
     # Context.server, which holds tmux's start_time in the restore records' order.
@@ -1130,11 +1132,14 @@ def snapshot() -> State:
         if f[0] in sessions and WID.match(f[1]) and f[2].isdigit():
             windows.setdefault(f[0], []).append((int(f[2]), f[1], f[3] == "1"))
             options[f[1]] = {"group": f[4], "custom": f[5], "name": f[6], "place": f[7]}
-    cwds, panes = {}, {}
-    for f in read(4, "list-panes", PANE_FMT, "-a"):
-        panes.setdefault(f[0], []).append(f[2])
-        if f[1] == "1":
-            cwds[f[0]] = f[3]
+    panes, active, paths = {}, {}, {}
+    for wid, is_active, pane, claude, path in read(5, "list-panes", PANE_FMT, "-a"):
+        panes.setdefault(wid, []).append(pane)
+        paths[pane] = path
+        if is_active == "1":
+            active[wid] = (claude, path)
+    cwds = {wid: paths.get(claude, path) if claude else path
+            for wid, (claude, path) in active.items()}
     return State(sessions, widths, windows, options, cwds, panes,
                  this_server(os.environ.get("TMUX")))
 

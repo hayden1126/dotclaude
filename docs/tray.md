@@ -4,9 +4,9 @@ A session often ends a reply with something only Hayden can do: run a migration,
 a value. The reply scrolls away, and the request with it. The Tray keeps those requests as items
 that outlive the reply, the session and a restart, and tells the session when he has dealt with one.
 
-This is the first part: the store, the `tray` tool, and delivery. **It is off in every repo until
-`lane init --tray` turns it on.** The pane that shows the items and lets him tick them comes next. Until
-then leave it off: only `tray` would show the items, and nothing could tick them.
+**It is off in every repo until `lane init --tray` turns it on.** The store, the `tray` tool, the
+delivery and the pane beside Claude are here. The rule that tells sessions when to file an item is not
+yet, so leave the Tray off until it is.
 
 A tick, an answer or a note is information. None of it approves a push, merge, deploy, delete or
 spend: those are asked for in the chat, as before, and every message that brings a session his
@@ -19,19 +19,105 @@ ticks says so.
 | `skills/tray/scripts/traystore.py` | The store and all its rules. One SQLite file, `~/.local/state/dotclaude/tray/tray.db`, for every repo on the machine |
 | `skills/tray/scripts/tray-store` | The one program that writes the store for a session. The plugin runs it: `who` (is the Tray on here, and which lane is this), `op` (one request) and `follow` (the bell) |
 | `skills/tray/scripts/tray` | Lists the open items, read-only: this lane's, or in the main checkout the whole repo's. `--json` for scripts. Works in the Bash sandbox |
-| `skills/tray/hooks/` | The plugin (a Claude Code mod). It gives the session the `tray` tool, brings it what Hayden did, and checks the "Waiting on you" list of each reply |
+| `skills/tray/scripts/tray-pane` | The pane. `open` puts it beside Claude in tmux, `draw` runs in it. `traypane.py` is its life, `trayview.py` what it looks like and what a key or click means, `trayterm.py` its terminal, `trayfile.py` the files it may show |
+| `skills/tray/hooks/` | The plugin (a Claude Code mod). It gives the session the `tray` tool, brings it what Hayden did, opens the pane, and checks the "Waiting on you" list of each reply |
 
 ## Items
 
 An item has a kind (`step`, `waiting` or `note`; the store also takes `guide` and `question`, which the
-tool offers once the pane can show them), a title of one line, optional details with text to paste,
-and a flag `waits`: the session has stopped for it. It belongs to one lane, or to the lead (the
+tool offers once the pane can show them), a title of one line, optional details (text, text to paste,
+the absolute path of a file), and a flag `waits`: the session has stopped for it. It belongs to one lane, or to the lead (the
 main checkout). Only that lane can change it, and only that lane hears what he did with it. The lead
 can read every item of its repo. Nothing crosses repos.
 
-Hayden can tick an item, take the tick back, answer it, or write a note on it. Each of these names the
+Hayden can tick an item, take the tick back, answer it, write a note on it, or take it off the Tray
+because it doesn't belong there. The last closes the item with that reason, and the session hears it.
+A tick can be taken back after the item was closed too, which opens it again. Each of these names the
 version of the item he was shown (`rev`), so he never acts on words that changed after he saw them. A
 session that changes the words opens the item again, because his tick was about the old ones.
+
+## The pane
+
+The plugin opens the pane beside Claude when a session starts in tmux, and again when it dies, after 0
+s, 5 s, 30 s and then every 5 minutes. It belongs to that one Claude pane: it copies its title, star and
+folder, so the tab bar, Star, Shelve and Alt+V work the same with the focus on either. It closes when
+Claude's pane closes or moves to a different window, when a newer Tray takes over the lane, when the
+Tray is switched off, and when no session has read for the lane for 30 seconds. A `/pass` is shorter.
+
+**What it shows,** from the top:
+
+- A line under the title when the session has stopped. After an Esc nothing here reaches the session until
+  he sends it a message. After an API error, an item it waits for still wakes it.
+- **For you:** the steps and questions that are open, those a session waits for first. A tinted one is
+  new. What he ticked or answered folds into one row until the session closes it, with an arrow that
+  takes back the latest.
+- **Keep at hand:** notes, with nothing to tick.
+- **Lanes,** on the lead's Tray only: each lane that needs him, with its first item and a count.
+- What was closed in the last 3 days, 10 at most, each with its reason and an arrow. The lead's Tray also has
+  the closed items of its lanes that he did something on.
+
+**Its size.** 52 columns, or 60 or 44 with `w`. With nothing on it, and where the Tray and the pane
+directly to its left have fewer than 100 columns together, it is a strip of 3 columns with the count. `m`,
+or a click on the strip, opens and shrinks it. In those two cases it stays open until their columns cross
+100 or the last item goes. Its columns come from that pane, which is Claude's unless he split it, and go
+back there. A pane to the right of the Tray, or beyond Claude, keeps its own.
+
+**Keys.** Most have a click too:
+
+| Key | What it does |
+|---|---|
+| Up, Down, Tab | The next row, the next box |
+| Enter, Right, Left | Open and close |
+| Space | Tick |
+| `a` | Write: an answer on an item that asks for one, a note on any other. Enter sends, Esc keeps it |
+| `c` | Copy |
+| `x` | Take it off the Tray |
+| `u` | Take back the last tick, answer or removal, then the one before, or the one selected |
+| `h`, `w`, `m` | Recently closed, width, size |
+| Esc | Stops writing, then gives up the selected row, then goes back to Claude |
+
+Ctrl-C and Ctrl-D never close it, and Alt with a key does nothing. A click that finishes something gives
+the focus back to Claude, and so does Enter on a text he began with a click. The letters that change an
+item do nothing until a row is selected with the arrows, so words meant for Claude don't tick or remove
+anything. For the same reason a letter counts for nothing within 0.4 seconds of a different one, unless an
+arrow or Tab came between them (`w` and `m` may follow each other, and `a` a Space or `x`). After a letter
+that is no key, or a paste, he is taken to be typing to Claude: the selected row is given up, no letter
+counts at any pace, and the last row says so, until an arrow, Tab, Enter, Esc or a click, or until he
+leaves the Tray. An arrow goes back to that row, and Esc to Claude. Only what is on the screen can be
+selected. A click counts for nothing where the rows moved less than 0.4 seconds ago, and a click or key
+does on an item that came or changed that recently. A key held down or pressed twice ticks, removes or
+takes back one item, not the next one too, unless the keyboard starts repeating later than those 0.4
+seconds. `a` on a row with no open item says that there is nothing to write on, and what follows counts as
+words for Claude as well. The selection moves on once the store has taken a tick or removal, so when that
+fails, a second try is for the same item.
+
+**What he types** is stored with each key, so it outlives the pane. When the item changes meanwhile, Enter
+first shows him that, and sends only when pressed again after 0.4 seconds. The same goes for the Enter
+that opened the field. When he goes on with the text in a different Tray, such as the lead's, the later
+words count. When the item is closed meanwhile, his words stay under "recently closed", marked as not
+sent, however long ago that was. What he goes on typing is added to them, until Enter, Esc or a click.
+
+**Copying** goes through the terminal (OSC 52), so it reaches the computer he sits at. It needs tmux's
+`set-clipboard on`, which `tmux/base.conf` sets, and the pane says so when it isn't. 12,000 bytes get
+through at most, since mosh cuts a longer copy without a word. For a longer file the pane says so and, when
+`host` is set (below), shows an `ssh <host> cat <path> | pbcopy` line for a terminal on that computer. That
+line copies the file as it is at that moment.
+
+**A file** is read only when it is a regular text file of at most 200,000 bytes inside the checkout of the
+item's lane or the main one. A longer one there counts as too long to copy. Any other shows and copies as
+a path. A file that changed since it was drawn, or less than 0.4 seconds ago, isn't copied until he has
+seen the new text.
+
+**When he can't see it,** the plugin tells the session to name items in the chat as well: the Tray is
+minimized, was dragged too small or has too little room, Claude's pane is zoomed, there is no pane, or his
+last message came from his phone.
+
+**Settings of a device** are in `~/.config/dotclaude/tray.toml`, which only he writes. Both are optional:
+
+```toml
+host = "pc"        # what ssh on his other computer calls this one
+icons = "plain"    # for a terminal font without the Nerd Font icons
+```
 
 ## Delivery
 
@@ -56,22 +142,22 @@ How soon it arrives depends on the act:
 
 | It arrives | When |
 |---|---|
-| At once, starting a turn if the session is idle | An answer, a tick on an item with `waits`, a tick taken back after the lane heard of it |
-| At the next tool call of a running turn, or with the next prompt | A note, a tick on any other item |
-| With the next prompt | A tick taken back before the lane heard of it, a tick on one of several steps of a guide |
+| At once, starting a turn if the session is idle | An answer, a tick on an item with `waits` or taking one off the Tray, either taken back after the lane heard of it |
+| At the next tool call of a running turn, or with the next prompt | A note, a tick on any other item or taking one off the Tray. A tick or removal he took back again before the lane heard of it doesn't hurry the note |
+| With the next prompt | A tick, or taking one off the Tray, taken back before the lane heard of it, a tick on one of several steps of a guide |
 
 The bell is the `follow` process the plugin keeps open: it prints a line when something new waits. It
 carries no news itself, so if it dies he waits longer and nothing is lost. The plugin starts it again.
 
 When a lane is parked, or has had no session for 10 minutes, the lead is shown what he did there that
-nobody finished. After a restart of the machine the 10 minutes start again. The lead can read those
-items and message the lane, but can't change them.
+nobody finished, items he took off the Tray included. After a restart of the machine the 10 minutes
+start again. The lead can read those items and message the lane, but can't change them.
 
 ## The end of a reply
 
 When a reply ends with a "Waiting on you" list, the plugin compares the list with the Tray and may send
 the reply back, at most once per reason in a turn: an entry is on no item, an item it waits for
-isn't marked `waits`, an item is already ticked or answered, or an item belongs to a different lane. A
+isn't marked `waits`, an item is already ticked or answered, or an item is closed or belongs to a different lane. A
 request for an approval belongs in the chat and is never sent back. `hooks/stop_check.py` reads the
 list, so this check and the stop check agree on what a list is.
 
@@ -103,14 +189,21 @@ made. With no store file, nothing happens.
 
 ## What runs outside the sandbox
 
-The plugin, `tray-store`, `traystore.py`, and the `lanelib.py` and `stop_check.py` they import run outside
-the Bash sandbox, as the hooks do. Sandboxed Bash can write neither those files, nor the store, nor the
+The plugin, `tray-store`, `tray-pane` and the modules beside them, and the `lanelib.py` and
+`stop_check.py` they import run outside the Bash sandbox, as the hooks do. Sandboxed Bash can write neither those files, nor the store, nor the
 switch: the skills link and the state dir are under Edit deny rules and the sandbox's `denyWrite`
 (`tests/delegation/test_settings.py`, `test_the_tray_needs_no_deny_rule_of_its_own`). An install from a
 lane is protected by the install hold (`docs/lanes.md`, S3).
 
 `tray-store` has no command that ticks or answers. The function that does is `hayden()` in
-`traystore.py`, for the pane. Titles, answers and notes reach a session as quoted text on one line, with
+`traystore.py`, for the pane. A command that runs outside the sandbox could call it, or send keys to the
+pane, and so forge a tick. That is one reason why a tick approves nothing.
+
+The pane runs nothing it finds in an item or a file. It draws their text without the characters a terminal
+acts on. An item names any path it likes, and sandboxed Bash can write a lane's record, so the pane checks
+that a folder is a real worktree of the repo before it reads a file there.
+
+Titles, answers and notes reach a session as quoted text on one line, with
 characters that don't print written as escapes, so text inside an item can't pass for a line of the
 Tray's own.
 
@@ -118,7 +211,7 @@ Tray's own.
 
 | Command | What it covers |
 |---|---|
-| `python3 -m unittest discover -s tests/tray -t tests/tray` | The store and its commands; the delivery rules in random orders, checked against separate books (`orders.py`); and deliberate breakages of the store that the checker must catch |
+| `python3 -m unittest discover -s tests/tray -t tests/tray` | The store and its commands; what the pane draws and what each key and click means; the pane in a tmux server of the test's own (skipped inside the sandbox); the delivery rules in random orders, checked against separate books (`orders.py`); and deliberate breakages of the store that the checker must catch |
 | `python3 tests/tray/orders.py SECONDS [FIRST_SEED]` | The random-order check for longer |
 | `claude plugin test skills/tray` | The plugin alone, with a stand-in for `tray-store` |
 | `python3 tests/tray/live.py [CASE ...]` | The plugin in real Claude Code sessions with scripted replies, so no usage. Needs tmux and the sandbox off |

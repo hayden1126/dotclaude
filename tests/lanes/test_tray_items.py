@@ -49,9 +49,10 @@ class TrayItems(test_handover.HandoverBase):
             d.execute("PRAGMA user_version=99")
 
     def mend_store(self):
+        real = traystore.SCHEMA
         with mock.patch.object(traystore, "SCHEMA", 99), \
                 contextlib.closing(traystore.connect(self.path_of_store)) as d:
-            d.execute("PRAGMA user_version=1")
+            d.execute(f"PRAGMA user_version={real}")
 
     def merged(self):
         """The lane as `lane done` closes it: its commit is in origin/main."""

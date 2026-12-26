@@ -25,10 +25,26 @@ sys.path[:0] = [SCRIPTS, os.path.join(REPO, "tests", "lanes")]
 import _fixture  # noqa: E402  (tests/lanes)
 import lanelib  # noqa: E402  (on sys.path through _fixture)
 import test_park  # noqa: E402  (by module, or its tests would be collected here too)
+import traypane  # noqa: E402
 import traystore  # noqa: E402
 
 TRAY_STORE, TRAY = (os.path.join(SCRIPTS, name) for name in ("tray-store", "tray"))
 ONE, TWO = "a" * 12, "b" * 12
+# The tables as the first version made them.
+SCHEMA_1 = (
+    """create table item(id integer primary key, scope text not null, parent int, kind text not null,
+         title text not null, body text not null, state text not null default 'open', answer text,
+         author text not null, words int not null default 1, rev int not null default 1,
+         reason text)""",
+    "create index item_scope on item(scope)",
+    """create table event(seq integer primary key autoincrement, item int not null,
+         actor text not null, what text not null, data text, title text not null,
+         words int not null, was text not null, t real not null)""",
+    "create index event_item on event(item, seq)",
+    """create table follow(item int, scope text, need int not null default 0, told int not null,
+         heard int not null, done int not null, primary key(item, scope)) without rowid""",
+    """create table reader(scope text primary key, session text not null, beat real not null)
+         without rowid""")
 REAL_NOW = traystore.now  # the tests below put a clock of their own in its place
 
 
@@ -102,20 +118,25 @@ class Fields(Store):
         item = self.file()
         good = {"add": {"kind": "step", "title": "x"}, "edit": {"id": item, "rev": 1, "title": "y"},
                 "withdraw": {"id": item, "rev": 1, "reason": "done"}, "show": {"id": item},
-                "confirm": {"seqs": []}, "turn": {}, "reply": {"text": ""}}
+                "confirm": {"seqs": []}, "turn": {}, "reply": {"text": ""},
+                "state": {"stopped": "no"}}
         wrong = {"id": ["", "T", "t7", "7.0", "-7", "T7 ", "٧", 7.0, True, [7], {}, -1, 10 ** 30],
                  "rev": ["1", 1.0, True, [1]], "kind": ["Step", "", 1, ["step"], {}],
                  "title": ["", "  ", 5, ["x"], {}, False], "waits": [1, 0, "true", []],
                  "parent": ["guide", True, [], 10 ** 30], "reason": ["I decided", "", 1, []],
                  "body": ["text", [], 1, {"sql": "x"}, {"text": 1}, {"text": None},
-                          {"options": [1]}, {"options": [["a"]]}, {"copy": {"text": "x"}}],
+                          {"options": [1]}, {"options": [["a"]]}, {"copy": {"text": "x"}},
+                          {"file": "notes.sql"}, {"file": ""}, {"file": ["/a"]},
+                          {"file": "/a\nb"}, {"file": "/" + "a" * 5000}],
+                 "stopped": ["", "yes", 1, True],
                  "seqs": ["1/2/3", ["1"], [1], ["1/2"], ["1/2/3/4"], ["//"], {}],
                  "skip": [["x"], "1/2/3"],
                  "list": [1, "yes"], "lead": ["no"], "text": [1, [], {}]}
         takes = {"id": ("edit", "withdraw", "show"), "rev": ("edit", "withdraw"), "kind": ("add",),
                  "title": ("add", "edit"), "waits": ("add", "edit"), "parent": ("add",),
                  "reason": ("withdraw",), "body": ("add", "edit"), "seqs": ("confirm",),
-                 "skip": ("turn",), "list": ("turn",), "lead": ("turn",), "text": ("reply",)}
+                 "skip": ("turn",), "list": ("turn",), "lead": ("turn",), "text": ("reply",),
+                 "stopped": ("state",)}
         for field, values in wrong.items():
             for action in takes[field]:
                 for value in values:
@@ -244,6 +265,271 @@ class HisActs(Store):
                 self.assertRaises(OSError):
             self.him("tick", item)
         self.assertEqual((self.rev(item), self.op("list")["items"][0]["state"]), (1, "open"))
+
+
+class NotForTheTray(Store):
+    """He takes an item off because it doesn't belong there."""
+
+    def test_it_closes_with_a_reason_of_its_own_and_can_be_taken_back(self):
+        item = self.file()
+        self.him("remove", item)
+        self.assertEqual(self.op("list")["items"], [])
+        row = self.d.execute("select state, reason from item where id=?", (item,)).fetchone()
+        self.assertEqual(tuple(row), ("closed", "not for the Tray"))
+        with self.assertRaisesRegex(traystore.Refused, "closed"):
+            self.him("remove", item)
+        self.him("untick", item)
+        self.assertEqual([i["id"] for i in self.op("list")["items"]], [item])
+
+    def test_the_session_hears_it_and_wakes_only_if_it_stopped_for_the_item(self):
+        self.him("remove", self.file("Loose"))
+        told = self.pending()
+        self.assertEqual(told["how"], "soon")
+        self.assertIn("took it off the Tray", told["text"])
+        self.him("remove", self.file("Needed", waits=True))
+        self.assertEqual(self.pending()["how"], "wake")
+
+    def test_taking_back_one_it_never_heard_of_wakes_nobody(self):
+        for waits in (False, True):
+            for acts in (["remove"], ["tick", "remove"], ["remove", "untick", "remove"]):
+                with self.subTest(waits=waits, acts=acts):
+                    item = self.file(waits=waits)
+                    for do in [*acts, "untick"]:
+                        self.him(do, item)
+                    self.assertEqual(self.pending()["how"], "quiet")
+                    self.confirm()
+
+    def test_an_act_after_one_he_took_back_counts_as_the_first(self):
+        for waits, acts, how in ((False, ["tick", "untick", "tick"], "soon"),
+                                 (False, ["remove", "untick", "remove"], "soon"),
+                                 (False, ["tick", "untick", "note", "tick"], "soon"),
+                                 (True, ["tick", "untick", "tick"], "wake"),
+                                 (True, ["tick", "untick", "remove"], "wake")):
+            with self.subTest(waits=waits, acts=acts):
+                item = self.file(waits=waits)
+                for do in acts:
+                    self.him(do, item, "look" if do == "note" else None)
+                self.assertEqual(self.pending()["how"], how)
+                self.confirm()
+
+    def test_a_slip_taken_back_beside_an_unheard_note_leaves_only_the_note(self):
+        for acts in (["note", "tick", "untick"], ["note", "remove", "untick"], ["tick", "note", "untick"],
+                     ["tick", "untick", "note"]):
+            with self.subTest(acts=acts):
+                item = self.file(waits=True)
+                for do in acts:
+                    self.him(do, item, "look" if do == "note" else None)
+                told = self.pending()
+                self.assertEqual(told["how"], "soon")
+                self.assertIn("look", told["text"])
+                self.confirm()
+        self.op("edit", id=(item := self.file()), rev=1, title="New")
+        self.him("note", item, "look")
+        self.him("tick", item)
+        self.op("withdraw", id=item, rev=self.rev(item), reason="done")
+        self.him("untick", item)  # that isn't a slip: it has closed the item
+        self.assertEqual(self.pending()["how"], "wake")
+
+    def test_taking_back_one_it_heard_of_or_closed_itself_wakes_it(self):
+        heard, shut = self.file("HEARD"), self.file("SHUT")
+        self.him("remove", heard)
+        self.confirm()
+        self.him("untick", heard)
+        self.assertEqual(self.pending()["how"], "wake")
+        self.confirm()
+        ticked = self.file("TICKED")
+        self.him("tick", ticked)
+        self.confirm()
+        self.him("remove", ticked)
+        self.him("untick", ticked)
+        self.assertEqual(self.pending()["how"], "wake")  # it knows the tick
+        self.confirm()
+        self.him("remove", shut)
+        self.him("untick", shut)
+        self.op("withdraw", id=shut, rev=self.rev(shut), reason="done")
+        self.him("untick", shut)
+        self.assertEqual(self.pending()["how"], "wake")
+
+    def test_a_claude_cannot_give_that_reason(self):
+        self.assertIn("reason", self.op("withdraw", id=self.file(), rev=1,
+                                        reason="not for the Tray")["error"])
+
+
+class ThePane(Store):
+    """What the pane reads and leaves in the store."""
+
+    def board(self, lane="x", key=ONE):
+        return traystore.board(self.d, self.at(lane, key))
+
+    def show(self, shown, lane="x", pane="%7", beside="%1", is_first=False):
+        return traystore.pane_beat(self.d, f"{ONE}/{lane}", pane, beside, shown, is_first)
+
+    def test_a_lanes_board(self):
+        first = self.file("Run it", waits=True, body={"text": "now", "copy": "ls"})
+        self.file("A freeze", kind="note")
+        done = self.file("Done")
+        self.him("tick", done)
+        self.file("Elsewhere", lane="y")
+        got = self.board()
+        self.assertEqual((got["lane"], got["lanes"], got["closed"]), ("x", [], []))
+        self.assertEqual([(i["title"], i["kind"], i["state"], i["waits"]) for i in got["items"]],
+                         [("Run it", "step", "open", True), ("A freeze", "note", "open", False),
+                          ("Done", "step", "ticked", False)])
+        self.assertEqual((got["items"][0]["id"], got["items"][0]["body"], got["items"][0]["rev"]),
+                         (first, {"text": "now", "copy": "ls"}, 1))
+
+    def test_the_leads_board_has_its_lanes_and_no_other_repos(self):
+        self.file("Mine", lane="main")
+        self.file("Of x")
+        self.file("Of y", lane="y")
+        self.file("Not here", key=TWO)
+        got = self.board("main")
+        self.assertEqual([i["title"] for i in got["items"]], ["Mine"])
+        self.assertEqual([(l["lane"], [i["title"] for i in l["items"]]) for l in got["lanes"]],
+                         [("x", ["Of x"]), ("y", ["Of y"])])
+
+    def test_an_item_is_new_until_he_opens_it_or_acts_on_it_and_again_with_new_words(self):
+        item, other = self.file("One"), self.file("Two")
+        new = lambda: [i["new"] for i in self.board()["items"]]
+        self.assertEqual(new(), [True, True])
+        traystore.opened(self.d, ONE, item, 1)
+        self.him("tick", other)
+        self.assertEqual(new(), [False, False])
+        self.op("edit", id=item, rev=self.rev(item), waits=True)
+        self.assertEqual(new(), [False, False])
+        self.op("edit", id=item, rev=self.rev(item), title="One, changed")
+        self.assertEqual(new(), [True, False])
+
+    def test_opening_tells_the_session_nothing(self):
+        item = self.file()
+        traystore.opened(self.d, ONE, item, 1)
+        traystore.opened(self.d, TWO, item, 1)  # not that repo's: nothing happens
+        self.assertIsNone(self.pending())
+        self.assertEqual(self.rev(item), 1)
+
+    def test_what_he_typed_is_kept_until_it_is_sent_and_tells_nobody(self):
+        item, other = self.file("One", kind="waiting"), self.file("Two")
+        drafts = lambda: [i["draft"] for i in self.board()["items"]]
+        self.assertEqual(drafts(), ["", ""])
+        traystore.keep_draft(self.d, item, "the cust")
+        traystore.keep_draft(self.d, item, "the customer's")
+        traystore.keep_draft(self.d, other, "x")
+        traystore.keep_draft(self.d, other, "")
+        self.assertEqual(drafts(), ["the customer's", ""])
+        self.assertIsNone(self.pending())
+        self.op("withdraw", id=item, rev=1, reason="replaced")
+        self.assertEqual(self.board()["closed"][0]["draft"], "the customer's")
+        self.him("untick", item)
+        self.assertEqual(drafts(), ["the customer's", ""])
+        self.him("answer", item, "the customer's")
+        self.assertEqual(drafts(), ["", ""])
+
+    def test_the_lead_keeps_what_he_did_there_on_a_lanes_item_that_closed(self):
+        ticked, typed, theirs = self.file("Ticked"), self.file("Typed on"), self.file("Not his")
+        self.him("tick", ticked)
+        traystore.keep_draft(self.d, typed, "wait")
+        for item in (ticked, typed, theirs):
+            self.op("withdraw", id=item, rev=self.rev(item), reason="done")
+        self.assertEqual({i["title"] for i in self.board("main")["closed"]}, {"Ticked", "Typed on"})
+        self.assertEqual(self.board("y")["closed"], [])
+        self.file("Other repo", key=TWO)
+        self.assertEqual(self.board("main", TWO)["closed"], [])
+
+    def test_unsent_words_stay_whatever_closed_since(self):
+        item = self.file("Typed on")
+        traystore.keep_draft(self.d, item, "wait")
+        for number in (item, *(self.file(f"n{n}") for n in range(traystore.CLOSED_SHOWN + 2))):
+            self.op("withdraw", id=number, rev=1, reason="done")
+        self.d.execute("update event set t=t-? where item=?", (traystore.RECENT + 9, item))
+        self.assertIn("wait", [i["draft"] for i in self.board()["closed"]])
+
+    def test_the_latest_act_is_the_one_with_the_highest_seq(self):
+        one, two = self.file("One"), self.file("Two")
+        self.him("tick", two)
+        self.him("tick", one)
+        self.assertEqual([i["id"] for i in sorted(self.board()["items"], key=lambda i: i["seq"])],
+                         [two, one])
+
+    def test_recently_closed_newest_first_with_a_limit(self):
+        for n in range(traystore.CLOSED_SHOWN + 2):
+            item = self.file(f"n{n}")
+            self.op("withdraw", id=item, rev=1, reason="done")
+        old = self.file("old")
+        self.op("withdraw", id=old, rev=1, reason="done")
+        self.d.execute("update event set t=t-? where item=?", (traystore.RECENT + 9, old))
+        got = self.board()["closed"]
+        self.assertEqual(len(got), traystore.CLOSED_SHOWN)
+        self.assertEqual((got[0]["title"], got[0]["reason"]),
+                         (f"n{traystore.CLOSED_SHOWN + 1}", "done"))
+
+    def test_the_board_says_that_the_session_has_stopped(self):
+        self.pending()
+        self.assertEqual(self.board()["stopped"], "no")
+        for why in ("esc", "error"):
+            self.assertEqual(self.op("state", stopped=why), {"ok": 1})
+            self.assertEqual(self.board()["stopped"], why)
+        self.op("state", stopped="no")
+        self.assertEqual(self.board()["stopped"], "no")
+
+    def test_the_next_session_has_not_stopped_and_a_second_one_cannot_say_so(self):
+        self.pending(session="one")
+        self.op("state", session="one", stopped="esc")
+        self.assertEqual(self.op("state", session="two", stopped="no"), {"reader": False})
+        self.assertEqual(self.board()["stopped"], "esc")
+        traystore.leave(self.d, f"{ONE}/x", "one")
+        self.pending(session="two")
+        self.assertEqual(self.board()["stopped"], "no")
+
+    def test_whether_a_session_is_there(self):
+        self.assertFalse(self.board()["attended"])
+        self.pending()
+        self.assertTrue(self.board()["attended"])
+        self.clock += traystore.LEASE + 1
+        self.assertFalse(self.board()["attended"])
+
+    def test_what_he_can_see(self):
+        seen = lambda: traystore.pane_shows(self.d, f"{ONE}/x", "%1")
+        self.assertEqual(seen(), "gone")
+        for shown in ("open", "strip", "empty"):
+            self.show(shown)
+            self.assertEqual(seen(), shown)
+        self.clock += traystore.PANE_LEASE + 1
+        self.assertEqual(seen(), "gone")
+        self.show("open")
+        traystore.pane_left(self.d, f"{ONE}/x", "%8")  # an older pane, going late
+        self.assertEqual(seen(), "open")
+        traystore.pane_left(self.d, f"{ONE}/x", "%7")
+        self.assertEqual(seen(), "gone")
+
+    def test_a_beat_from_before_a_restart_shows_nothing(self):
+        self.show("open")
+        self.clock = 50.0
+        self.assertEqual(traystore.pane_shows(self.d, f"{ONE}/x", "%1"), "gone")
+
+    def test_a_newer_pane_takes_over_and_the_older_one_hears_so(self):
+        self.assertTrue(self.show("open", pane="%7", is_first=True))
+        self.assertTrue(self.show("open", pane="%8", is_first=True))
+        self.assertFalse(self.show("strip", pane="%7"))
+        self.assertTrue(self.show("open", pane="%8"))
+        self.clock += traystore.PANE_LEASE + 1  # the newer one died, and the older one is still there
+        self.assertTrue(self.show("open", pane="%7"))
+
+    def test_a_tray_beside_another_claude_does_not_count(self):
+        """The lane's session has moved to a different tab."""
+        self.show("open", beside="%1")
+        self.assertEqual([traystore.pane_shows(self.d, f"{ONE}/x", beside)
+                          for beside in ("%1", "%2", None)], ["open", "gone", "open"])
+
+    def test_a_pane_is_named_with_its_server(self):
+        for env, want in (({"TMUX": "/tmp/a,b,12,3", "TMUX_PANE": "%4"}, "/tmp/a,b,12 %4"),
+                          ({"TMUX_PANE": "%4"}, None), ({"TMUX": "/tmp/a,12,3"}, None)):
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(traystore.pane_here(), want)
+
+    def test_a_closing_lane_takes_its_pane_along(self):
+        self.show("open")
+        traystore.give_to_lead(self.d, ONE, "x")
+        self.assertEqual(self.d.execute("select count(*) from pane").fetchone()[0], 0)
 
 
 class WhatIsTold(Store):
@@ -513,8 +799,8 @@ class Sessions(Store):
                          {"reader": True, "pending": None, "items": None, "alone": None})
         got = self.op("turn", "main", list=True, lead=True)
         self.assertEqual(got["alone"], "")
-        self.assertEqual([(i["id"], i["scope"], i["waits"], i["wakes"]) for i in got["items"]],
-                         [(item, "lead", True, False)])  # its own, not its lanes'
+        self.assertEqual([(i["id"], i["scope"], i["waits"]) for i in got["items"]],
+                         [(item, "lead", True)])  # its own, not its lanes'
         self.assertIsNone(self.op("turn", "x", lead=True)["alone"])
 
 
@@ -580,6 +866,21 @@ class LeadAndLanes(Store):
         self.assertEqual(len(alone().splitlines()), 2)
         traystore.take(self.d, f"{ONE}/x", f"{ONE} x", is_bell=True)
         self.assertEqual(self.pending("x")["how"], "wake")  # the lane still gets it all
+        self.assertEqual(alone(), "")
+
+    def test_what_he_took_off_in_a_lane_with_nobody_there(self):
+        item, shut = self.file("LONELY"), self.file("SHUT")
+        self.op("withdraw", id=shut, rev=1, reason="done")
+        alone = lambda: self.op("turn", "main", lead=True)["alone"]
+        self.him("note", item, "half ran")
+        self.clock += traystore.GONE + 1
+        self.assertIn("half ran", alone())
+        self.him("remove", item)
+        self.assertEqual(len(alone().splitlines()), 2)
+        self.assertIn("took it off the Tray", alone())
+        self.assertNotIn("SHUT", alone())
+        self.op("finished", seqs=self.confirm()["seqs"])
+        self.clock += traystore.GONE + 1
         self.assertEqual(alone(), "")
 
     def test_after_a_restart_of_the_machine_lanes_get_time_to_come_back(self):
@@ -670,6 +971,14 @@ class Replies(Store):
         self.him("note", self.waits, "by the way")  # which wouldn't wake it
         self.assertJudged(f"Waiting on you: T{self.waits}", stale=[self.waits])
 
+    def test_one_he_takes_off_while_the_reply_is_written(self):
+        self.him("remove", self.waits)
+        self.assertJudged(f"Waiting on you: T{self.waits}")  # the wake is on its way
+        self.confirm()
+        self.assertJudged(f"Waiting on you: T{self.waits}", foreign=[self.waits])
+        self.him("remove", self.plain)  # which doesn't wake it
+        self.assertJudged(f"Waiting on you: T{self.plain}", foreign=[self.plain])
+
     def test_items_nothing_reaches_it_from(self):
         theirs, shut = self.file(lane="y"), self.file()
         self.op("withdraw", id=shut, rev=1, reason="done")
@@ -702,7 +1011,7 @@ class TheFile(Store):
         path = os.path.join(self.tmp, "new", "dotclaude", "tray", "tray.db")
         d = traystore.connect(path)
         self.addCleanup(d.close)
-        d.execute("insert into reader values('a','b',1)")
+        d.execute("insert into reader(scope,session,beat) values('a','b',1)")
         mode = {name: stat.S_IMODE(os.stat(os.path.join(os.path.dirname(path), name)).st_mode)
                 for name in (".", "tray.db", "tray.db-wal", "tray.db-shm")}
         self.assertEqual(mode, {".": 0o700, "tray.db": 0o600, "tray.db-wal": 0o600,
@@ -711,15 +1020,37 @@ class TheFile(Store):
     def test_a_tick_is_on_disk_when_its_call_returns(self):
         pragmas = [self.d.execute(f"PRAGMA {name}").fetchone()[0]
                    for name in ("journal_mode", "synchronous", "busy_timeout", "user_version")]
-        self.assertEqual(pragmas, ["wal", 2, 2000, 1])
+        self.assertEqual(pragmas, ["wal", 2, 2000, traystore.SCHEMA])
 
     def test_a_newer_schema_fails_and_says_so(self):
         self.file()
-        self.d.execute("PRAGMA user_version=2")
+        self.d.execute(f"PRAGMA user_version={traystore.SCHEMA + 1}")
         for call in (lambda: traystore.connect(self.path), lambda: traystore.hand_over(ONE, "x"),
                      lambda: traystore.connect_to_read(self.path)):
             with self.assertRaisesRegex(RuntimeError, "a newer dotclaude wrote it"):
                 call()
+
+    def test_a_store_of_schema_1_keeps_what_is_in_it(self):
+        path = os.path.join(self.tmp, "one.db")
+        old = sqlite3.connect(path)
+        for table in SCHEMA_1:
+            old.execute(table)
+        old.execute("insert into item values(4,'r/x',null,'step','Kept','{}','ticked',null,'r/x',1,2,null)")
+        old.execute("insert into follow values(4,'r/x',1,1,1,1)")
+        old.execute("insert into reader values('r/x','s',5)")
+        old.execute("PRAGMA user_version=1")
+        old.commit()
+        old.close()
+        with contextlib.closing(traystore.connect(path)) as d:
+            self.assertEqual(traystore.version(d), traystore.SCHEMA)
+            got = traystore.board(d, traystore.At("r/x", "", ""))
+            self.assertEqual([(i["id"], i["title"], i["state"]) for i in got["items"]],
+                             [(4, "Kept", "ticked")])
+            new = traystore.connect(os.path.join(self.tmp, "new.db"))
+            columns = lambda d: {t: [tuple(c)[1:] for c in d.execute(f"PRAGMA table_info({t})")]
+                                 for t in ("item", "event", "follow", "reader", "pane", "draft")}
+            self.assertEqual(columns(d), columns(new))
+            new.close()
 
     def test_eight_that_make_it_at_once_all_get_one(self):
         # SQLite answers "locked" at once here, whatever its busy timeout (traystore.use_wal)
@@ -847,7 +1178,8 @@ class Commands(unittest.TestCase):
     # ---- the bell
     def bell(self, session="s", lane="x"):
         p = subprocess.Popen([TRAY_STORE, "follow", self.at(lane), session], env=self.env,
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             bufsize=0)  # or select() misses a line that came along with another
         for pipe in (p.stdin, p.stdout, p.stderr):
             self.addCleanup(pipe.close)
         self.addCleanup(p.wait)
@@ -855,9 +1187,13 @@ class Commands(unittest.TestCase):
         return p
 
     def hears(self, bell, want, within=20):
-        if not select.select([bell.stdout], [], [], within)[0]:
-            self.fail(f"the bell never said {want}")
-        self.assertEqual(json.loads(bell.stdout.readline()), want)
+        """The next thing it says, but for the pane, which none of these has."""
+        said = {"pane": "gone"}
+        while said == {"pane": "gone"}:
+            if not select.select([bell.stdout], [], [], within)[0]:
+                self.fail(f"the bell never said {want}")
+            said = json.loads(bell.stdout.readline())
+        self.assertEqual(said, want)
 
     def test_the_bell_rings_and_the_next_session_takes_over_at_once(self):
         items = [self.op("add", kind="step", title="x")["id"] for _ in range(3)]
@@ -903,7 +1239,8 @@ class TheBell(Store):
         self.item = self.file(waits=True)
         self.other = traystore.connect(self.path)  # his pane: a connection sees only others' writes
         self.addCleanup(self.other.close)
-        self.bell = traystore.Bell(self.d, f"{ONE}/x", f"{ONE} x")
+        with mock.patch.object(traystore, "pane_here", return_value="%1"):
+            self.bell = traystore.Bell(self.d, f"{ONE}/x", f"{ONE} x")
 
     def act(self, do, text=None):
         traystore.hayden(self.other, ONE, {"do": do, "id": self.item, "rev": self.rev(self.item),
@@ -918,8 +1255,12 @@ class TheBell(Store):
                 self.clock += self.bell.step()
         return [json.loads(line) for line in out.getvalue().splitlines()]
 
+    def rings(self, seconds):
+        """The same without what it says of the pane."""
+        return [line for line in self.said(seconds) if "pane" not in line]
+
     def test_changes_made_together_ring_once(self):
-        self.assertEqual(self.said(1), [{"holder": True}])
+        self.assertEqual(self.rings(1), [{"holder": True}])
         self.act("note", "one")
         self.assertEqual(self.said(0.2), [])
         self.act("tick")
@@ -927,7 +1268,7 @@ class TheBell(Store):
 
     def test_it_rings_again_for_a_wake_that_still_waits(self):
         self.act("tick")
-        self.assertEqual(self.said(2), [{"holder": True}, {"ring": "wake"}])
+        self.assertEqual(self.rings(2), [{"holder": True}, {"ring": "wake"}])
         self.assertEqual(self.said(traystore.AGAIN - 4), [])
         self.assertEqual(self.said(6), [{"ring": "wake"}])
         self.confirm()
@@ -935,12 +1276,28 @@ class TheBell(Store):
 
     def test_it_does_not_ring_again_for_a_note(self):
         self.act("note", "x")
-        self.assertEqual(self.said(2 * traystore.AGAIN), [{"holder": True}, {"ring": "soon"}])
+        self.assertEqual(self.rings(2 * traystore.AGAIN), [{"holder": True}, {"ring": "soon"}])
 
     def test_a_note_just_before_it_looks_again_rings_too(self):
         self.said(traystore.AGAIN - 0.1)
         self.act("note", "x")
         self.assertEqual(self.said(5), [{"ring": "soon"}])
+
+    def test_it_says_what_he_can_see_of_the_tray_at_first_and_when_that_changes(self):
+        self.assertEqual(self.said(2), [{"holder": True}, {"pane": "gone"}])
+        traystore.pane_beat(self.other, f"{ONE}/x", "%7", "%1", "open")
+        self.assertEqual(self.said(2), [{"pane": "open"}])
+        traystore.pane_beat(self.other, f"{ONE}/x", "%7", "%1", "strip")
+        self.assertEqual(self.said(2), [{"pane": "strip"}])
+        self.assertEqual(self.said(traystore.PANE_LEASE + traystore.BEAT), [{"pane": "gone"}])
+
+    def test_a_session_that_does_not_read_hears_nothing_of_the_pane(self):
+        """It would open one beside the other session's."""
+        self.bell.session = "next"  # setUp's session has the place
+        traystore.pane_beat(self.other, f"{ONE}/x", "%7", "%1", "open")
+        self.assertEqual(self.said(2), [{"holder": False}])
+        self.d.execute("delete from reader")
+        self.assertEqual(self.said(traystore.BEAT + 1), [{"holder": True}, {"pane": "open"}])
 
     def test_it_keeps_the_place_and_says_when_it_lost_it(self):
         self.said(4 * traystore.LEASE)
@@ -991,6 +1348,18 @@ class Identity(_fixture.LanesRepo):
     def test_who_is_on(self):
         self.assertEqual(self.scope(self.main), f"{self.key}/main")
         self.assertEqual(self.scope(self.lane_path("chart")), f"{self.key}/chart")
+
+    def test_only_a_real_checkout_of_a_lane_counts_as_its_folder(self):
+        """The pane reads files there, and a sandboxed session can write a lane's record."""
+        self.lane("new", "table")
+        at = traystore.At(f"{self.key}/main", "", self.common)
+        chart, table = self.lane_path("chart"), self.lane_path("table")
+        self.assertEqual(traypane.folders_of(at), {"chart": chart, "table": table})
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.mkdir(elsewhere)
+        with open(os.path.join(self.common, "lanes/table/lane.json"), "w") as f:
+            json.dump({**self.lane_json("chart"), "id": "table", "path": elsewhere}, f)
+        self.assertEqual(traypane.folders_of(at), {"chart": chart})
 
     def test_who_is_off(self):
         side, plain = os.path.join(self.tmp, "side"), os.path.join(self.tmp, "plain")

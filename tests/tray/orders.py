@@ -10,16 +10,17 @@ lanes parked, left and closed. After each event the store has to agree with the 
     items: its repo's lead.
  2. No other lane is told anything about it, nor lists it, a different repo's lead least of all.
  3. What he did that no session heard and ended its turn on, and the lane's present session hasn't
-    heard, waits for it. An answer, value, problem or question waits as a wake. So does a tick the
-    lane needs, and the undo of a tick any session was told of.
+    heard, waits for it. An answer, value, problem or question waits as a wake. So does a tick or a
+    removal of an item the lane needs, and the undo of a tick any session was told of.
  4. An item still ticked or answered is told to each new session, whatever the last one heard.
  5. The lead's text names, in lanes of its repo with nobody there, exactly what he did since the
-    lane last changed the item: all of it while the item is ticked or answered, else what no
-    session ended its turn on.
+    lane last changed the item: all of it while the item is ticked or answered, else from the
+    first act on that no session ended its turn on.
  6. A session can't change an item of a different lane, nor one he touched since it last saw it.
 
 test_orders.py runs fixed seeds, and test_breakages.py checks that each rule notices a broken store.
 """
+import itertools
 import os
 import random
 import sys
@@ -39,9 +40,9 @@ AT_ONCE = traystore.AT_ONCE  # as it ships: half the stories have a shorter one
 NOW = 100_000.0  # the stories' clock stands still, and the readers' beats are moved instead
 RESTARTING, LONG_GONE = 60, 700  # seconds without a session: under and over traystore.GONE
 
-HIS = ["tick", "tick", "answer", "answer", "untick", "value", "problem", "question", "note"]
+HIS = ["tick", "tick", "answer", "answer", "untick", "value", "problem", "question", "note", "remove"]
 WAKES = ("answer", "value", "problem", "question")
-WORDLESS = {"tick": "ticked it", "untick": "took that back"}
+WORDLESS = {"tick": "ticked it", "untick": "took that back", "remove": "took it off the Tray"}
 EVENTS = {"add": 2, "him": 9, "edit": 1, "close": 1, "need": 1, "steal": 1, "read": 3, "land": 3,
           "drop": 1, "finish": 2, "die": 2, "turn": 6, "restart": 3, "gone": 1, "back": 1, "park": 1,
           "unpark": 1, "shut": 1}
@@ -147,7 +148,8 @@ class Story:
             rule(done == allowed, "his act", do, item.state, key, done)
         if not may:
             return
-        item.state = {"tick": "ticked", "answer": "answered", "untick": "open"}.get(do, item.state)
+        item.state = {"tick": "ticked", "answer": "answered", "untick": "open",
+                      "remove": "closed"}.get(do, item.state)
         self.acts += 1
         event = self.d.execute("select max(seq) from event").fetchone()[0]
         made = Act(self.acts, do, act["text"] or WORDLESS[do], event)
@@ -319,10 +321,18 @@ class Story:
             rule(act.words in text or handed, "not waiting", i, act, text)
             if act.kind in WAKES:
                 rule(wakes, "doesn't wake", i, act, waiting)
+            if act.kind == "remove" and not any(  # one he took back isn't why it is closed
+                    a.kind == "untick" and a.number > act.number for a in item.acts):
+                rule(wakes or not item.need or item.state != "closed",
+                     "it stops for an item he took off", i, act, waiting)
             if act.kind == "untick":
-                before = [a for a in item.acts
-                          if a.number < act.number and a.kind in ("tick", "answer")][-1:]
-                rule(wakes or not before or before[0].number not in item.ever,
+                undone = [a for a in item.acts if a.number < act.number
+                          and a.kind in ("tick", "answer", "remove", "untick")]
+                last = max((n for n, a in enumerate(undone) if a.kind == "untick"), default=-1)
+                since = {a.number for a in item.since}
+                undone = [a for n, a in enumerate(undone) if n == len(undone) - 1
+                          or n > last and a.number in since]
+                rule(wakes or not any(a.number in item.ever for a in undone),
                      "the undo of something a session had heard doesn't wake", i, act, waiting)
         for state, kind in (("ticked", "tick"), ("answered", "answer")):
             if item.state == state and not any(
@@ -350,9 +360,10 @@ class Story:
         for i, item in self.items.items():
             empty = self.away.get(item.lane) == LONG_GONE or (
                 item.lane in self.away and item.lane in self.parked)
-            if key_of(item.lane) == key_of(lead) and empty and item.state != "closed":
-                want[i] = [act.words for act in item.since
-                           if item.state != "open" or act.number not in item.ended]
+            if key_of(item.lane) == key_of(lead) and empty:
+                is_ended = lambda act: (act.number in item.ended
+                                        and item.state not in ("ticked", "answered"))
+                want[i] = [act.words for act in itertools.dropwhile(is_ended, item.since)]
         for i in {*said, *want}:
             words, lines = want.get(i, []), said.get(i, [])
             rule(len(words) == len(lines) and all(w in x for w, x in zip(words, lines)),

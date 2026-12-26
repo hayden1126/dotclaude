@@ -5,7 +5,7 @@
 > in its record (`lane ls`). Full text of every backlog line below, as of the trim:
 > `git show 580e5e8:STATUS.md` (search the item's title). Soft ceiling: about 120 lines.
 
-Last updated: 2026-12-25
+Last updated: 2026-12-26
 Base: `main`. Branch and PR state: `gh pr list`, `git log main..HEAD`.
 Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merge order carries
 them, `skills/lanes/SKILL.md` Lifecycle step 6).
@@ -13,9 +13,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
 - **Next (lead): answer lane tray-pane as it reports** (opened 2026-12-25). On a report: read the log to its exit line, check the range is the lane's commits plus one STATUS carry, scan the range and PR body (`python3 -I ~/scratch/dotclaude-lead/scan.py`), clear the push ask; install go only after the push; then the post-merge chain.
-  tray-pane is the Tray's PR 2, in two PRs: the pane first, then the rule and skill texts (`Keep open:`). It has the suite slot. Before its push: a clean review, the live cases, a trial, Hayden's try from his Mac over ssh. Its install needs `setup-tmux.sh` too (it changes `tmux/claude.conf`). Real-model runs need Hayden's yes for the cost. Next after it: the image preview (research only).
+  tray-pane is the Tray's PR 2, in two PRs: the pane first, then the rule and skill texts (`Keep open:`). Reviewed, live cases and a trial at b037ef1 done; before its push: Hayden's try from his Mac over ssh. Its last trial, after the install, must cover the commits after b037ef1. Its install needs `setup-tmux.sh` too (it changes `tmux/claude.conf`). Real-model runs need Hayden's yes for the cost. Next after it: the image preview (research only).
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #266 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix, #264 tray-plumbing, #265 test-fixes, #266 guard-gaps; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+- **Now:** #249 to #267 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix, #264 tray-plumbing, #265 test-fixes, #266 guard-gaps, #267 find-filters; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25.
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -42,7 +42,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
   problems in real sessions (PLAN.md "Next: the setup improver and the repo improver").
 
 ## Asks (open with Hayden, none urgent)
-- The stale-install-hold fix; the laptop GPU (11 Brave crashes); push guard limits (private FINDINGS HN1, PG1); a ruling on the last item of FINDINGS DG2.
+- The stale-install-hold fix; the laptop GPU (11 Brave crashes); push guard limits (private FINDINGS HN1, PG1).
 - Rescan the sandboxed `rm` gap (`python3 -I ~/scratch/sandbox-audit/rm_scan.py`, due since
   2026-11-04); sending the drafted `$CLAUDE_JOB_DIR/tmp` report and two Write-tool bug drafts
   in `/feedback`.
@@ -121,7 +121,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 **Tests and flakes**
 - tests/deck_production fails 26 tests in the sandbox, on main too: full Chrome can't open its socket; set DECKKIT_ENV_CHROME to chrome-headless-shell.
-- tests/mocks storage flake under load; `tests/pass` timing under load.
+- tests/mocks storage flake under load: test_two_tabs_keep_each_other_s_picks lost the first tab's pick in 3 of 10 runs alone at load 20 to 30 (2026-12-26). Cause unknown, a pick really lost in a mock is possible: a small lane, to propose to Hayden. Also `tests/pass` timing under load.
 - setup.sh prints `SessionEnd ... Hook cancelled` after each `claude plugin install` (harmless).
 - bwrap can't start in the Bash sandbox: about 6 tests/practices tests skip (known).
 - ask-check held one AskUserQuestion twice on the Mac.

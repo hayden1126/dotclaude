@@ -954,20 +954,19 @@ mark() {
 }
 
 # The pane, session and size of what the client is looking at; with no client, this shell's
-# own tmux. (display-message -c only says where a message shows: its formats follow -t's
+# own tmux. On the Tray (skills/tray) the pane is that of the Claude it belongs to. (display-message -c only says where a message shows: its formats follow -t's
 # default target.)
 view() {
   cpane="" csess="" cheight="" cwidth=""
+  local fmt='#{?@tray_of,#{@tray_of},#{pane_id}} #{session_id} #{client_height} #{client_width}'
   if [ -z "$client" ]; then
-    read -r cpane csess cheight cwidth < <(tmux display -p \
-      '#{pane_id} #{session_id} #{client_height} #{client_width}' 2>/dev/null)
+    read -r cpane csess cheight cwidth < <(tmux display -p "$fmt" 2>/dev/null)
     return
   fi
   local p s h w c
   while read -r p s h w c; do
     [ "$c" = "$client" ] && { cpane=$p csess=$s cheight=$h cwidth=$w; return; }
-  done < <(tmux list-clients \
-    -F '#{pane_id} #{session_id} #{client_height} #{client_width} #{client_name}' 2>/dev/null)
+  done < <(tmux list-clients -F "$fmt #{client_name}" 2>/dev/null)
 }
 
 pane_ok() { [[ "${1:-}" =~ ^%[0-9]+$ ]]; }

@@ -43,8 +43,10 @@ export const TOOL = {
       id: { type: 'string', description: 'Such as T7.' },
       rev: { type: 'number', description: 'For edit and withdraw: the rev you last saw.' },
       kind: { type: 'string', enum: KINDS },
-      title: { type: 'string', description: 'One line, 120 characters at most.' },
-      body: { type: 'object', description: 'Details: text, copy (what to paste).' },
+      title: { type: 'string', description: 'One line, 120 characters at most. Keep it '
+        + 'short: two rows of about 40 show, and the rest goes in body.' },
+      body: { type: 'object', description: 'Details: text, copy (what to paste), '
+        + 'file (the absolute path of a file they need).' },
       waits: { type: 'boolean', description: 'True if you stop for this item: then a tick wakes '
         + 'you. Without it, a tick waits for your next turn.' },
       reason: { type: 'string', description: 'For withdraw.',
@@ -90,6 +92,17 @@ export const NO_LONGER_ALONE = 'What you were told about lanes with nobody there
 export const message = (parts: string[], mark: string) =>
   `${RULES}\n${parts.join('\n\n')}\n(${mark})`
 
+// What Claude is told of whether the user can see the Tray: when that changes, with each item it
+// adds or edits while they can't, and with every prompt from their phone.
+export const HIDDEN = 'The user can\'t see the Tray now. Until you hear otherwise, when a reply '
+  + 'names an item, say what it asks beside its id.'
+export const SEEN = 'The user can see the Tray again: in a reply, an item\'s id is enough.'
+export const NAME_IT = 'The user can\'t see the Tray now: say in your reply what this item asks, '
+  + 'beside its id.'
+export const PHONE = 'The user wrote this on their phone, which doesn\'t show the Tray. End your '
+  + 'reply with the open items, each with its id and what it asks, under a heading of its own: On '
+  + 'the Tray. Under Waiting on you, put only those you stop for.'
+
 const names = (ids: number[]) => ids.map(n => `T${n}`).join(', ')
 
 /** Why a reply goes back, by reason. A reply goes back at most once for each. */
@@ -109,11 +122,14 @@ export function objections(v: Verdict): Map<string, string> {
     + 'for them to do. Withdraw it, or if it has to be done again, edit its text to say what is '
     + 'still wrong: that opens it again.')
   if (v.foreign.length) why.set('foreign',
-    `${names(v.foreign)} is not an open item of this session, so nothing the user does there `
-    + 'reaches you. If it belongs to a lane, message the lane.')
+    `Not an open item of this session, so don't wait there: ${names(v.foreign)}. It is closed, `
+    + 'maybe because the user has just taken it off the Tray, or belongs to a different lane. If '
+    + 'you need something from that lane, message it.')
   return why
 }
 
-export const sendBack = (why: Iterable<string>) => `[tray] ${[...why].join(' ')} Then, only if you `
-  + 'stop for open items, end with one line, ids only: Waiting on you: T7, T9. Do not repeat the '
-  + 'rest of the reply.'
+export const sendBack = (why: Iterable<string>, isHidden: boolean) =>
+  `[tray] ${[...why].join(' ')} Then, only if you stop for open items, end with `
+  + (isHidden ? 'a list under Waiting on you: the id and what each asks, since the user can\'t see '
+    + 'the Tray now.' : 'one line, ids only: Waiting on you: T7, T9.')
+  + ' Do not repeat the rest of the reply.'

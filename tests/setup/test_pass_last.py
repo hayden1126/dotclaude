@@ -262,7 +262,8 @@ class PassLast(unittest.TestCase):
     def test_no_pane_argument_asks_tmux_for_the_current_pane(self):
         self.entry()
         self.assertIn("Done: the PR is up.", self.show())
-        self.assertEqual(self.calls()[0], ["tmux", "display", "-p", "#{pane_id}"])
+        self.assertEqual(self.calls()[0], [
+            "tmux", "display", "-p", "#{?@tray_of,#{@tray_of},#{pane_id}}"])
 
     def test_no_entry_says_so(self):
         self.assertEqual(self.show("%7"), NONE + "\n")

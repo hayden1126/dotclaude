@@ -9,7 +9,8 @@ import unittest
 import orders
 
 SOURCE = os.path.join(orders.REPO, "skills", "tray", "scripts", "traystore.py")
-SEEDS = 400  # stories a breakage gets
+SEEDS = 1000  # stories a breakage gets: the rarest is caught in about 1 of 280
+FIRST = 100  # of those, what each gets first; the rare ones then share the workers
 CLEAN = 60   # stories the unbroken store passes as the control
 
 # name: (the text it replaces, what with)
@@ -25,6 +26,8 @@ BREAKAGES = {
     "a new session isn't told again of a ticked item": (
         "('tick','answer','handed over'))-1) ", "('tick','answer','handed over'))) "),
     "a needed tick doesn't wake": ("        if need or guide and", "        if guide and"),
+    "a needed item he took off doesn't wake": (' or need and "remove" in acts:', ":"),
+    "an item he took off stays open": ('"remove": "closed"}', '"remove": "open"}'),
     "an answer doesn't wake": ('acts & {"answer", "value",', 'acts & {"value",'),
     "an undo drops the tick before it": (
         "\"and (actor='Hayden' or what=", "\"and (actor='Hayden' and what<>'untick' or what="),
@@ -52,21 +55,25 @@ BREAKAGES = {
         "told=min(told,done,:after)", "told=min(told,done)"),
     "a finished turn isn't noted": ("max(done,:last), done)", "done, done)"),
     "the undo of a tick it had heard doesn't wake": (
-        "    if unheard and acts <=", "    if acts <="),
+        "(without_slips(news) if unheard else news)", "without_slips(news)"),
     "the undo of a tick a turn died on doesn't wake": (
         'news[0]["seq"] > f["heard"]', 'news[0]["seq"] > f["done"]'),
     "a turn that died isn't told again": (
         "told=min(told,done,:after)", "told=told"),
+    "taking back a removal of what it had heard ticked doesn't wake": (
+        'last is None and e["was"] != "open"', "False"),
+    "the lead's text leaves out what he took off the Tray": (
+        '"or reason=? and', '"or reason=? and 0 and'),
     "an undo never wakes": ('"question", "untick"}:', '"question"}:'),
     "the lead's text repeats what a session finished": (
-        '        if row["state"] == "open":\n            handled',
+        '        if row["state"] in ("open", "closed"):\n            handled',
         "        if False:\n            handled"),
     "a message that is cut gives the rev": ("more = len(now) < len(w.news)", "more = False"),
     "a message that is cut counts as all of it": (
         "parts.append(w._replace(news=now))", "parts.append(w)"),
     # and what two repos add
     "a lead hears of a different repo's lanes": (
-        'by scope, id", (f"{at.key}/%", at.scope)', 'by scope, id", ("%", at.scope)'),
+        '(f"{at.key}/%", at.scope, NOT_FOR_THE_TRAY)', '("%", at.scope, NOT_FOR_THE_TRAY)'),
     "a lead lists a different repo's items": (
         '(at.scope, whole_repo, f"{at.key}/%", at.scope)', '(at.scope, whole_repo, "%", at.scope)'),
     "an id from a different repo is found": (
@@ -87,13 +94,14 @@ def broken_store(name):
     return store
 
 
-def caught(name):
-    """(name, the first seed whose story breaks a rule or None, what it said)."""
+def caught(job):
+    """(name, the first of the seeds whose story breaks a rule or None, what it said)."""
+    name, seeds = job
     try:
         store = broken_store(name)
     except LookupError as e:
         return name, None, str(e)
-    for seed in range(SEEDS):
+    for seed in seeds:
         try:
             orders.run(seed, store)
         except orders.Broken as e:
@@ -104,10 +112,20 @@ def caught(name):
 class Breakages(unittest.TestCase):
     def test_each_breakage_is_caught(self):
         context = multiprocessing.get_context("spawn")
-        with context.Pool(min(4, os.cpu_count() or 1)) as pool:
-            for name, seed, said in pool.imap_unordered(caught, BREAKAGES):
-                with self.subTest(name):
-                    self.assertIsNotNone(seed, said)
+        with context.Pool(min(6, os.cpu_count() or 1)) as pool:
+            found = {name: (seed, said) for name, seed, said in pool.imap_unordered(
+                caught, [(name, range(FIRST)) for name in BREAKAGES])}
+            rare = [name for name, (seed, _) in found.items() if seed is None]
+            for name, seed, said in pool.imap_unordered(caught, [
+                    (name, range(n, min(n + 25, SEEDS)))
+                    for n in range(FIRST, SEEDS, 25) for name in rare]):
+                if seed is not None:
+                    found[name] = seed, said
+                if all(found[each][0] is not None for each in rare):
+                    break  # leaving the pool ends what is still running
+        for name, (seed, said) in found.items():
+            with self.subTest(name):
+                self.assertIsNotNone(seed, said)
 
     def test_the_unbroken_store_passes(self):
         for seed in range(CLEAN):

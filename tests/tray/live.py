@@ -1004,7 +1004,7 @@ def leave(s: Session, parked: bool = True):
     """The lane as a session that went a minute ago leaves it, so not long enough to count as empty
     unless it is parked: with the flag `lane park` writes, or without."""
     with s.store() as d, d:
-        d.execute("insert into reader values(?, 'gone', ?)", (s.scope, traystore.now() - 60))
+        d.execute("insert into reader(scope,session,beat) values(?,'gone',?)", (s.scope, traystore.now() - 60))
     if parked:
         subprocess.run([sys.executable, "-c", PARK, os.path.dirname(lanelib.__file__),
                         str(s.main_checkout), s.at.common, s.lane], env=s.world.env, check=True)
@@ -1059,7 +1059,156 @@ def lane_done(world, check):
     check("an undo on an item closed before that reaches the lead too", lead.state(closed) == "open")
 
 
+# ---- the pane --------------------------------------------------------------------------------------
+@case
+def pane(world, check):
+    """The Tray opens beside Claude by itself, and Claude is told when he can't see it."""
+    s = world.session().start().reads()
+    tray = s.shows("empty")
+    check("it opens by itself, and the focus stays with Claude",
+          world.tmux("display", "-p", "-t", s.pane, "#{pane_active}") == "1")
+    file = lambda title: s.play(title, [call(action="add", kind="step", title=title)], [say("x")])[-1]
+    first = file("FIRST")
+    check("the first item opens it wide", s.shows("open") == tray
+          and world.tmux("display", "-p", "-t", tray, "#{pane_width}") == "52")
+    check("nobody says that he can't see it", "can't see the Tray" not in first.text, first.text[-600:])
+    world.tmux("send-keys", "-t", tray, "m")
+    s.shows("strip")
+    last = file("SECOND")
+    check("minimized: Claude hears so with the prompt, and with the item it adds",
+          last.text.count("can't see the Tray now") == 2, last.text[-900:])
+    world.tmux("send-keys", "-t", tray, "m")
+    s.shows("open")
+    s.play("wide again")
+    check("and that he can see it again", s.requests[-1].text.count("can see the Tray again") == 1)
+    world.tmux("kill-pane", "-t", tray)
+    s.wait(lambda: s.tray not in (None, tray), 20, "a new one")
+    s.shows("open")
+    s.play("hello")
+    check("killed, it comes back by itself, and Claude hears nothing of it",
+          s.requests[-1].text.count("can't see the Tray now") == 2, s.requests[-1].text[-600:])
+
+
+@case
+def pane_after_a_pass(world, check):
+    """The Tray stays while Claude restarts in its pane, and goes with it when he exits."""
+    s = world.session().start().reads()
+    s.file(kind="step", title="ONE")
+    tray, pid = s.shows("open"), s.pid
+    of_tray = lambda: world.tmux("display", "-p", "-t", tray, "#{pane_pid}")
+    process = of_tray()
+    s.restart()
+    s.ready().reads()
+    time.sleep(8)
+    check("the same Tray after a restart", (s.tray, of_tray(), s.pid != pid) == (tray, process, True), s.tray)
+    s.shows("open")
+    s.world.tmux("kill-pane", "-t", s.pane)
+    s.wait(lambda: tray not in world.tmux("list-panes", "-a", "-F", "#{pane_id}").split(), 5,
+           "the Tray to close")
+    check("and it closes with Claude's pane", True)
+
+
+@case
+def pane_after_lane_done(world, check):
+    """`lane done` with the Tray open: it runs in no folder of the lane."""
+    lead, lane = world.session("lead"), world.session("lane-z")
+    lead.start().reads()
+    lane.start().reads()
+    lane.file(kind="step", title="LEFT")
+    tray = lane.shows("open")
+    lane.play("hello")
+    lane.hand_off()
+    done = world.lane_cli("done", "lane-z", "--abandon", cwd=lead.work)
+    check("the lane closes", done.returncode == 0 and not lane.work.exists(),
+          done.stdout + done.stderr)
+    lead.wait(lambda: tray not in world.tmux("list-panes", "-a", "-F", "#{pane_id}").split(), 45,
+              "the lane's Tray to close")
+    check("and its Tray with it", True)
+
+
+@case
+def pane_says_it_stopped(world, check):
+    """How the session stopped is there for the Tray to show, until the next turn or a /clear."""
+    s = world.session().start().reads()
+    s.play("hello")
+    is_said = lambda how: s.wait(lambda: s.stopped == how, 8, f"stopped: {how}")
+
+    def esc():
+        s.begin("long", [bash(20)], [say("x")])
+        s.press("Escape")
+        is_said("esc")
+    esc()
+    s.script.replies = []
+    s.play("go on")
+    is_said("no")
+    check("an Esc, until he types", True)
+    esc()
+    s.type("/clear")
+    is_said("no")
+    check("an Esc, until he clears the conversation", True)
+    s.play("new", REFUSE, REFUSE, REFUSE, REFUSE)
+    is_said("error")
+    check("an API error that nothing tries again", True)
+
+
+@case
+def cleared_after_an_esc(world, check):
+    """After an Esc nothing comes until he types, and a /clear counts: what the last conversation
+    heard and never dealt with comes with the next news, though the store failed as he cleared."""
+    s = world.session()
+    item = s.file(kind="question", title="HEARD")
+    s.start().reads().play("hello")
+    s.script.replies = [[bash(20)], [say("never")]]
+    s.he("answer", item, "yes")
+    s.wait(lambda: s.seen('"HEARD": Hayden answered'), 12, "the answer")
+    time.sleep(1)
+    s.press("Escape")
+    time.sleep(1.5)
+    s.script.replies = []
+    (s.ctl / "fail").touch()
+    before = len(s.requests)
+    s.type("/clear")
+    time.sleep(3)
+    (s.ctl / "fail").unlink()
+    s.he("answer", s.file(kind="question", title="LATER"), "no")
+    news = s.wait(lambda: [r.text for r in s.requests[before:]
+                           if '"LATER": Hayden answered' in r.text], 15, "the next answer")[0]
+    check("the new conversation hears both at once", '"HEARD": Hayden answered' in news, news[-900:])
+
+
 # ---- the check of each reply --------------------------------------------------------------------------------------
+@case
+def pane_is_used(world, check):
+    """From his keys and clicks on the Tray to the session, and back."""
+    s = world.session().start().reads()
+    keys = lambda *what: world.tmux("send-keys", "-t", s.tray, *what)
+    screen = lambda: world.tmux("capture-pane", "-p", "-t", s.tray)
+    s.play("file them", [call(action="add", kind="step", title="RUN-IT", waits=True),
+                         call(action="add", kind="waiting", title="WHICH-ONE", waits=True)], [say("x")])
+    s.shows("open")
+    s.wait(lambda: "WHICH-ONE" in screen(), 5, "both on the Tray")
+    keys("Down", "Space")
+    s.hears('"RUN-IT": Hayden ticked')
+    check("a tick with the space bar wakes the session", True)
+    keys("a")
+    keys("-l", "the second one")
+    keys("Enter")
+    s.hears('"WHICH-ONE": Hayden answered')
+    check("an answer typed there does too", "the second one" in s.requests[-1].text)
+    s.play("close them", [call(action="withdraw", id="T1", rev=2, reason="done"),
+                          call(action="withdraw", id="T2", rev=2, reason="done")], [say("x")])
+    s.shows("empty")
+    check("with nothing left it is a strip",
+          world.tmux("display", "-p", "-t", s.tray, "#{pane_width}") == "3")
+    time.sleep(0.6)
+    keys("-l", "\x1b[<0;2;5M")
+    s.wait(lambda: "2 recently closed" in screen(), 5, "the strip to open")
+    keys("h", "Down", "Down", "u")
+    s.hears('"RUN-IT": Hayden took that back')
+    s.shows("open")
+    check("an undo after it was closed opens it again, for both", s.state(1) == "open")
+
+
 @case
 def lists_in_chat(world, check):
     s = world.session().start().reads()
@@ -1158,7 +1307,7 @@ def names_what_cant_wake(world, check):
           and "already ticked or answered T1" in s.requests[-1].text and s.state(again) == "open", n)
     sent_back("and", [say(f"Waiting on you: T{theirs}")], [say("Lane q has it.")])
     check("it waits on a lane's item: told that nothing there reaches it",
-          f"T{theirs} is not an open item of this session" in s.requests[-1].text)
+          f"don't wait there: T{theirs}." in s.requests[-1].text)
     once = s.file(kind="step", title="DONE-ONCE", waits=True)
     s.he("tick", once)
     s.hears('"DONE-ONCE": Hayden ticked')

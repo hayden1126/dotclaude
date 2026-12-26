@@ -699,7 +699,7 @@ class Wiring(unittest.TestCase):
                      and not line.startswith("#")]
         self.assertEqual(lines, [
             "bind -n M-v if-shell '[ -x \"$HOME/.local/bin/paste-inbox\" ]' "
-            "{ run-shell '\"$HOME/.local/bin/paste-inbox\" paste \"#{pane_id}\" "
+            "{ run-shell '\"$HOME/.local/bin/paste-inbox\" paste \"#{E:@claude_pane}\" "
             "\"#{client_name}\" >/dev/null 2>&1; true' } { send-keys M-v }"])
 
     def test_the_cheatsheet_names_alt_v(self):
