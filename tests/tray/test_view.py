@@ -453,6 +453,42 @@ class Keys(Drawn):
         self.assertEqual(self.press("enter"), [])  # he hasn't read the new words
         self.assertIn("changed while you wrote", "\n".join(self.text))
 
+    def test_a_where_there_is_nothing_to_write_on_says_so_and_ends_the_selection(self):
+        shown = board(item(1), item(2, state="ticked"), lanes={"a": [item(3)]},
+                      closed=[item(4, state="closed", reason="done")])
+        self.view.opened |= {("checked", ""), ("closed",)}
+        for number, (text, kind) in enumerate((("a", "checked"), ("ayes", "at"), ("a", "lane"),
+                                               ("a", "closed"), ("a", "at"))):
+            with self.subTest(kind=kind, number=number):
+                self.draw(shown)
+                self.press("esc")
+                for _ in range(20):
+                    self.press("down")
+                    if self.view.selected[0] == kind and (kind != "at" or number != 4
+                                                          or self.view.selected[1] == 4):
+                        break
+                self.assertEqual(self.view.selected[0], kind)
+                self.assertEqual(self.view.on(Text(text)), [])
+                self.assertIn("nothing to write on", self.draw())
+                self.assertEqual(self.press("u", " ", "x"), [])
+
+    def test_words_at_the_speed_of_typing_are_no_keys(self):
+        """On whatever row he is, or none, also when the first letters are keys that do nothing there."""
+        shown = board(item(1), item(2, copy="ls"), item(3, state="ticked"), item(4, "n", "note"),
+                      lanes={"a": [item(5)]}, closed=[item(6, state="closed", reason="done")])
+        self.view.opened |= {("open", 1), ("checked", ""), ("closed",)}
+        self.draw(shown)
+        for downs in range(len(self.view.stops) + 1):
+            for words in ("but use the mocks which show it", "show me the next one", "no, take the mocks"):
+                with self.subTest(downs=downs, words=words):
+                    self.time += 1
+                    self.press("esc", "esc", *["down"] * downs)
+                    opened = set(self.view.opened)
+                    for c in words:  # an `a` may open the field: then the rest is kept there
+                        self.assertLessEqual({kind for kind, *_ in self.view.on(Text(c))}, {"draft"}, c)
+                        self.time += 0.2
+                    self.assertLessEqual(self.view.opened ^ opened, {("open", self.view.field)})
+
     def test_words_that_come_in_pieces_are_no_keys(self):
         self.draw(board(item(1), item(2)))
         self.press("down")
@@ -711,6 +747,26 @@ class Typing(Drawn):
         self.type("abc")
         self.press("esc")
         self.assertIn("✎ abc", self.draw())
+
+    def test_enter_twice_on_the_row_with_his_words_opens_it_and_sends_nothing(self):
+        self.draw(board(item(1, draft="maybe not")))
+        self.press("down", "down")
+        for _ in range(20):
+            self.assertEqual(self.view.on(Key("enter")), [])
+            self.time += 0.1
+        self.assertEqual(self.view.field, 1)
+        self.assertNotIn("changed while", self.draw())
+        self.assertEqual(self.press("enter"), [("item", "note", 1, 1, "maybe not")])
+
+    def test_enter_that_opens_the_field_on_new_words_warns_as_a_does(self):
+        self.draw(board(item(1, "Old", draft="ok")))
+        self.press("down", "down")
+        self.draw(board(item(1, "New", rev=2, draft="ok")))
+        self.time -= 0.9
+        self.view.on(Key("enter"))
+        self.time += 1
+        self.assertEqual(self.press("enter"), [])
+        self.assertIn("changed while you wrote", "\n".join(self.text))
 
     def test_editing_in_the_middle(self):
         self.draw(board(item(1)))

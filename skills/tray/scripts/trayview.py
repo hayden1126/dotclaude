@@ -274,9 +274,9 @@ class View:
         self.cut: int | None = None  # the item he was typing on when the field went away under him
         self.at = self.rev = 0  # where in his text, and the item's rev as he began
         self.missed: set[int] = set()  # items whose draft the store couldn't take
-        self.acted = float("-inf")  # when a key last changed an item
+        self.acted = float("-inf")  # when a letter last changed an item or did nothing
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
-        self.warned = float("-inf")  # when Enter last found new words instead of sending
+        self.entered = float("-inf")  # when Enter last did something else than sending
         self.hover = self.selected = None
         self.is_copied: tuple | None = None  # the target of the last copy
         self.message, self.command = "", None  # what the Tray says to him, until his next act
@@ -914,10 +914,12 @@ class View:
         return self.keep(number, text)
 
     def send(self, item: dict, text: str) -> list[tuple]:
-        if self.rev != item["rev"] or self.clock() - self.warned < STILL:  # held, or pressed twice
-            self.rev, self.warned = item["rev"], self.clock()
-            self.said(item["id"], "changed while you wrote. Look at it again. Enter sends your "
-                                  "words as they are.")
+        is_new = self.rev != item["rev"]
+        if is_new or self.clock() - self.entered < STILL:  # held, or pressed twice
+            self.rev, self.entered = item["rev"], self.clock()
+            if is_new:
+                self.said(item["id"], "changed while you wrote. Look at it again. Enter sends your "
+                                      "words as they are.")
             return []
         self.field, self.message = None, ""
         # Begun with a click, it ends as one does. No row is selected then, so that no letter of what
@@ -939,7 +941,9 @@ class View:
             case "tab" | "back tab":
                 self.next_box(1 if name == "tab" else -1)
             case "enter" if self.selected:
-                return self.act(self.selected)
+                self.entered = self.clock()
+                item = self.item(self.selected[1]) if self.selected[0] == "type" else None
+                return self.begin(item, "") if item else self.act(self.selected)
             case ("left" | "right") if self.selected and self.selected[0] in (
                     "open", "checked", "closed", "lane"):
                 if (self.selected in self.opened) == (name == "left"):
@@ -952,37 +956,36 @@ class View:
 
     def letter(self, text: str) -> list[tuple]:
         """The letters that change something need a row to be selected: he may be typing to Claude
-        with the focus still here."""
-        if text in ("m", "w"):
-            return self.act(("small" if text == "m" else "width",))
-        if text == "h" and self.board and self.board["closed"]:
-            self.reveal = self.selected = ("closed",)
-            return self.act(("closed",))
-        if not self.selected:
-            return []
-        kind, *rest = self.selected
+        with the focus still here. For the same reason one that does nothing silences those that come
+        within STILL of it: they are words. So is a key held down or pressed twice, for the item before."""
+        kind, *rest = self.selected or ("",)
         item = self.item(rest[0]) if kind in ("open", "type") else None
         if text[0] == "a" and item:
             return self.begin(item, text[1:])
-        if len(text) > 1 or self.clock() - self.acted < STILL:
-            # Held down or pressed twice, for the item before. Or words, and more of them may come.
-            self.acted = self.clock()
-            return []
-        if self.has_new_words(self.selected):
-            return []
-        if text == "u" and kind != "closed":  # `h` selects that one, also as part of a word
+        if text[0] == "a" and kind:
+            self.selected = None  # so that the words he goes on with are no keys here
+            self.say("There is nothing to write on in that row. Select an open item first.")
+        elif self.clock() - self.acted < STILL:
+            pass
+        elif text in ("m", "w"):
+            return self.act(("small" if text == "m" else "width",))
+        elif text == "h" and self.board and self.board["closed"]:
+            self.reveal = self.selected = ("closed",)
+            return self.act(("closed",))
+        elif self.has_new_words(self.selected):
+            pass
+        elif text == "u" and kind not in ("", "closed"):  # `h` selects that one, also as part of a word
             return self.undo_last(rest[0] if kind == "at" else None)
-        if not item:
-            return []
-        if text == "c" and self.copy_chip(item):
+        elif text == "c" and item and self.copy_chip(item):
             return self.act(("copy", item["id"]))
-        if text == "x" or text == " " and item["kind"] != "note":
+        elif item and (text == "x" or text == " " and item["kind"] != "note"):
             return self.ask("remove" if text == "x" else "tick", item["id"])
+        self.acted = self.clock()
         return []
 
     def begin(self, item: dict, words: str) -> list[tuple]:
-        """The key that opens the field, with his first words if they came along. It always does: with
-        no field, the rest of his words would be keys. If the item changed too short a while ago for him
+        """A key opens the field, with his first words if they came along. `a` always does on an open
+        item: with no field, the rest of his words would be keys. If the item changed too short a while ago for him
         to have read it, Enter says so first."""
         number = item["id"]
         seen = next((f.revs[number] for f in self.recent() if number in f.revs), item["rev"])

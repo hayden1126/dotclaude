@@ -3,6 +3,7 @@ server of the test's own, where `sleep` stands for Claude. The second part needs
 off, since it blocks tmux's socket, and skips without."""
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -21,7 +22,7 @@ import trayview  # noqa: E402
 
 TRAY_PANE = str(SCRIPTS / "tray-pane")
 KEY = "0123456789ab"
-PLACE = traypane.Place(window_width=200, room=200, border=None, is_active=False, is_zoomed=False, star="",
+PLACE = traypane.Place(window_width=200, room=200, is_last=True, is_active=False, is_zoomed=False, star="",
                        title="", folder="/")
 
 
@@ -74,6 +75,42 @@ class Rules(unittest.TestCase):
             p = subprocess.run([TRAY_PANE, "open", "{}"], capture_output=True, text=True,
                                env={"PATH": "/usr/bin:/bin", **env}, timeout=20)
             self.assertEqual((p.returncode, p.stderr), (traypane.NO_TMUX, ""), env)
+
+
+class Drafts(unittest.TestCase):
+    def test_what_the_store_missed_stays_in_the_field_once_it_is_stored(self):
+        """The next key goes on with it, and Enter sends it, before the store is looked at again."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+                os.environ, TMUX="/x,1,0", TMUX_PANE="%1", XDG_CONFIG_HOME=tmp), \
+                mock.patch.object(traypane, "look_around", lambda *_: PLACE), \
+                mock.patch.object(traypane, "move_border", lambda _, width: width), \
+                mock.patch.object(traypane, "tmux"):
+            Path(tmp, "lanes.toml").write_text("tray = true\n")
+            d = traystore.connect(":memory:")
+            self.addCleanup(d.close)
+            at = traystore.At(f"{KEY}/lane-a", f"{tmp}/lanes.toml", f"{tmp}/.git")
+            traystore.op(d, at, "s", {"action": "add", "kind": "step", "title": "Run it"})
+            screen = mock.Mock()
+            screen.size.return_value = (52, 30)
+            pane = traypane.Pane(d, at, "%2", "%1", screen)
+
+            def does(*events):
+                for event in events:
+                    if pane.on(event):
+                        pane.look()
+                    pane.draw()
+            pane.look()
+            pane.draw()
+            does(trayterm.Key("down"), trayterm.Text("a"), trayterm.Text("run it"))
+            with mock.patch.object(traystore, "keep_draft", side_effect=sqlite3.OperationalError):
+                does(trayterm.Text(" on staging"))
+            pane.beat = float("-inf")  # the next look is the one that tries again
+            pane.look()
+            pane.draw()
+            self.assertEqual(pane.view.missed, set())
+            does(trayterm.Text("!"), trayterm.Key("enter"))
+            self.assertEqual([r["data"] for r in d.execute("select data from event where what='note'")],
+                             ["run it on staging!"])
 
 
 class InTmux(unittest.TestCase):
@@ -400,6 +437,60 @@ class InTmux(unittest.TestCase):
         self.wait(lambda: self.columns()[tray] == 52, "not open")
         self.tmux("kill-pane", "-t", shell)  # its columns go to the Tray, which passes them on
         self.wait(lambda: self.columns() == {self.claude: 187, tray: 52}, "not back at 52")
+
+    def split(self, *how):
+        """Another pane, made from Claude's."""
+        return self.tmux("split-window", "-d", *how, "-P", "-F", "#{pane_id}", "-t", self.claude,
+                         "sleep", "600").stdout.strip()
+
+    def test_claude_split_while_the_tray_is_there(self):
+        """The Tray's columns are then the new pane's, and the pane to the right still keeps its own."""
+        self.tmux("resize-window", "-t", "t", "-x", "240")
+        shell = self.split("-h")
+        tray = self.tray("x")
+        self.wait(lambda: self.columns()[tray] == 52, "not open")
+        kept = self.columns()[shell]
+        new = self.split("-h")
+        self.wait(lambda: self.columns()[tray] == 3, "too little room for Claude, and no strip", 15)
+        self.assertEqual(self.columns()[shell], kept)
+        self.keys(tray, "m")
+        self.wait(lambda: self.columns()[tray] == 52, "not open")
+        self.assertEqual(self.columns()[shell], kept)
+        self.tmux("kill-pane", "-t", new)
+        self.tmux("resize-window", "-t", "t", "-x", "241")
+        self.wait(lambda: self.columns()[tray] == 52 and self.columns()[self.claude] > 60, "no room")
+
+    def test_claude_in_a_row_of_its_own_beside_the_tray(self):
+        """Claude split downwards and then sideways: its size moves the border to its left."""
+        self.tmux("resize-window", "-t", "t", "-x", "240")
+        shell = self.split("-h")
+        tray = self.tray()
+        self.wait(lambda: self.columns()[tray] == 3, "not a strip")
+        below, left = self.split("-v"), self.split("-hb")
+        self.wait(lambda: self.shows() == "strip", "it still counts Claude's old columns")
+        before = self.columns()
+        self.keys(tray, "m")
+        self.wait(lambda: self.columns()[tray] == 52, "not open")
+        got = self.columns()
+        self.assertEqual((got[shell], got[below]), (before[shell], before[below] - 49))
+        self.keys(tray, "m")
+        self.wait(lambda: self.columns()[tray] == 3, "not a strip again")
+        self.assertEqual(self.columns(), before | {left: self.columns()[left],
+                                                   self.claude: self.columns()[self.claude]})
+
+    def test_it_takes_nothing_from_a_pane_beyond_claude(self):
+        self.tmux("resize-window", "-t", "t", "-x", "144")
+        other = self.split("-hb", "-l", "100")
+        self.assertEqual(self.open().returncode, 0)
+        self.wait(lambda: self.shows() == "strip", "not a strip")
+        (tray,) = self.trays()
+        before = self.columns()
+        self.assertEqual(before[tray], 3)
+        self.keys(tray, "m")
+        self.wait(lambda: self.columns()[self.claude] == 1, self.columns())
+        self.assertEqual(self.columns()[other], before[other])
+        self.keys(tray, "m")
+        self.wait(lambda: self.columns() == before, (before, self.columns()))
 
     def test_a_narrow_claude_in_a_wide_window_gets_a_strip(self):
         self.tmux("split-window", "-dh", "-t", self.claude, "sleep", "600")
