@@ -640,7 +640,7 @@ class Launcher(Base):
         with open(os.path.join(REPO, "settings.json")) as f:
             entries = json.load(f)["hooks"]["PreToolUse"]
         (entry,) = [e for e in entries if e.get("matcher") == "ExitPlanMode"]
-        (h,) = entry["hooks"]
+        h, _ = entry["hooks"]  # beside plan-start's form
         self.assertEqual(h["timeout"], 5)
         home = os.path.join(self.tmp, "home")
         env = {**self.env, "HOME": home}
