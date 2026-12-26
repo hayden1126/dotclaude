@@ -75,14 +75,14 @@ reads.
 
 Accepted limits: a program that a variable or a substitution names (`$W`, `$(which curl)`) passes,
 unless another word of that command is a tool above or a verb in WRITING (`$W deploy`), since asking
-on every variable would ask too often. One that the command sets once itself is filled in too, which
-can add an ask and never drops one: a write to `$B/x` asks even after `B=http://localhost`. Neither
-are these seen: a tool in neither table whose verb is another (`helm upgrade`), a GET that acts (a
-webhook), an option in a variable that the command doesn't set, a function around curl, a
-substitution in arithmetic, a script file, an alias, a function, a language's own HTTP client, a
-query that calls a function that writes, a browser tool that submits a form, a spend the plan
-doesn't declare, and a `## Start` that isn't true (the hook sees that a reviewer ran, not what it
-said).
+on every variable would ask too often. One that the command sets itself is filled in too, which can
+add an ask and never drops one: with a local address, a local path or a GraphQL query in a variable,
+a call may ask needlessly. Neither are these seen: a tool in neither table whose verb is another
+(`helm upgrade`), a GET that acts (a webhook), an option in an array or in a variable that the
+command doesn't set, a function around curl, a substitution in arithmetic, a script file, an alias,
+a function, a language's own HTTP client, a query that calls a function that writes, a browser tool
+that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't true (the hook
+sees that a reviewer ran, not what it said).
 
 tests/setup/test_plan_start.py holds the cases.
 """
@@ -92,6 +92,7 @@ import fnmatch
 import functools
 import importlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -994,26 +995,22 @@ def named_words(command):
 
 
 def literals(command):
-    """{variable: its value} for each one the command sets exactly once, in plain sight and for the
-    commands after it (`A=1 cmd` sets it for cmd alone). A value in $'...' can't be read."""
+    """{variable: the last value} of each one that the command sets in plain sight for the commands
+    after it (`A=1 cmd` sets it for cmd alone). A value in $'...' can't be read."""
     bw, found = reader(), {}
     for words in bw.segments(command):
-        pairs = [bw.ASSIGN.match(w) for w in words[words[:1] == ["export"]:]]
-        if all(pairs):
+        rest = itertools.dropwhile(lambda w: w == "export" or w in bw.KEYWORDS, words)
+        if all(pairs := [bw.ASSIGN.match(w) for w in rest]):
             found.update({m[1]: m[2] for m in pairs if bw.ANSI not in m[2]})
-    sets = collections.Counter(re.findall(r"(?<![\w-])([A-Za-z_]\w*)\+?=", command))
-    for line in re.findall(r"\b(?:read|for)\b([^\n;]*)", command):
-        sets.update(re.findall(r"\w+", line))
-    return {k: v for k, v in found.items() if sets[k] == 1}
+    return found
 
 
-BARE = re.compile(r"(?<=\s)\$(?:\w+|\{\w+\})(?=[\s;&|)]|$)")  # a variable that is a word unquoted
+BARE = re.compile(r"(?<=\s)\$(?:\w+|\{\w+\})(?=[\s;&|)]|$)")  # a variable as an unquoted word
 
 
-def filled(name, args, known, bare):
+def filled(name, args, known, bare=()):
     """(name, args) with the known variables filled in. A value is one word, but for one that names
-    the program (`SSH="ssh me@host"; $SSH ls`) or is in bare, what BARE finds in the command: its
-    words, as bash splits them."""
+    the program (`SSH="ssh me@host"; $SSH ls`) or is in bare: its words, as bash splits them."""
     def fill(word):
         for _ in range(4):  # one value may hold another
             word = re.sub(r"\$(?:\{(\w+)\}|(\w+))",
@@ -1027,14 +1024,17 @@ def filled(name, args, known, bare):
     return first, more
 
 
-DOCKER_SET = re.compile(r"""(?<![\w-])(?<!-e\ )(?<!--env[ =])(DOCKER_HOST|DOCKER_CONTEXT)=
+SUBSTITUTION = re.compile(r"(?<!\\)(?:\$\(|`(?:[^`\\]|\\.)*`)", re.S)
+DOCKER_SET = re.compile(r"""(?<![\w-])(?<!-e\ )(?<!-e\ ["'])(?<!--env[ =])(?<!--env[ =]["'])
+    (DOCKER_HOST|DOCKER_CONTEXT)=
     (?:"([^"]*)"|'([^']*)'|([^\s;'"&|)]*))""", re.X)
 
 
 def docker_env(command):
     """The options that say what a DOCKER_HOST or DOCKER_CONTEXT set anywhere in the command does,
     but for a container's own."""
-    return [f"{DOCKER_ENV[name]}={''.join(value)}" for name, *value in DOCKER_SET.findall(command)]
+    return [f"{DOCKER_ENV[name]}={''.join(value)}"
+            for name, *value in dict.fromkeys(DOCKER_SET.findall(command))]
 
 
 def script_writes(command, outside, cwd, depth=0):
@@ -1054,8 +1054,8 @@ def script_writes(command, outside, cwd, depth=0):
             fed += docs
         elif docs and re.search(r"<<-?\s*[\w.]", command):  # the shell fills in this text's $(...)
             for text in docs:
-                # An apostrophe or a # hides what follows it, so each $( is read alone too.
-                starts = [m.start() for m in re.finditer(r"(?<!\\)\$\(", text)] \
+                # An apostrophe or a # hides what follows it, so each $( and `...` is read alone.
+                starts = [m.start() for m in SUBSTITUTION.finditer(text)] \
                     if re.search("['#]", text) else []
                 for start in (0, *starts[:DOC_STARTS]):
                     with contextlib.suppress(ValueError):
@@ -1070,9 +1070,12 @@ def script_writes(command, outside, cwd, depth=0):
     def judged(name, args):
         """A variable's value adds a reading and never replaces the plain one, in which a variable
         may lead anywhere: whether the command always sets it first can't be told for sure."""
-        plain, full = (name, args), filled(name, args, known, bare)
-        return call_writes(*plain, outside, cwd, depth) or (
-            full != plain and call_writes(*full, outside, cwd, depth) or None)
+        ways = [(name, args)]
+        if known:
+            ways += filled(name, args, known), filled(name, args, known, bare)
+        found = (call_writes(*way, outside, cwd, depth)
+                 for n, way in enumerate(ways) if way not in ways[:n])
+        return next(filter(None, found), None)
 
     far = docker_env(command) if outside and "DOCKER_" in command else []
     hits = [judged(name, far + args if og.program(name) in ("docker", "podman", "docker-compose")

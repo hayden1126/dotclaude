@@ -879,6 +879,10 @@ F="dist/ me@host:/srv/"; rsync -a $F
 O="-j8 --no-print-directory"; make $O deploy
 A="-d a=1 https://x.example"; curl $A
 A="cdk deploy"; npx $A
+C="ssh me@host rm x"; echo Running: $C; bash -c "$C"
+S="ssh me@host"; for f in $($S ls /srv); do $S rm "/srv/$f"; done
+S="ssh me@host"; echo "waiting for $S"; $S rm x
+if x; then S="ssh me@host"; fi; $S rm x
 [ -n "$DRY_RUN" ] && RUN=echo; $RUN kubectl apply -f k8s/
 [ -n "$B" ] || B=http://localhost:3000; curl -d a=1 "$B/x"
 B=http://localhost:3000; curl -d a=1 "$B/x"
@@ -900,6 +904,7 @@ x=$($W deploy)
 "$T" 4 curl https://x.example
 curl -d a=1 'https://x.example""".splitlines() + [
     "cat > n.md <<EOF\n$(ssh host rm x)\nEOF", "cat > n.md <<EOF\nIt's: $(ssh host rm x)\nEOF", "cat <<EOF | tee f | sh\nssh host rm x\nEOF",
+    "cat > n.md <<EOF\n# Restart with `ssh host rm x`\nEOF",
     "cat > n.md <<EOF\n# Log $(ssh host rm x)\nEOF",
     "cat > n.md <<EOF\nThe log:\n$(date), it's $(ssh host rm x)\nEOF",
     "bash <<'EOF'\nssh host rm x\nEOF", "dash <<'EOF'\nssh host rm x\nEOF"]
@@ -939,6 +944,8 @@ K='kubectl delete' ./x; $K pod
 P='Check that curl -d a=1 https://x.example works'; claude -p "$P"
 docker run -e DOCKER_HOST=tcp://dind:2375 o/i
 docker run --env DOCKER_HOST=tcp://dind:2375 o/i
+docker run -e "DOCKER_HOST=tcp://dind:2375" o/i
+docker run --env='DOCKER_HOST=tcp://dind:2375' o/i
 DOCKER_HOST='' docker compose up -d
 npm run release -- --dry-run
 pytest -k release tests/
@@ -993,6 +1000,8 @@ git commit -m 'curl -d a=1 https://x.example'
 grep -rn 'kubectl delete' .
 command -v ssh host
 python3 -m unittest""".splitlines() + [
+    "cat > n.md <<EOF\n# it's `date` and ssh host rm x `date`\nEOF",
+    "cat > n.md <<EOF\n# Restart with \\`ssh host rm x\\`\nEOF",
     "cat > n.sh <<EOF\n# don't print it\nT=\\$(ssh host rm x)\nEOF",
     "cat > n.sh <<'EOF'\nssh host rm x\nEOF", "cat > n.sh <<'EOF'\n$(ssh host rm x)\nEOF",
     "cat > n.md <<EOF\nssh host rm x, it's `date`\nEOF"]
@@ -1071,6 +1080,7 @@ class Table(unittest.TestCase):
         self.assertLess(time.process_time() - began, 2)  # 0.2 when idle
         for start, line in (("", 'V{0}=http://localhost; curl -d a=1 "$V{0}/x"\n'),
                             ("B=http://localhost\n", 'curl -d a=1 "$B/{0}"\n'),
+                            ("", "DOCKER_HOST=ssh://h docker ps\n"),
                             ("cat > n <<EOF\n", "it's $(date) line {0}\n")):
             text = (start + "".join(map(line.format, range(4000))))[:60000].rpartition("\n")[0]
             began = time.process_time()
