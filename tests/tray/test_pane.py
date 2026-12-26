@@ -2,6 +2,7 @@
 server of the test's own, where `sleep` stands for Claude. The second part needs the Bash sandbox
 off, since it blocks tmux's socket, and skips without."""
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -471,6 +472,12 @@ class InTmux(unittest.TestCase):
         rows = self.tmux("list-panes", "-t", self.claude, "-F", "#{pane_id} #{pane_width}").stdout
         return {pane: int(size) for pane, size in map(str.split, rows.splitlines())}
 
+    def gives_to_the_right(self) -> bool:
+        """Whether this tmux gives a closed pane's columns to its right neighbour (layout.c,
+        layout_destroy_cell). Up to 3.7 the left one gets them."""
+        found = re.search(r"(\d+)\.(\d+)", self.tmux("-V").stdout)
+        return tuple(map(int, found.groups())) >= (3, 8)
+
     def test_a_pane_to_the_right_of_it_keeps_its_columns(self):
         """And Claude gets its own back: from a strip that opens and closes, and from one killed."""
         self.tmux("resize-window", "-t", "t", "-x", "240")
@@ -492,6 +499,9 @@ class InTmux(unittest.TestCase):
                                                 "reason": "done"})
             self.wait(lambda: self.columns()[tray] == 3, "not a strip again")
             self.tmux("kill-pane", "-t", tray)
+            if self.gives_to_the_right():
+                self.assertEqual(self.columns(), {self.claude: room - 4, shell: before[shell] + 4})
+                self.tmux("resize-pane", "-t", self.claude, "-x", str(room))
             self.assertEqual(self.columns(), before)
         tray = self.tray("y")
         self.wait(lambda: self.columns()[tray] == 52, "not open")
@@ -552,7 +562,11 @@ class InTmux(unittest.TestCase):
         self.wait(lambda: self.shows() == "strip", "not a strip")
         (tray,) = self.trays()
         self.tmux("kill-pane", "-t", near)
-        self.wait(lambda: self.columns()[tray] == 3 and self.columns()[self.claude] > 100, "it kept them")
+        if self.gives_to_the_right():  # so there is nothing to pass on
+            self.assertEqual(self.columns()[tray], 3)
+        else:
+            self.wait(lambda: self.columns()[tray] == 3 and self.columns()[self.claude] > 100,
+                      "it kept them")
         self.assertEqual(sum(self.columns().values()), 300 - 2)
 
     def test_claude_in_a_row_of_its_own_beside_the_tray(self):

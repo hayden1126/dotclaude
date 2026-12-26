@@ -74,7 +74,9 @@ Tray is switched off, and when no session has read for the lane for 30 seconds. 
 directly to its left have fewer than 100 columns together, it is a strip of 3 columns with the count. `m`,
 or a click on the strip, opens and shrinks it. In those two cases it stays open until their columns cross
 100 or the last item goes. Its columns come from that pane, which is Claude's unless he split it, and go
-back there. A pane to the right of the Tray, or beyond Claude, keeps its own.
+back there. A pane to the right of the Tray, or beyond Claude, keeps its own. When the
+Tray closes, tmux decides who gets its columns: up to 3.7 the pane to its left, from 3.8 the one to its
+right when there is one.
 
 **Keys.** Most have a click too:
 
@@ -223,6 +225,9 @@ characters that don't print written as escapes, so text inside an item can't pas
 Tray's own.
 
 ## Tests
+
+On a Mac, run them with the sandbox off: in it, Apple's `/usr/bin/python3` prints a line about a cache it
+can't write before Homebrew's Python takes over, and the tests that expect no such output fail.
 
 | Command | What it covers |
 |---|---|
