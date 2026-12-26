@@ -2134,14 +2134,14 @@ class TurnEnd(Handed):
                       self.log().splitlines()[-1])
 
     def test_a_status_that_keeps_flipping_is_looked_at_three_rounds_at_most(self):
-        began = time.monotonic()
         code, out = self.compacts("busy", self.then("busy", END), "busy",
                                   *["shell", "busy"] * 10)
         self.assertEqual(code, 0, out)
         self.assertIn("mode=compact outcome=compact", self.log())
-        # The settle and the final re-check: at most LAG_ROUNDS waits each.
-        self.assertLess(time.monotonic() - began,
-                        2 * self.mod.LAG_ROUNDS * self.mod.TRANSCRIPT_LAG + 3)
+        # The call finding its session, two polls, then the settle and the final re-check: a look
+        # each and three more. Counted, since the waits between looks take longer on a loaded
+        # machine, and as a number, so a higher LAG_ROUNDS fails here.
+        self.assertEqual(self.reads, 11)
 
     def test_a_whole_turn_after_the_passing_turns_end_drops_resumed(self):
         # The end, then a notice turn's start and its own end, all before the first look: the
