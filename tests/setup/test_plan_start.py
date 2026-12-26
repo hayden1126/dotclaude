@@ -717,7 +717,6 @@ cp stubs/gh "$T/bin/"
 [[ $t == gh ]]
 gh pr merge 5
 BODY=$'Done.\\n\\nTests pass.'; gh pr comment 5 --body "$BODY"
-Q='query { viewer { login } }'; gh api graphql -f query="$Q"
 gh run list --limit 5
 gh run view 5 --log-failed
 gh -R o/r run watch 5 --exit-status
@@ -878,16 +877,13 @@ $(which tool) publish
 OPTS="-az --info=progress2"; rsync $OPTS dist/ me@host:/srv/
 F="dist/ me@host:/srv/"; rsync -a $F
 O="-j8 --no-print-directory"; make $O deploy
+A="-d a=1 https://x.example"; curl $A
+A="cdk deploy"; npx $A
 [ -n "$DRY_RUN" ] && RUN=echo; $RUN kubectl apply -f k8s/
 [ -n "$B" ] || B=http://localhost:3000; curl -d a=1 "$B/x"
-if [ -z "$B" ]; then B=http://localhost:3000; fi; curl -d a=1 "$B/x"
-f() { B=http://localhost:3000; }; curl -d a=1 "$B/x"
-(B=http://localhost:3000); curl -d a=1 "$B/x"
+B=http://localhost:3000; curl -d a=1 "$B/x"
+S=/tmp/x && M=$S/y && rsync -a a/ "$M/"
 B=http://localhost:3000 curl -d a=1 "$B/x"
-curl -d a=1 "$B/x"; B=http://localhost:3000
-if x; then y; B=http://localhost:3000; fi; curl -d a=1 "$B/x"
-x || { y; B=http://localhost:3000; }; curl -d a=1 "$B/x"
-[ -f .env ] || B=http://localhost:3000; curl -d a=1 "$B/x"
 pnpm --silent --recursive --color --filter web run release
 doppler run -- cdk deploy --all
 flock /tmp/l npx cdk deploy
@@ -896,10 +892,15 @@ npm run release --dry-run
 ./gradlew test publish
 DOCKER_HOST=ssh://me@host docker compose up -d
 export DOCKER_CONTEXT=prod; docker compose up -d
+for h in a b; do DOCKER_HOST=ssh://$h docker compose up -d; done
+if x; then export DOCKER_HOST="ssh://h"; docker compose up -d; fi
+bash -c 'DOCKER_HOST=ssh://h docker compose up -d'
+npm --prefix web run release --dry-run
 x=$($W deploy)
 "$T" 4 curl https://x.example
 curl -d a=1 'https://x.example""".splitlines() + [
     "cat > n.md <<EOF\n$(ssh host rm x)\nEOF", "cat > n.md <<EOF\nIt's: $(ssh host rm x)\nEOF", "cat <<EOF | tee f | sh\nssh host rm x\nEOF",
+    "cat > n.md <<EOF\n# Log $(ssh host rm x)\nEOF",
     "cat > n.md <<EOF\nThe log:\n$(date), it's $(ssh host rm x)\nEOF",
     "bash <<'EOF'\nssh host rm x\nEOF", "dash <<'EOF'\nssh host rm x\nEOF"]
 OFF_PASSES = """curl https://x.example/a
@@ -932,24 +933,22 @@ docker --context desktop-linux compose up
 docker -H unix:///var/run/docker.sock run x
 docker -H tcp://localhost:2375 run x
 DOCKER_CONTEXT=default docker compose up -d
-B=http://localhost:3000 && make x; curl -d a=1 "$B/x"
-cd /x && B=http://localhost:3000 && curl -d a=1 "$B/x"
-x || true; B=http://localhost:3000; for i in 1 2; do curl -d a=1 "$B/$i"; done
-if x; then y; fi; B=http://localhost:3000; curl -d a=1 "$B/x"
-A=/x && B=http://localhost:3000 && y; curl -d a=1 "$B/x"
+D='{"a": 1}'; curl -d "$D" http://localhost:3000/x
+H="Authorization: Bearer x"; curl -H "$H" -d a=1 http://localhost:3000/x
+K='kubectl delete' ./x; $K pod
+P='Check that curl -d a=1 https://x.example works'; claude -p "$P"
+docker run -e DOCKER_HOST=tcp://dind:2375 o/i
+docker run --env DOCKER_HOST=tcp://dind:2375 o/i
+DOCKER_HOST='' docker compose up -d
 npm run release -- --dry-run
 pytest -k release tests/
 pnpm vitest run deploy
 npm test -- deploy
 install -m 755 kubectl /usr/local/bin/kubectl
-B=http://localhost:3000; curl -X POST "$B/api" -d '{}'
-B=http://localhost:3000; curl -d a=1 "$B$p"
 cargo build --release
 npx --yes wrangler@4.1.0 deploy --dry-run --outdir x
 wrangler deploy
 cdk deploy --dry-run
-export B=http://localhost:3000 && curl -X POST "${B}/api" -d '{}'
-S=/tmp/x && M=$S/y && rsync -a a/ "$M/"
 uv add awscli boto3
 npm i -D sst pulumi
 mise install kubectl terraform
@@ -994,6 +993,7 @@ git commit -m 'curl -d a=1 https://x.example'
 grep -rn 'kubectl delete' .
 command -v ssh host
 python3 -m unittest""".splitlines() + [
+    "cat > n.sh <<EOF\n# don't print it\nT=\\$(ssh host rm x)\nEOF",
     "cat > n.sh <<'EOF'\nssh host rm x\nEOF", "cat > n.sh <<'EOF'\n$(ssh host rm x)\nEOF",
     "cat > n.md <<EOF\nssh host rm x, it's `date`\nEOF"]
 # One call of each program that asks, for its spellings.
@@ -1049,7 +1049,7 @@ class Table(unittest.TestCase):
                 self.assertTrue(writes(command, **OFF))
                 self.assertTrue(writes(command, allowed_domains=["x.example"]))
                 # Some hosts are open to the sandbox, so curl and wget are judged inside it too.
-                in_it = self.assertTrue if re.search("""^(?!"\\$|\\$').*(curl|wget)""", command) \
+                in_it = self.assertTrue if re.search("""^(?!"\\$|\\$').*(curl|wget)""", command, re.S) \
                     else self.assertIsNone
                 in_it(writes(command))
                 in_it(writes(command, dangerouslyDisableSandbox=False, allowed_domains=[]))
@@ -1069,6 +1069,13 @@ class Table(unittest.TestCase):
         began = time.process_time()
         self.assertIsNone(writes("".join(block.format(n) for n in range(600))[:60000], **OFF))
         self.assertLess(time.process_time() - began, 2)  # 0.2 when idle
+        for start, line in (("", 'V{0}=http://localhost; curl -d a=1 "$V{0}/x"\n'),
+                            ("B=http://localhost\n", 'curl -d a=1 "$B/{0}"\n'),
+                            ("cat > n <<EOF\n", "it's $(date) line {0}\n")):
+            text = (start + "".join(map(line.format, range(4000))))[:60000].rpartition("\n")[0]
+            began = time.process_time()
+            writes(text + ("\nEOF" if "EOF" in start else ""), **OFF)
+            self.assertLess(time.process_time() - began, 2.5)  # 0.4 when idle
 
     def test_each_tool_passes_its_table_and_asks_for_the_rest(self):
         og = P.outward()

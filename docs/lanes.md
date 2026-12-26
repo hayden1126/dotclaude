@@ -1333,8 +1333,10 @@ a call that passes, so a gate that never ran, or printed something else, asks.
 
 **Limits, accepted.** The aim is to catch accidents, not an attacker. The gate doesn't see what a
 script file run with the sandbox off does, a program named by a variable the command doesn't set
-itself (unless a word beside it gives it away), a GET that acts, such as a webhook's, or a spend the plan doesn't declare. The hook sees that a reviewer ran, not what it
-said. Pushes and PR text stay under their own rules. Nothing checks at a start that the gate is
+itself (unless a word beside it gives it away), a GET that acts, such as a webhook's, or a spend the
+plan doesn't declare. It asks needlessly on a write to a local address held in a variable
+(`B=http://localhost:3000; curl -X POST "$B/x"`), since a variable's value can add an ask and never
+drops one. The hook sees that a reviewer ran, not what it said. Pushes and PR text stay under their own rules. Nothing checks at a start that the gate is
 wired: with hooks turned off, `start` doesn't run either and the dialog stays, and a test pins both
 lines of `settings.json`, but someone who removes the gate's line alone by hand gets starts with no
 gate.
