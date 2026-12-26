@@ -284,6 +284,8 @@ class Rules(unittest.TestCase):
                 ("**Waiting on you:**\n\nT7, T9\n\n- push?", ["T7, T9", "push?"]),
                 ("Waiting on you:\n- T7: run this:\n```bash\n- not an item\n```\n- push?",
                  ["T7: run this:", "push?"]),
+                ("Waiting on you:\n- T7: run this:\n  ```bash\n  make\n- push?",  # never closed
+                 ["T7: run this: ```bash make", "push?"]),
                 ("Waiting on you:\nT7\nAll tests pass.\n- a", ["T7"])):
             with self.subTest(text=text):
                 self.assertEqual(sc.hayden_waits(text), want)

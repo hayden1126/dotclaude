@@ -278,7 +278,8 @@ def list_items(first: str, lines: list[str], is_loose: bool) -> list[str]:
     blocks don't end the list, bullets may follow a plain first line, and an indented line goes on
     with the item above it."""
     items = [first] if first else []
-    code = lanes_lib().fenced(lines) if is_loose else [False] * len(lines)
+    lib = lanes_lib()  # a stray fence quotes nothing, or it would hide every item below it
+    code = lib.fenced(lines) if is_loose and lib.fences_ok(lines) else [False] * len(lines)
     for line, is_code in zip(lines, code):
         if is_code and items or not line.strip() and (is_loose or not items):
             continue
