@@ -4,9 +4,7 @@ A session often ends a reply with something only Hayden can do: run a migration,
 a value. The reply scrolls away, and the request with it. The Tray keeps those requests as items
 that outlive the reply, the session and a restart, and tells the session when he has dealt with one.
 
-**It is off in every repo until `lane init --tray` turns it on.** The store, the `tray` tool, the
-delivery and the pane beside Claude are here. The rule that tells sessions when to file an item is not
-yet, so leave the Tray off until it is.
+**It is off in every repo until `lane init --tray` turns it on.**
 
 A tick, an answer or a note is information. None of it approves a push, merge, deploy, delete or
 spend: those are asked for in the chat, as before, and every message that brings a session his
@@ -36,6 +34,22 @@ A tick can be taken back after the item was closed too, which opens it again. Ea
 version of the item he was shown (`rev`), so he never acts on words that changed after he saw them. A
 session that changes the words opens the item again, because his tick was about the old ones.
 
+## When a session files one
+
+Two texts tell it: the rule in `CLAUDE.md` (Voice), which every session loads and which applies where the
+`tray` tool exists, and the tool's own description, which is in each request. By both, a step only Hayden
+can do, and what he will need again, go on the Tray before the reply is written, while progress, results,
+explanations and requests for an approval stay in the chat. The rule adds that a question goes in the
+question dialog, and how a reply ends.
+
+A session that stops for an item marks it `waits` and ends its reply with `Waiting on you: T7`, ids only.
+An approval it needs too is an entry of its own on that same list, since only a reply's last list is read.
+While he can't see the Tray, the plugin asks for what each item says beside its id.
+The stop check and the tab's "needs you" mark read that line as they read a list.
+
+`lane asks` lists what waits on him in every lane, items on the Tray included (`docs/lanes.md`, "Idle
+lanes"). A lane's record keeps no copy of an item.
+
 ## The pane
 
 The plugin opens the pane beside Claude when a session starts in tmux, and again when it dies, after 0
@@ -60,7 +74,9 @@ Tray is switched off, and when no session has read for the lane for 30 seconds. 
 directly to its left have fewer than 100 columns together, it is a strip of 3 columns with the count. `m`,
 or a click on the strip, opens and shrinks it. In those two cases it stays open until their columns cross
 100 or the last item goes. Its columns come from that pane, which is Claude's unless he split it, and go
-back there. A pane to the right of the Tray, or beyond Claude, keeps its own.
+back there. A pane to the right of the Tray, or beyond Claude, keeps its own. When the
+Tray closes, tmux decides who gets its columns: up to 3.7 the pane to its left, from 3.8 the one to its
+right when there is one.
 
 **Keys.** Most have a click too:
 
@@ -158,7 +174,8 @@ start again. The lead can read those items and message the lane, but can't chang
 When a reply ends with a "Waiting on you" list, the plugin compares the list with the Tray and may send
 the reply back, at most once per reason in a turn: an entry is on no item, an item it waits for
 isn't marked `waits`, an item is already ticked or answered, or an item is closed or belongs to a different lane. A
-request for an approval belongs in the chat and is never sent back. `hooks/stop_check.py` reads the
+request for an approval belongs in the chat and isn't sent back. The check knows one by its wording, so one
+worded differently can go back once, with a text that says approvals stay in the chat. `hooks/stop_check.py` reads the
 list, so this check and the stop check agree on what a list is.
 
 ## On and off
@@ -208,6 +225,9 @@ characters that don't print written as escapes, so text inside an item can't pas
 Tray's own.
 
 ## Tests
+
+On a Mac, run them with the sandbox off: in it, Apple's `/usr/bin/python3` prints a line about a cache it
+can't write before Homebrew's Python takes over, and the tests that expect no such output fail.
 
 | Command | What it covers |
 |---|---|

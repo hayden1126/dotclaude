@@ -10,6 +10,7 @@ end in a real lanes repo (tests/lanes/_fixture.py) for the lane test and failing
 """
 import fcntl
 import importlib.util
+import itertools
 import json
 import os
 import shutil
@@ -258,6 +259,45 @@ class Rules(unittest.TestCase):
         self.assertBlocks(self.decide("Nothing is waiting on you now."))
         self.forget()
         self.assertBlocks(self.decide("I'm done here; no longer waiting for the review."))
+
+    def test_a_list_with_a_tray_item_keeps_every_entry(self):
+        # every order of an item, in each way a reply names one, and two approvals; every gap
+        push, merge = "your yes to push", "approve the merge"
+        for item in ("T7, T9", "**T7**", "T7 (log in to the console)",
+                     "Log in to the console (T7)"):
+            for order in itertools.permutations([item, push, merge]):
+                for head in ("**Waiting on you:** ", "**Waiting on you:**\n- ",
+                             "Waiting on you:\n\n- "):
+                    for gap in ("\n- ", "\n\n- "):
+                        text = head + gap.join(order) + "\n\nThat is all."
+                        with self.subTest(text=text):
+                            want = [x.strip("*") if x is order[0] and head.endswith(" ")
+                                    and "\n" not in head else x for x in order]
+                            self.assertEqual(sc.hayden_waits(text), want)
+
+    def test_an_item_that_wraps_goes_on(self):
+        text = "Waiting on you:\n- T7: log in\n  and copy the key\n- push?"
+        self.assertEqual(sc.hayden_waits(text), ["T7: log in and copy the key", "push?"])
+
+    def test_a_plain_line_of_ids_or_a_command_does_not_end_it(self):
+        for text, want in (
+                ("**Waiting on you:**\n\nT7, T9\n\n- push?", ["T7, T9", "push?"]),
+                ("Waiting on you:\n- T7: run this:\n```bash\n- not an item\n```\n- push?",
+                 ["T7: run this:", "push?"]),
+                ("Waiting on you:\n- T7: run this:\n  ```bash\n  make\n- push?",  # never closed
+                 ["T7: run this: ```bash make", "push?"]),
+                ("Waiting on you:\nT7\nAll tests pass.\n- a", ["T7"])):
+            with self.subTest(text=text):
+                self.assertEqual(sc.hayden_waits(text), want)
+
+    def test_a_list_without_a_tray_item_ends_as_it_always_did(self):
+        for text, want in (("Waiting on you: pick A\n\n- the tests pass", ["pick A"]),
+                           ("Waiting on you:\n- pick A\n\n- the tests pass", ["pick A"]),
+                           ("Waiting on you:\n- pick A\n  or B\n- push?", ["pick A"]),
+                           ("Waiting on you:\npick A\n- push?", ["pick A"]),
+                           ("Waiting on you: T7\n\nAll tests pass.\n- a\n", ["T7"])):
+            with self.subTest(text=text):
+                self.assertEqual(sc.hayden_waits(text), want)
 
     # ---- background work (rule 5) ----
     def test_running_background_work_ends_free(self):
@@ -566,6 +606,27 @@ class Shim(LanesRepo):
         out = self.fire(self.lane_path("alpha"))
         self.assertEqual(out["decision"], "block")
         self.assertTrue(out["reason"].startswith(sc.MARKER))
+
+    def test_the_reason_names_the_tray_only_where_it_is_on(self):
+        off = self.fire(self.lane_path("alpha"))["reason"]
+        self.assertNotIn("tray", off.lower())
+        shutil.rmtree(os.path.join(self.env["XDG_STATE_HOME"], "dotclaude", "stop-check"))
+        self.lane("init", "--tray")
+        on = self.fire(self.lane_path("alpha"))["reason"]
+        self.assertIn("Where you have the `tray` tool", on)
+        self.assertIn("`Waiting on you: T7`", on)
+        self.assertEqual(on.replace(sc.TRAY, ""), off)
+
+    def test_a_block_looks_the_repo_up_once(self):
+        rows = [notice(), say()]
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(
+                sc.lanes_lib(), "resolve", wraps=sc.lanes_lib().resolve) as resolve:
+            sc.repo_of.cache_clear()
+            lane = sc.lane_of(self.transcript)
+            payload = {"session_id": SID, "prompt_id": PID, "transcript_path": self.transcript,
+                       "last_assistant_message": "Step 1 is committed."}
+            self.assertEqual(sc.explain(payload, lane, rows)[1], "block")
+        self.assertEqual(resolve.call_count, 1)
 
     def test_the_main_checkout_and_a_plain_dir_never_block(self):
         for cwd in (self.main, self.tmp):

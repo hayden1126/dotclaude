@@ -82,13 +82,17 @@ REASON = (MARKER + " This lane turn ends with nothing to wait on: no Waiting on 
           "- If your record's Next or an approved plan has work left, continue it now.\n"
           "- {ctx}\n"
           "- If you need Hayden, name the decision, put it in your record's Asks for Hayden, "
-          "and end your reply with a Waiting on you list.\n"
+          "and end your reply with a Waiting on you list.{tray}\n"
           "- If the lane is pushed and only waits its merge turn: when your Next names a next "
           "item (more PRs to come), plan that item now (plan mode; the lanes skill, Lifecycle step "
           "6); otherwise send the lead `park me` (to what a bare `lane addr lead` prints).\n"
           "- If you wait on another lane, the lead's reply, a person or a job outside this "
           "session, end with a line `Waiting on <who>: <what>` and stop.\n"
           "- If none applies, say so in one line and stop: this check blocks once per turn.")
+# Said only where the repo has the Tray on (skills/tray). "Where": a headless session has no tool.
+TRAY = (" Where you have the `tray` tool, a step only he can do or a value you need from him goes "
+        "on the Tray instead, marked waits, and your reply ends with `Waiting on you: T7`, ids "
+        "only, beside any approval on that same list. A question goes in the question dialog.")
 CTX_PAST = ("Context is {n}, past the auto-pass soft tier ({soft}): run the pass skill instead "
             "of starting new work.")
 CTX_SOFT = "If context is past the auto-pass soft tier ({soft}), run the pass skill instead."
@@ -130,22 +134,39 @@ def wait_heading() -> re.Pattern:
                       + r"(?:[\W_]*lists?(?=[*_`]*:|[\W_]*$))?[\W_]*(.*)$", re.IGNORECASE)
 
 
+@functools.cache
+def repo_of(transcript):
+    """The lanelib.Repo the session was launched in, or None. Kept, since a block asks twice and
+    settings.json ends the hook at 5 s: a second git call could cost the block. The launch dir is
+    the transcript's first recorded cwd: the payload's cwd follows a Bash `cd`, so a lead that cd'd
+    into a lane would read as that lane."""
+    lanelib = lanes_lib()
+    cwd = lanelib.transcript_cwd(transcript) if isinstance(transcript, str) else None
+    if not isinstance(cwd, str) or not os.path.isdir(cwd):
+        return None
+    return lanelib.resolve(cwd)
+
+
 def lane_of(transcript) -> str | None:
     """The id of the registered lane the session was launched in, else None (any failure
-    included). The launch dir is the transcript's first recorded cwd: the payload's cwd follows
-    a Bash `cd`, so a lead that cd'd into a lane would read as that lane."""
+    included)."""
     try:
-        lanelib = lanes_lib()
-        cwd = lanelib.transcript_cwd(transcript) if isinstance(transcript, str) else None
-        if not isinstance(cwd, str) or not os.path.isdir(cwd):
-            return None
-        repo = lanelib.resolve(cwd)
+        repo = repo_of(transcript)
         if repo is None:
             return None
         kind, lane = repo.identity()
     except Exception:
         return None
     return lane.get("id") if kind == "lane" and isinstance(lane, dict) else None
+
+
+def tray_line(transcript) -> str:
+    """TRAY where the session's repo has the Tray on, else "" (any failure included)."""
+    try:
+        repo = repo_of(transcript)
+        return TRAY if repo is not None and repo.config().get("tray") is True else ""
+    except Exception:
+        return ""
 
 
 def turn(path, prompt_id) -> list | None:
@@ -250,12 +271,39 @@ def ctx_line(sid, transcript) -> str:
         return CTX_ANY
 
 
+def list_items(first: str, lines: list[str], is_loose: bool) -> list[str]:
+    """The items of a list whose heading's own line holds first ("" for none), read from the lines
+    below it up to the first other line. With neither there nor in a bullet, the first plain line
+    with a word in it is the one item, past blank lines and markup. is_loose: blank lines and code
+    blocks don't end the list, bullets may follow a plain first line, and an indented line goes on
+    with the item above it."""
+    items = [first] if first else []
+    lib = lanes_lib()  # a stray fence quotes nothing, or it would hide every item below it
+    code = lib.fenced(lines) if is_loose and lib.fences_ok(lines) else [False] * len(lines)
+    for line, is_code in zip(lines, code):
+        if is_code and items or not line.strip() and (is_loose or not items):
+            continue
+        m = WAIT_ITEM.match(line)
+        if m:
+            items.append(m.group(1).strip())
+        elif items:
+            if not (is_loose and line[:1].isspace()):
+                break
+            items[-1] += " " + line.strip()
+        elif re.search(r"[^\W_]", line):  # else markup alone (a code fence, a rule)
+            items.append(line.strip())
+            if not is_loose:
+                break
+    return items
+
+
 def hayden_waits(text) -> list[str]:
     """The items of the reply's last Waiting on you (or Waiting on Hayden) list: the text after
-    the heading on its own line, then each bullet after it, up to the first other line. A
-    heading with neither takes the first plain line under it with a word in it as its one
-    item, past blank lines and markup. A heading the reply only quotes (in a fence, a
-    blockquote or a code span: lanelib.unquote_heads) is none."""
+    the heading on its own line, then each bullet after it, up to the first other line
+    (list_items). A heading the reply only quotes (in a fence, a blockquote or a code span:
+    lanelib.unquote_heads) is none. A list that names an item of the Tray (skills/tray) is read
+    loosely: an approval stands beside the ids there, and one lost to a blank line would be shown
+    nowhere. Any other list ends at a blank line."""
     # On \n alone, as lanelib.waits_on_hayden splits (splitlines() also breaks on \r, \x85 and
     # the like): lane done's gate and this list must agree on every line.
     heading = wait_heading()
@@ -265,18 +313,9 @@ def hayden_waits(text) -> list[str]:
     if start is None:
         return []
     rest = heading.match(lines[start]).group(2).rstrip().strip(" *_:")  # rstrip: a CRLF's \r
-    items = [rest] if rest else []
-    for line in lines[start + 1:]:
-        if not line.strip() and not items:
-            continue
-        m = WAIT_ITEM.match(line)
-        if not m:
-            if not items:  # the first plain line with a word under the heading is its one item
-                if not re.search(r"[^\W_]", line):
-                    continue  # markup alone (a code fence, a rule)
-                items.append(line.strip())
-            break
-        items.append(m.group(1).strip())
+    items = list_items(rest, lines[start + 1:], is_loose=True)
+    if not any(lanes_lib().TRAY_ITEM.search(item) for item in items):
+        items = list_items(rest, lines[start + 1:], is_loose=False)
     # A lone surrogate would raise when `lane asks` prints it: make it "?", as stop_ring does.
     return [stop_ring.utf8(item[:ITEM_MAX]) for item in items[:ITEMS_MAX]]
 
@@ -407,7 +446,8 @@ def explain(payload, lane, rows=None) -> tuple:
         return None, "continued"
     log(f"block {sid} {lane} prompt {prompt_id}")
     transcript = payload.get("transcript_path")
-    return {"decision": "block", "reason": REASON.format(ctx=ctx_line(sid, transcript))}, "block"
+    return {"decision": "block", "reason": REASON.format(ctx=ctx_line(sid, transcript),
+                                                         tray=tray_line(transcript))}, "block"
 
 
 def decide(payload, lane) -> dict | None:

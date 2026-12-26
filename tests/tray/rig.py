@@ -53,7 +53,8 @@ export const PANE_STEADY = 60_000
 export const CALL_LIMIT = 3_000
 """
 
-SHIM = """#!/usr/bin/python3 -I
+# {python}: macOS's /usr/bin/python3 is 3.9, too old for the store.
+SHIM = """#!{python} -I
 import io, json, os, sys, time
 from pathlib import Path
 sys.path.insert(0, {scripts!r})
@@ -271,7 +272,7 @@ class World:
             d.mkdir(parents=True)
         self.env = {
             "HOME": str(self.home), "XDG_STATE_HOME": str(self.state),
-            "PATH": f"{self.home}/.local/bin:/usr/local/bin:/usr/bin:/bin",
+            "PATH": f"{self.home}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
             "TERM": "xterm-256color", "LANG": "C.UTF-8", "SHELL": "/bin/bash", "USER": "tester",
             "TMUX_TMPDIR": str(self.root), "ANTHROPIC_API_KEY": KEY, "DISABLE_AUTOUPDATER": "1",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "GIT_CONFIG_NOSYSTEM": "1",
@@ -304,7 +305,7 @@ class World:
             raise RuntimeError("rig.py's TIMING doesn't name what hooks/timing.ts does")
         (plugin / "hooks/timing.ts").write_text(TIMING)
         shim = plugin / "scripts/tray-store"
-        shim.write_text(SHIM.format(scripts=str(TRAY / "scripts")))
+        shim.write_text(SHIM.format(python=sys.executable, scripts=str(TRAY / "scripts")))
         shim.chmod(0o755)
         # The pane as it ships, from this checkout: it finds the lanes code beside itself.
         (plugin / "scripts/tray-pane").unlink()

@@ -12,10 +12,10 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): answer lane tray-pane as it reports** (opened 2026-12-25). On a report: read the log to its exit line, check the range is the lane's commits plus one STATUS carry, scan the range and PR body (`python3 -I ~/scratch/dotclaude-lead/scan.py`), clear the push ask; install go only after the push; then the post-merge chain.
-  tray-pane is the Tray's PR 2, in two PRs: the pane first, then the rule and skill texts (`Keep open:`). Reviewed, live cases and a trial at b037ef1 done; before its push: Hayden's try from his Mac over ssh. Its last trial, after the install, must cover the commits after b037ef1. Its install needs `setup-tmux.sh` too (it changes `tmux/claude.conf`). Real-model runs need Hayden's yes for the cost. Next after it: the image preview (research only).
+- **Next (lead): answer lanes tray-pane, image-preview and mocks-storage as they report** (whichever is ready to push first goes first). On a report: read the log to its exit line, check the range is the lane's commits plus one STATUS carry, scan the range and PR body (`python3 -I ~/scratch/dotclaude-lead/scan.py`), clear the push ask; install go only after the push; then the post-merge chain.
+  tray-pane: the pane is in (#268, off everywhere); its next PR is the rule and skill texts, `lane asks`, a Mac run and real-model runs (his yes for the cost). image-preview (Hayden's yes 2026-12-26): its first step is one picture drawn in his real tmux tab; if that fails it stops and is closed. mocks-storage (Hayden's yes 2026-12-26): its first step is a probe, are picks late or lost (Tests and flakes); if lost, he decides before the template changes.
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #267 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix, #264 tray-plumbing, #265 test-fixes, #266 guard-gaps, #267 find-filters; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+- **Now:** #249 to #268 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix, #264 tray-plumbing, #265 test-fixes, #266 guard-gaps, #267 find-filters, #268 tray-pane; `git log --first-parent origin/main`), their lanes closed but tray-pane. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25.
   `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
@@ -68,8 +68,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 - Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
 - Lane plans that start without Hayden's accept: his yes to the idea; the deploy and database prompt is in (#253).
   Next: check the limits `hooks/outward_guard.py` names, then the ExitPlanMode hook test. Not picked 2026-12-23.
-- The Tray (the shared board; away work folded in): `~/scratch/session-panel/TRAY-PRS.md`, private. PR 1 is in (#264: store, plugin, switch; off everywhere, docs/tray.md). Before anyone turns it on: more real-model runs (one so far; his yes for the cost), a run on a Mac, a test for `session.hushed = false` in delivery.ts. A no-usage install smoke is in tray-plumbing's `_closed` record (`artifacts/build/smoke.py`).
-- Pasted images: Claude Code's corner thumbnail (seen on a Mac without tmux, 2.1.358) in the PC's tmux tab, his yes to a look (2026-12-25). First check that it is missing there, and whether Claude Code turns it off under tmux. Also from #262: a paste over mosh is untested.
+- The Tray (the shared board; away work folded in): `~/scratch/session-panel/TRAY-PRS.md`, private. In: #264 (store, plugin, switch) and #268 (the pane); off everywhere, docs/tray.md. Before anyone turns it on: lane tray-pane's next PR (the rule and skill texts), more real-model runs ($0.85 spent; his yes for more) and a run on a Mac.
+- Image previews in tmux: lane image-preview. Claude Code's own thumbnails (iTerm2 since 2.1.354) skip tmux, and `CLAUDE_CODE_IMAGE_THUMBNAILS=1` doesn't change that (tried 2026-12-26); a mod's `Image` may draw there. Windows Terminal: none. If Claude Code adds it, drop ours. Also from #262: a paste over mosh is untested.
 - Reposition the project: no spec. Click a file path in a tmux pane to show it in Explorer or Finder: not researched.
 - exam-prep hubs on Hayden's own domain: future; subdomain, access and migration are his calls.
 - Several Claude accounts on one machine: his fork; first fix the custom `CLAUDE_CONFIG_DIR`
@@ -121,7 +121,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 **Tests and flakes**
 - tests/deck_production fails 26 tests in the sandbox, on main too: full Chrome can't open its socket; set DECKKIT_ENV_CHROME to chrome-headless-shell.
-- tests/mocks storage flake under load: test_two_tabs_keep_each_other_s_picks lost the first tab's pick in 3 of 10 runs alone at load 20 to 30 (2026-12-26). Cause unknown, a pick really lost in a mock is possible: a small lane, to propose to Hayden. Also `tests/pass` timing under load.
+- tests/mocks: a saved pick is sometimes gone when the mock opens again, in several tests of test_template.Template (tray-pane's runs, 2026-12-26: 1 in 80 on main alone, 1 in 10 and 3 in 10 for single tests under load). Lane mocks-storage. Lane mocks-sidebar blamed lag between tabs under load (2026-12-06, its `_closed` record, `artifacts/storage-flake/`), but never saw a missing pick turn up later, and its `--process-per-site` run doesn't fit: a pick may really get lost. Also `tests/pass` timing under load.
 - setup.sh prints `SessionEnd ... Hook cancelled` after each `claude plugin install` (harmless).
 - bwrap can't start in the Bash sandbox: about 6 tests/practices tests skip (known).
 - ask-check held one AskUserQuestion twice on the Mac.
