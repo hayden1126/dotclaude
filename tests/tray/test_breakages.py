@@ -55,13 +55,13 @@ BREAKAGES = {
         "told=min(told,done,:after)", "told=min(told,done)"),
     "a finished turn isn't noted": ("max(done,:last), done)", "done, done)"),
     "the undo of a tick it had heard doesn't wake": (
-        "    if unheard and slip and acts <=", "    if slip and acts <="),
+        "(without_slips(news) if unheard else news)", "without_slips(news)"),
     "the undo of a tick a turn died on doesn't wake": (
         'news[0]["seq"] > f["heard"]', 'news[0]["seq"] > f["done"]'),
     "a turn that died isn't told again": (
         "told=min(told,done,:after)", "told=told"),
     "taking back a removal of what it had heard ticked doesn't wake": (
-        'and slip[0]["was"] == "open"', "and True"),
+        'last is None and e["was"] != "open"', "False"),
     "the lead's text leaves out what he took off the Tray": (
         '"or reason=? and', '"or reason=? and 0 and'),
     "an undo never wakes": ('"question", "untick"}:', '"question"}:'),

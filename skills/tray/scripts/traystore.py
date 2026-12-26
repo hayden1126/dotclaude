@@ -370,17 +370,27 @@ def guide_finished(d: sqlite3.Connection, guide: int) -> bool:
     return not d.execute("select 1 from item where parent=? and state='open'", (guide,)).fetchone()
 
 
+def without_slips(news: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """News no session was told, without what he took back himself: only his notes are left of that.
+    Not if the lane had closed the item in between, since it must hear that it is open again."""
+    end, last = 0, None
+    for n, e in enumerate(news):
+        if e["what"] == "note":
+            continue
+        if e["what"] not in ("tick", "untick", "remove") or last is None and e["was"] != "open" \
+                or last and e["was"] == "closed" and last != "remove":
+            break
+        last = e["what"]
+        if last == "untick":
+            end = n + 1
+    return [e for e in news[:end] if e["what"] == "note"] + news[end:]
+
+
 def how_to_tell(d: sqlite3.Connection, row: sqlite3.Row, need: int, news: list[sqlite3.Row],
     unheard: bool,
 ) -> str:
     """wake, soon or quiet. unheard: no session was ever told any of the news."""
-    acts = {e["what"] for e in news}
-    slip = [e for e in news if e["what"] != "note"]
-    if unheard and slip and acts <= {"tick", "untick", "remove", "note"} and row["state"] == "open" \
-            and slip[0]["was"] == "open" \
-            and all(a["what"] == "remove" for a, b in zip(slip, slip[1:]) if b["was"] == "closed"):
-        # Taken back before the lane heard of it or closed the item itself: only a note is left.
-        return "soon" if "note" in acts else "quiet"
+    acts = {e["what"] for e in (without_slips(news) if unheard else news)}
     if acts & {"answer", "value", "problem", "question", "untick"}:
         return "wake"
     if row["state"] == "answered" and "handed over" in acts or need and "remove" in acts:

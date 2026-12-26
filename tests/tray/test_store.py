@@ -299,6 +299,19 @@ class NotForTheTray(Store):
                     self.assertEqual(self.pending()["how"], "quiet")
                     self.confirm()
 
+    def test_an_act_after_one_he_took_back_counts_as_the_first(self):
+        for waits, acts, how in ((False, ["tick", "untick", "tick"], "soon"),
+                                 (False, ["remove", "untick", "remove"], "soon"),
+                                 (False, ["tick", "untick", "note", "tick"], "soon"),
+                                 (True, ["tick", "untick", "tick"], "wake"),
+                                 (True, ["tick", "untick", "remove"], "wake")):
+            with self.subTest(waits=waits, acts=acts):
+                item = self.file(waits=waits)
+                for do in acts:
+                    self.him(do, item, "look" if do == "note" else None)
+                self.assertEqual(self.pending()["how"], how)
+                self.confirm()
+
     def test_a_slip_taken_back_beside_an_unheard_note_leaves_only_the_note(self):
         for acts in (["note", "tick", "untick"], ["note", "remove", "untick"], ["tick", "note", "untick"],
                      ["tick", "untick", "note"]):

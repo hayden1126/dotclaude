@@ -321,7 +321,8 @@ class Story:
             rule(act.words in text or handed, "not waiting", i, act, text)
             if act.kind in WAKES:
                 rule(wakes, "doesn't wake", i, act, waiting)
-            if act.kind == "remove":
+            if act.kind == "remove" and not any(  # one he took back isn't why it is closed
+                    a.kind == "untick" and a.number > act.number for a in item.acts):
                 rule(wakes or not item.need or item.state != "closed",
                      "it stops for an item he took off", i, act, waiting)
             if act.kind == "untick":
