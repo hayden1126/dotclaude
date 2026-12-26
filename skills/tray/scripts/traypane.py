@@ -117,72 +117,61 @@ def place_name(pane: str, pid: int) -> str:
 class Place(NamedTuple):
     """Where the Tray's pane is, and what it copies from Claude's."""
     window_width: int
-    room: int        # columns that Claude and the Tray have together, or would have beside each other
-    is_last: bool    # nothing is to the right of the Tray
+    columns: int
+    beside: tuple[int, str] | None  # the columns and id of the pane across the border to its left
+    after: tuple[str, ...]  # the panes to its right
     is_active: bool  # its title is the tab's
     is_zoomed: bool  # one pane fills the window
     star: str
     title: str
     folder: str
 
+    @property
+    def room(self) -> int:
+        """The columns there are for the Tray and the pane beside it, Claude's unless he split that one.
+        Moving their border doesn't change it, or the Tray could open and close without end."""
+        return self.beside[0] + 1 + self.columns if self.beside else self.window_width
 
-MINE = ("#{window_id}\t#{window_width}\t#{pane_active}\t#{window_zoomed_flag}"
-        "\t#{pane_left}\t#{pane_right}")
-CLAUDES = ("#{window_id}\t#{pane_dead}\t#{pane_left}\t#{pane_right}"
-           "\t#{?@claude_star,1,}\t#{pane_title}\t#{pane_current_path}")
+
+MINE = "#{window_id}\t#{window_width}\t#{pane_active}\t#{window_zoomed_flag}\t#{window_panes}"
+SIDES = "#{pane_id}\t#{pane_left}\t#{pane_right}\t#{pane_top}\t#{pane_bottom}"
+CLAUDES = "#{window_id}\t#{pane_dead}\t#{?@claude_star,1,}\t#{pane_title}\t#{pane_current_path}"
 
 
 def look_around(me: str, claude: str) -> Place | None:
     """None: Claude's pane is gone, or in a different window. Raises TmuxSlow."""
     try:
-        out = tmux("display-message", "-p", "-t", me, MINE, ";",
+        out = tmux("display-message", "-p", "-t", me, MINE, ";", "list-panes", "-t", me, "-F", SIDES, ";",
                    "display-message", "-p", "-t", claude, CLAUDES)
-        mine, _, claudes = out.partition("\n")
-        window, columns, active, zoomed, left, right = mine.split("\t")
+        mine, _, rest = out.partition("\n")
+        window, window_width, active, zoomed, count = mine.split("\t")
+        *panes, claudes = rest.split("\n", int(count))
         # The folder last: it may hold anything.
-        beside, is_dead, its_left, its_right, star, title, folder = \
-            claudes.removesuffix("\n").split("\t", 6)
-        columns, left, right, its_left, its_right = map(int, (columns, left, right, its_left, its_right))
+        beside, is_dead, star, title, folder = claudes.removesuffix("\n").split("\t", 4)
+        sides = {pane: tuple(map(int, numbers)) for pane, *numbers in (p.split("\t") for p in panes)}
+        left, right, top, bottom = sides[me]
     except TmuxSlow:
         raise
-    except (TmuxFailed, ValueError):
+    except (TmuxFailed, ValueError, KeyError):
         return None
     if beside != window or is_dead == "1":
         return None
-    # He may have split Claude's pane since, and then its columns aren't the ones the Tray has.
-    own = right - left + 1 if its_right + 2 == left else STRIP
-    return Place(columns, its_right - its_left + 2 + own, right + 1 >= columns,
+    # The widest of those that touch it: one that is split further has its size from a border of its own.
+    # Not right if every one of them is, with something to the Tray's right as well: tmux then has no
+    # pane whose size moves the border to its left alone.
+    touching = [(b - a + 1, pane) for pane, (a, b, c, d) in sides.items()
+                if b + 2 == left and c <= bottom and top <= d]
+    return Place(int(window_width), right - left + 1, max(touching, default=None),
+                 tuple(pane for pane, (a, *_) in sides.items() if a > right),
                  active == "1", zoomed == "1", star, title, folder)
-
-
-def move_border(me: str, width: int) -> int:
-    """Make the Tray this wide with columns of what is to its left, where Claude is, and give them
-    back there: tmux would take them from a pane to its right, or from one beyond Claude. Returns how
-    wide it gets. Not right if both halves of what is to its left are split into columns as well as
-    something being to its right: tmux then has no pane whose size moves that border alone."""
-    panes = {}
-    for line in tmux("list-panes", "-t", me, "-F", "#{pane_id}\t#{pane_left}\t#{pane_right}"
-                     "\t#{pane_top}\t#{pane_bottom}").splitlines():
-        pane, *sides = line.split("\t")
-        panes[pane] = tuple(map(int, sides))
-    left, right, top, bottom = panes[me]
-    beside = [(b - a + 1, pane) for pane, (a, b, c, d) in panes.items()
-              if b + 2 == left and c <= bottom and top <= d]
-    if beside:
-        columns, pane = max(beside)  # the one with a border of its own there, not one split further
-        width = min(width, right - left + columns)
-        if right + 1 < max(b + 1 for _, b, _, _ in panes.values()):
-            tmux("resize-pane", "-t", pane, "-x", str(columns + right - left + 1 - width))
-            return width
-    tmux("resize-pane", "-t", me, "-x", str(width))
-    return width
 
 
 def plan(place: Place, wish: str | None, width: int, has_items: bool) -> tuple[int, str]:
     """How wide the Tray should be, and what he can see of it (traystore.SHOWN). wish: the size he
     chose himself, open or strip."""
     is_open = wish == "open"
-    if wish == "strip" or place.room < NARROW and not is_open:
+    width = min(width, place.room - 2)
+    if wish == "strip" or width < trayview.SMALL or place.room < NARROW and not is_open:
         return STRIP, "strip"
     if place.is_zoomed and not place.is_active:
         return width, "strip"
@@ -356,14 +345,16 @@ class Pane:
         if not (place := look_around(self.me, self.claude)):
             return False
         if place.is_zoomed and self.place:  # the sizes are those of the one pane that shows
-            place = place._replace(room=self.place.room, is_last=self.place.is_last)
+            place = place._replace(columns=self.place.columns, beside=self.place.beside,
+                                   after=self.place.after)
         self.place = place
         return True
 
     def fit(self, width: int) -> None:
-        """Set the width when it changes, or the window's does, or there is a pane to the right for
-        the first time or no longer. In between it is his to drag."""
-        want = lambda: (self.place.window_width, self.place.is_last, width)
+        """Set the width when it changes, or the window's does, or the panes to the right do, whose
+        columns tmux may have given the Tray. In between it is his to drag. The columns come from the
+        pane to its left and go back there: tmux would take them from one to its right."""
+        want = lambda: (self.place.window_width, self.place.after, width)
         if self.place.is_zoomed or want() == self.fitted:
             return
         with contextlib.suppress(TmuxFailed):
@@ -371,7 +362,12 @@ class Pane:
             if not self.find_place() or self.place.is_zoomed:
                 return
             self.fitted = want()
-            self.coming = move_border(self.me, width)
+            if self.place.beside and self.place.after:
+                columns, pane = self.place.beside
+                tmux("resize-pane", "-t", pane, "-x", str(columns + self.place.columns - width))
+            else:
+                tmux("resize-pane", "-t", self.me, "-x", str(width))
+            self.coming = width
 
     # ---- what he does
     def on(self, event) -> bool:
@@ -441,7 +437,7 @@ class Pane:
                 text = path
             else:
                 seen = self.view.files.get(number)
-                if seen and seen.file and seen.file.stamp != file.stamp \
+                if seen and (not seen.file or seen.file.stamp != file.stamp) \
                         or time.monotonic() - self.changed.get(number, float("-inf")) < trayview.STILL:
                     self.changed[number] = time.monotonic()
                     return self.view.said(number, "its file has just changed. Look at it again, "

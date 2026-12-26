@@ -170,7 +170,7 @@ class Frame(NamedTuple):
     until: float
     hits: list[list[tuple]]
     revs: dict[int, int]
-    latest: dict[bool, int | None]
+    latest: int | None
 
 
 # Targets that are places to be and not something to press.
@@ -274,7 +274,8 @@ class View:
         self.cut: int | None = None  # the item he was typing on when the field went away under him
         self.at = self.rev = 0  # where in his text, and the item's rev as he began
         self.missed: set[int] = set()  # items whose draft the store couldn't take
-        self.acted = float("-inf")  # when a letter last changed an item or did nothing
+        self.acted = float("-inf")  # when a letter last came, or the store's answer to one
+        self.letter_was = ""  # which one
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
         self.entered = float("-inf")  # when Enter last did something else than sending
         self.hover = self.selected = None
@@ -286,7 +287,8 @@ class View:
         self.hits: list[list[tuple]] = []  # by row
         self.boxes: list[str | None] = []  # by row
         self.revs: dict[int, int] = {}  # each item's rev, as drawn
-        self.latest: dict[bool, int | None] = {}  # what `u` takes back, in the lanes and outside them
+        self.latest: int | None = None  # the last item that is ticked or answered
+        self.last: int | None = None  # what he last ticked, answered or removed here
         self.frames: list[Frame] = []   # the ones before, for as long as STILL
         self.reveal: tuple | None = None  # a target to scroll to
         self.clock = time.monotonic
@@ -310,12 +312,15 @@ class View:
     def saved(self, do: str, number: int) -> list[tuple]:
         """The store took it. An answer he takes back is his to change, as unsent words."""
         if self.answered() in (("tick", number), ("remove", number)):
-            self.selected = self.reveal = self.neighbour(number)
+            self.selected = self.reveal = self.neighbour(number) or (
+                ("checked", "") if do == "tick" else ("closed",))
+        if do in ("tick", "answer", "remove"):
+            self.last = number
         if do in ("answer", "note"):
             self.drafts[number] = ""
         item = self.item(number) if do == "untick" else None
-        if item and item["state"] == "answered" and not self.draft(item):
-            return self.keep(number, item["answer"] or "")
+        if item and item["answer"] and not self.draft(item):
+            return self.keep(number, item["answer"])
         return []
 
     def copied(self, *target) -> None:
@@ -575,7 +580,8 @@ class View:
         self.stops, self.boxes = [], []
         last = Frame(self.clock(), self.hits, self.revs, self.latest)
         self.hits, self.revs = [], {i["id"]: i["rev"] for i in self.all_items(board)}
-        self.latest = {is_lanes: self.last_done(is_lanes) for is_lanes in (False, True)}
+        done = being_checked(self.all_items(board))
+        self.latest = done[-1]["id"] if done else None
         if board:
             self.forget(board, is_news)
         rows = self.small(columns, lines) if columns < SMALL else self.full(board, columns, lines)
@@ -784,10 +790,9 @@ class View:
         return [f for f in self.frames if self.clock() - f.until < STILL]
 
     def has_new_words(self, target: tuple | None) -> bool:
-        """Whether its item changed too short a while ago for him to have read it."""
+        """Whether its item came or changed too short a while ago for him to have read it."""
         number = target[-1] if target else None
-        return any(number in f.revs and f.revs[number] != self.revs.get(number)
-                   for f in self.recent())
+        return any(f.revs.get(number) != self.revs.get(number) for f in self.recent())
 
     def wheel(self, y: int, rows: int) -> None:
         if 0 <= y < len(self.boxes) and (key := self.boxes[y]):
@@ -937,8 +942,10 @@ class View:
     def key(self, name: str) -> list[tuple]:
         match name:
             case "up" | "down":
+                self.letter_was = ""  # no part of a word: he has chosen what the next letter is for
                 self.move(1 if name == "down" else -1)
             case "tab" | "back tab":
+                self.letter_was = ""
                 self.next_box(1 if name == "tab" else -1)
             case "enter" if self.selected:
                 self.entered = self.clock()
@@ -956,16 +963,21 @@ class View:
 
     def letter(self, text: str) -> list[tuple]:
         """The letters that change something need a row to be selected: he may be typing to Claude
-        with the focus still here. For the same reason one that does nothing silences those that come
-        within STILL of it: they are words. So is a key held down or pressed twice, for the item before."""
+        with the focus still here. For the same reason a letter silences those that come within STILL
+        of it: they are words. The same one again is a key held down or pressed twice, which counts
+        only where that changes no item. `m` and `w` go together, to find a size."""
         kind, *rest = self.selected or ("",)
         item = self.item(rest[0]) if kind in ("open", "type") else None
         if text[0] == "a" and item:
             return self.begin(item, text[1:])
+        was, self.letter_was = self.letter_was, text
+        is_again = text == was and text in "hc" or {text, was} <= {"m", "w"}
+        is_word = was and self.clock() - self.acted < STILL and not is_again
+        self.acted = self.clock()
         if text[0] == "a" and kind:
             self.selected = None  # so that the words he goes on with are no keys here
             self.say("There is nothing to write on in that row. Select an open item first.")
-        elif self.clock() - self.acted < STILL:
+        elif is_word:
             pass
         elif text in ("m", "w"):
             return self.act(("small" if text == "m" else "width",))
@@ -974,13 +986,12 @@ class View:
             return self.act(("closed",))
         elif self.has_new_words(self.selected):
             pass
-        elif text == "u" and kind not in ("", "closed"):  # `h` selects that one, also as part of a word
+        elif text == "u" and kind:
             return self.undo_last(rest[0] if kind == "at" else None)
         elif text == "c" and item and self.copy_chip(item):
             return self.act(("copy", item["id"]))
         elif item and (text == "x" or text == " " and item["kind"] != "note"):
             return self.ask("remove" if text == "x" else "tick", item["id"])
-        self.acted = self.clock()
         return []
 
     def begin(self, item: dict, words: str) -> list[tuple]:
@@ -1000,20 +1011,18 @@ class View:
         self.asked = do, number
         return acts
 
-    def last_done(self, is_lanes: bool) -> int | None:
-        """The last thing he ticked or answered, in the lead's lanes or outside them."""
-        lanes = (self.board["lanes"] if is_lanes else [self.board]) if self.board else []
-        done = being_checked([i for lane in lanes for i in lane["items"]])
-        return done[-1]["id"] if done else None
-
     def undo_last(self, number: int | None) -> list[tuple]:
-        """The one he is on, or else the last one, unless a different one was that a moment ago."""
+        """The one he is on, or else the last one he did something with here. A Tray that has seen
+        nothing of his yet takes the last that is ticked or answered, unless a different one was that
+        a moment ago."""
         if number is None:
-            stop = self.stop_of(self.selected)
-            is_lanes = bool(stop) and stop.box == "lanes"
-            number = self.latest[is_lanes]
-            if number is None or any(f.latest.get(is_lanes) != number for f in self.recent()):
+            item = self.item(self.last) if self.last is not None else None
+            if item and item["state"] != "open":
+                number = item["id"]
+            elif self.latest is None or any(f.latest != self.latest for f in self.recent()):
                 return []
+            else:
+                number = self.latest
         return self.ask("undo", number)
 
     def neighbour(self, number: int) -> tuple | None:

@@ -56,11 +56,11 @@ Tray is switched off, and when no session has read for the lane for 30 seconds. 
 - What was closed in the last 3 days, 10 at most, each with its reason and an arrow. The lead's Tray also has
   the closed items of its lanes that he did something on.
 
-**Its size.** 52 columns, or 60 or 44 with `w`. With nothing on it, and where Claude and the Tray together
-have fewer than 100 columns, it is a strip of 3 columns with the count. `m`, or a click on the strip, opens
-and shrinks it. In those two cases it stays open until their columns cross 100 or the last item goes. Its
-columns come from the pane directly to its left, which is Claude's unless he split that one, and go back
-there. A pane to the right of the Tray, or beyond Claude, keeps its own.
+**Its size.** 52 columns, or 60 or 44 with `w`. With nothing on it, and where the Tray and the pane
+directly to its left have fewer than 100 columns together, it is a strip of 3 columns with the count. `m`,
+or a click on the strip, opens and shrinks it. In those two cases it stays open until their columns cross
+100 or the last item goes. Its columns come from that pane, which is Claude's unless he split it, and go
+back there. A pane to the right of the Tray, or beyond Claude, keeps its own.
 
 **Keys.** Most have a click too:
 
@@ -72,21 +72,22 @@ there. A pane to the right of the Tray, or beyond Claude, keeps its own.
 | `a` | Write: an answer on an item that asks for one, a note on any other. Enter sends, Esc keeps it |
 | `c` | Copy |
 | `x` | Take it off the Tray |
-| `u` | Take back the last tick or answer, or the one selected |
+| `u` | Take back the last tick, answer or removal, or the one selected |
 | `h`, `w`, `m` | Recently closed, width, size |
 | Esc | Stops writing, then gives up the selected row, then goes back to Claude |
 
 Ctrl-C and Ctrl-D never close it, and Alt with a key does nothing. A click that finishes something gives
 the focus back to Claude, and so does Enter on a text he began with a click. The letters that change an
 item do nothing until a row is selected with the arrows, so words meant for Claude don't tick or remove
-anything. For the same reason no letter counts within 0.4 seconds of one that did nothing. Only what is on
-the screen can be selected. A click counts for nothing where the rows moved less than 0.4 seconds ago, and
-a click or key does on an item whose words changed that recently. A key held down or pressed twice ticks,
-removes or takes back one item, not the next one too, unless the keyboard starts repeating later than
-those 0.4 seconds. `a` on an open item always opens the field, since without one the words he goes on with
-would be keys. On any other row it says that there is nothing to write on, and gives up the selected row.
-The selection moves on once the store has taken a tick or removal, so when that fails, a second try is for
-the same item.
+anything. For the same reason a letter counts for nothing within 0.4 seconds of a different one, unless an
+arrow or Tab came between them (`w` and `m` may follow each other). Only what is on the screen can be
+selected. A click counts for nothing where the rows moved less than 0.4 seconds ago, and a click or key
+does on an item that came or changed that recently. A key held down or pressed twice ticks, removes or
+takes back one item, not the next one too, unless the keyboard starts repeating later than those 0.4
+seconds. `a` on an open item always opens the field, since without one the words he goes on with would be
+keys. On any other row it says that there is nothing to write on, and gives up the selected row. The
+selection moves on once the store has taken a tick or removal, so when that fails, a second try is for the
+same item.
 
 **What he types** is stored with each key, so it outlives the pane. When the item changes meanwhile, Enter
 first shows him that, and sends only when pressed again after 0.4 seconds. The same goes for the Enter

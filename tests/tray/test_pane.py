@@ -22,7 +22,7 @@ import trayview  # noqa: E402
 
 TRAY_PANE = str(SCRIPTS / "tray-pane")
 KEY = "0123456789ab"
-PLACE = traypane.Place(window_width=200, room=200, is_last=True, is_active=False, is_zoomed=False, star="",
+PLACE = traypane.Place(window_width=200, columns=3, beside=(196, "%1"), after=(), is_active=False, is_zoomed=False, star="",
                        title="", folder="/")
 
 
@@ -34,10 +34,13 @@ class Rules(unittest.TestCase):
                 ({}, "open", False, (52, "empty")),
                 ({}, "strip", True, (3, "strip")),
                 ({}, "strip", False, (3, "strip")),  # its first item wouldn't open it
-                ({"room": 100}, None, True, (52, "open")),
-                ({"room": 99}, None, True, (3, "strip")),
-                ({"room": 99}, None, False, (3, "strip")),
-                ({"room": 99}, "open", True, (52, "open")),
+                ({"beside": (96, "%1")}, None, True, (52, "open")),
+                ({"beside": (95, "%1")}, None, True, (3, "strip")),
+                ({"beside": (95, "%1")}, None, False, (3, "strip")),
+                ({"beside": (95, "%1")}, "open", True, (52, "open")),
+                ({"beside": (40, "%1")}, "open", True, (42, "open")),  # it leaves that one a column
+                ({"beside": (17, "%1")}, "open", True, (3, "strip")),  # too small to show anything
+                ({"beside": None, "window_width": 99}, None, True, (3, "strip")),
                 ({"is_zoomed": True}, None, True, (52, "strip")),
                 ({"is_zoomed": True, "is_active": True}, None, True, (52, "open"))):
             with self.subTest(change=change, wish=wish, has_items=has_items):
@@ -83,7 +86,6 @@ class Drafts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
                 os.environ, TMUX="/x,1,0", TMUX_PANE="%1", XDG_CONFIG_HOME=tmp), \
                 mock.patch.object(traypane, "look_around", lambda *_: PLACE), \
-                mock.patch.object(traypane, "move_border", lambda _, width: width), \
                 mock.patch.object(traypane, "tmux"):
             Path(tmp, "lanes.toml").write_text("tray = true\n")
             d = traystore.connect(":memory:")
@@ -309,7 +311,12 @@ class InTmux(unittest.TestCase):
             self.assertIn("second", "".join(pane.view.rows(pane.board, 52, 30)))
             pane.do_copy(1)  # pressed twice: he can't have read it yet
             self.assertIsNone(pane.to_copy)
-            path.write_text("third")
+            path.unlink()
+            pane.look_at_files(0)
+            pane.changed.clear()
+            path.write_text("third")  # drawn as gone, and there again
+            pane.do_copy(1)
+            self.assertIsNone(pane.to_copy)
             pane.look_at_files(0)  # this time it changed before he pressed
             pane.do_copy(1)
             self.assertIsNone(pane.to_copy)
@@ -460,6 +467,41 @@ class InTmux(unittest.TestCase):
         self.tmux("resize-window", "-t", "t", "-x", "241")
         self.wait(lambda: self.columns()[tray] == 52 and self.columns()[self.claude] > 60, "no room")
 
+    def test_it_settles_in_every_layout(self):
+        """Its own width decides nothing about how wide it should be."""
+        self.file("x")
+        for columns, where in ((240, ("-v", "-h")), (240, ("-v", "-hb")), (200, ("-h", "-v")),
+                               (130, None), (110, ("-h",))):
+            with self.subTest(columns=columns, where=where):
+                self.tmux("resize-window", "-t", "t", "-x", str(columns))
+                self.assertEqual(self.open().returncode, 0)
+                self.wait(lambda: self.shows() in ("open", "strip"), "never up")
+                (tray,) = self.trays()
+                if where is None:  # to Claude's left
+                    self.tmux("swap-pane", "-d", "-s", tray, "-t", self.claude)
+                for how in where or ():
+                    self.split(how)
+                time.sleep(6)
+                seen = set()
+                for _ in range(40):
+                    seen.add(self.columns()[tray])
+                    time.sleep(0.05)
+                self.assertEqual(len(seen), 1, seen)
+                self.assertIn(self.shows(), ("open", "strip"))
+                self.tmux("kill-pane", "-a", "-t", self.claude)
+                self.wait(lambda: not self.trays(), "still there")
+
+    def test_the_columns_of_a_pane_that_closes_to_its_right_are_passed_on(self):
+        self.tmux("resize-window", "-t", "t", "-x", "300")
+        self.split("-h")
+        near = self.split("-h")
+        self.assertEqual(self.open().returncode, 0)
+        self.wait(lambda: self.shows() == "strip", "not a strip")
+        (tray,) = self.trays()
+        self.tmux("kill-pane", "-t", near)
+        self.wait(lambda: self.columns()[tray] == 3 and self.columns()[self.claude] > 100, "it kept them")
+        self.assertEqual(sum(self.columns().values()), 300 - 2)
+
     def test_claude_in_a_row_of_its_own_beside_the_tray(self):
         """Claude split downwards and then sideways: its size moves the border to its left."""
         self.tmux("resize-window", "-t", "t", "-x", "240")
@@ -467,7 +509,6 @@ class InTmux(unittest.TestCase):
         tray = self.tray()
         self.wait(lambda: self.columns()[tray] == 3, "not a strip")
         below, left = self.split("-v"), self.split("-hb")
-        self.wait(lambda: self.shows() == "strip", "it still counts Claude's old columns")
         before = self.columns()
         self.keys(tray, "m")
         self.wait(lambda: self.columns()[tray] == 52, "not open")

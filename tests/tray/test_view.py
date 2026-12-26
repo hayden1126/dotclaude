@@ -435,6 +435,30 @@ class Keys(Drawn):
         self.time += 1.5  # the second x waits in the terminal meanwhile
         self.view.saved(*acts[0][1:3])
         self.assertEqual(self.view.on(Text("x")), [])
+        self.draw(board(item(1, state="ticked"), item(2, state="ticked"), item(3)))
+        self.press("esc", "down")
+        ((_, do, number, _),) = self.view.on(Text("u"))
+        self.time += 1.5
+        self.view.saved(do, number)
+        self.draw(board(item(1, state="ticked"), item(2), item(3)))
+        self.time += trayview.STILL - 1.05
+        self.assertEqual(self.view.on(Text("u")), [])
+
+    def test_the_keys_that_change_no_item_may_come_fast(self):
+        self.draw(board(item(1, copy="ls"), closed=[item(4, state="closed", reason="done")]))
+        self.press("down")
+        got = []
+        for text in "wwmmwcc":
+            got += self.view.on(Text(text))
+            self.time += 0.1
+            if text == "w" and len(got) == 5:
+                self.time += 1
+        self.assertEqual([kind for kind, *_ in got],
+                         ["width", "width", "small", "small", "width", "copy", "copy"])
+        self.time += 1
+        for is_open in (True, False):
+            self.view.on(Text("h"))
+            self.assertEqual(("closed",) in self.view.opened, is_open)
 
     def test_a_field_opens_whatever_he_did_just_before(self):
         """With none, the words he goes on with would be keys."""
@@ -479,13 +503,15 @@ class Keys(Drawn):
         self.view.opened |= {("open", 1), ("checked", ""), ("closed",)}
         self.draw(shown)
         for downs in range(len(self.view.stops) + 1):
-            for words in ("but use the mocks which show it", "show me the next one", "no, take the mocks"):
+            for words in ("cut it down, but use the mocks which show it", "mmm, which", "wh   xx uu", "show me the next one", "no, take the mocks"):
                 with self.subTest(downs=downs, words=words):
                     self.time += 1
                     self.press("esc", "esc", *["down"] * downs)
                     opened = set(self.view.opened)
-                    for c in words:  # an `a` may open the field: then the rest is kept there
-                        self.assertLessEqual({kind for kind, *_ in self.view.on(Text(c))}, {"draft"}, c)
+                    # An `a` may open the field: then the rest is kept there. The first letter is a key.
+                    for c in words:
+                        self.assertLessEqual({kind for kind, *_ in self.view.on(Text(c))},
+                                             {"draft", "copy", "small", "width"}, c)
                         self.time += 0.2
                     self.assertLessEqual(self.view.opened ^ opened, {("open", self.view.field)})
 
@@ -522,9 +548,35 @@ class Keys(Drawn):
             self.draw(after)
             self.time -= 0.9
             self.assertEqual(self.view.on(Text("u")), [])
-            self.time += trayview.STILL
+            self.time += trayview.STILL + 0.1
             self.assertEqual(self.view.on(Text("u")), [("item", "untick", want, 1)])
             self.time += 1
+
+    def test_u_takes_back_what_he_did_last_wherever_that_left_him(self):
+        """A tick may move him to the lanes, to what is closed, or to the row that folds it away."""
+        lanes = {"a": [item(8), item(9, state="ticked")]}
+        shut = item(7, state="closed", reason="done")
+        for key, after in ((" ", item(1, state="ticked", rev=2)),
+                           ("x", item(1, state="closed", rev=2, reason="not for the Tray"))):
+            for around in ({"lanes": lanes}, {"closed": [shut]}, {}):
+                with self.subTest(key=key, around=around):
+                    closed = [*around.get("closed", []), *([after] if key == "x" else [])]
+                    self.view.selected = self.view.last = None
+                    self.draw(board(item(1), **around))
+                    self.press("down")
+                    for kind, do, number, _ in self.view.on(Text(key)):
+                        self.view.saved(do, number)
+                    self.draw(board(*([after] if key == " " else []), **{**around, "closed": closed}))
+                    self.assertEqual(self.take(self.press("u")), [("item", "untick", 1, 2)])
+        # Then the one before, and one its session has closed since is still the one he means.
+        self.draw(board(item(1), item(2, state="ticked"), item(3, state="ticked")))
+        self.press("esc", "down")
+        self.view.saved("tick", 2)
+        self.draw(board(item(1), item(3, state="ticked"), closed=[item(2, state="closed", rev=3)]))
+        self.press("down")
+        self.assertEqual(self.take(self.press("u")), [("item", "untick", 2, 3)])
+        self.draw(board(item(1), item(2, rev=4), item(3, state="ticked")))
+        self.assertEqual(self.press("u"), [("item", "untick", 3, 1)])
 
     def test_u_takes_the_last_one_back_or_the_one_he_is_on(self):
         self.draw(board(item(1), item(2, state="ticked"), item(3, state="ticked"),
@@ -571,7 +623,9 @@ class Keys(Drawn):
 
     def test_the_h_of_a_word_is_no_way_to_an_undo(self):
         self.draw(board(item(1, state="ticked"), closed=[item(4, state="closed", reason="done")]))
-        self.assertEqual(self.press("h", "u"), [])
+        self.view.on(Text("h"))
+        self.time += 0.1
+        self.assertEqual(self.view.on(Text("u")), [])
 
     def test_keys_that_come_together_start_the_text_he_writes(self):
         self.draw(board(item(1)))
@@ -586,6 +640,30 @@ class Keys(Drawn):
         self.draw(board(item(1, "Run it")))
         self.view.on(Mouse("move", *self.find("Run it")))
         self.assertIn("↑↓ move · Tab box", self.draw())
+
+    def test_the_arrows_between_two_letters_make_them_keys(self):
+        self.draw(board(item(1), item(2), item(3), closed=[item(4, state="closed", reason="done")]))
+        self.press("down")
+        got = []
+        for event in (Text(" "), Key("down"), Text(" ")):
+            acts = self.view.on(event)
+            got += acts
+            for _, do, number, _ in acts:
+                self.view.saved(do, number)
+        self.assertEqual([number for *_, number, _ in got], [1, 3])
+        self.view.on(Text("h"))
+        self.view.on(Key("tab"))
+        self.assertNotEqual(self.view.on(Text(" ")), [])
+
+    def test_an_item_that_has_just_come_is_not_ticked_unread(self):
+        self.draw(board(item(1, "A", waits=False)))
+        self.press("esc")
+        self.draw(board(item(1, "A", waits=False), item(2, "B")))
+        self.time -= 1
+        self.view.on(Key("down"))
+        self.assertEqual(self.view.on(Text(" ")), [])
+        self.time += trayview.STILL + 0.1
+        self.assertEqual(self.view.on(Text(" ")), [("item", "tick", 2, 1)])
 
     def test_h_with_nothing_closed_does_nothing(self):
         self.draw(board(item(1)))
@@ -767,6 +845,16 @@ class Typing(Drawn):
         self.time += 1
         self.assertEqual(self.press("enter"), [])
         self.assertIn("changed while you wrote", "\n".join(self.text))
+
+    def test_an_answer_he_takes_back_is_there_to_change_also_once_it_was_closed(self):
+        done = item(1, "Q", "waiting", state="closed", answer="long words", reason="done")
+        for shown in (board(closed=[done]), board(item(1, "Q", "waiting", state="answered",
+                                                       answer="long words"))):
+            self.view.drafts = {}
+            self.draw(shown)
+            self.assertEqual(self.view.saved("untick", 1), [("draft", 1, "long words")])
+        self.draw(board(closed=[item(2, state="closed", reason="done")]))
+        self.assertEqual(self.view.saved("untick", 2), [])
 
     def test_editing_in_the_middle(self):
         self.draw(board(item(1)))
