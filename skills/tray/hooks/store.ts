@@ -14,9 +14,6 @@ export type Item = {
 export type TurnStart =
   | { reader: false }
   | { reader: true; pending: Pending | null; items: Item[] | null; alone: string | null }
-export type Verdict = {
-  reader: boolean; unfiled: string[]; stale: number[]; foreign: number[]
-}
 
 const LOCKED = 75  // traystore.py's exit code of that name
 

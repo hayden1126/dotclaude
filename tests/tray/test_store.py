@@ -26,6 +26,7 @@ import _fixture  # noqa: E402  (tests/lanes)
 import lanelib  # noqa: E402  (on sys.path through _fixture)
 import test_park  # noqa: E402  (by module, or its tests would be collected here too)
 import traypane  # noqa: E402
+import trayhooks  # noqa: E402
 import traystore  # noqa: E402
 
 TRAY_STORE, TRAY = (os.path.join(SCRIPTS, name) for name in ("tray-store", "tray"))
@@ -118,7 +119,7 @@ class Fields(Store):
         item = self.file()
         good = {"add": {"kind": "step", "title": "x"}, "edit": {"id": item, "rev": 1, "title": "y"},
                 "withdraw": {"id": item, "rev": 1, "reason": "done"}, "show": {"id": item},
-                "confirm": {"seqs": []}, "turn": {}, "reply": {"text": ""},
+                "confirm": {"seqs": []}, "turn": {},
                 "state": {"stopped": "no"}}
         wrong = {"id": ["", "T", "t7", "7.0", "-7", "T7 ", "٧", 7.0, True, [7], {}, -1, 10 ** 30],
                  "rev": ["1", 1.0, True, [1]], "kind": ["Step", "", 1, ["step"], {}],
@@ -131,11 +132,11 @@ class Fields(Store):
                  "stopped": ["", "yes", 1, True],
                  "seqs": ["1/2/3", ["1"], [1], ["1/2"], ["1/2/3/4"], ["//"], {}],
                  "skip": [["x"], "1/2/3"],
-                 "list": [1, "yes"], "lead": ["no"], "text": [1, [], {}]}
+                 "list": [1, "yes"], "lead": ["no"]}
         takes = {"id": ("edit", "withdraw", "show"), "rev": ("edit", "withdraw"), "kind": ("add",),
                  "title": ("add", "edit"), "waits": ("add", "edit"), "parent": ("add",),
                  "reason": ("withdraw",), "body": ("add", "edit"), "seqs": ("confirm",),
-                 "skip": ("turn",), "list": ("turn",), "lead": ("turn",), "text": ("reply",),
+                 "skip": ("turn",), "list": ("turn",), "lead": ("turn",),
                  "stopped": ("state",)}
         for field, values in wrong.items():
             for action in takes[field]:
@@ -157,7 +158,7 @@ class Fields(Store):
         for action, fields, missing in (
                 ("add", {"title": "x"}, "kind"), ("add", {"kind": "step"}, "title"),
                 ("edit", {}, "id"), ("show", {}, "id"), ("confirm", {}, "seqs"),
-                ("withdraw", {"id": item, "rev": 1}, "reason"), ("reply", {}, "text")):
+                ("withdraw", {"id": item, "rev": 1}, "reason")):
             with self.subTest(action=action):
                 self.assertEqual(self.op(action, **fields)["error"], f"{missing} is missing")
 
@@ -944,186 +945,6 @@ class LeadAndLanes(Store):
             traystore.hand_over(ONE, "main")
 
 
-class Replies(Store):
-    def setUp(self):
-        super().setUp()
-        self.plain, self.waits = self.file("PLAIN"), self.file("NEEDED", waits=True)
-
-    def reply(self, text, **who):
-        return self.op("reply", text=text, **who)
-
-    def assertJudged(self, text, lane="x", **want):
-        self.assertEqual(self.reply(text, lane=lane), {"reader": True, "unfiled": [], "deaf": [], "stale": [],
-                                            "foreign": [], **want})
-
-    def waits_for(self, item):
-        return self.d.execute("select need from follow where item=?", (item,)).fetchone()[0] == 1
-
-    def test_what_went_back_on_the_first_day(self):
-        """2026-12-26: three replies went back, and each time he got something worse."""
-        with mock.patch.object(traystore, "other_lanes", lambda at: ["settings-rules"]):
-            self.assertJudged("Waiting on you:\n- **settings-rules (tab 16):** answer its two questions; "
-                              "its plan comes after that.", lane="main")
-        first, second = self.file(lane="main"), self.file(lane="main")
-        self.assertJudged(f"Waiting on you:\n- T{first} and T{second} on your Tray; neither holds me up.\n"
-                          "- May I close lane false-alarms with `lane done false-alarms --abandon`?",
-                          lane="main")
-        self.assertFalse(self.waits_for(first) or self.waits_for(second))
-        self.assertJudged("Waiting on you:\n- Shall I open a lane now for that small PR, with PR 3 after "
-                          "it? Or straight to PR 3?", lane="main")
-
-    def test_what_a_different_lane_asks_is_neither_filed_nor_repeated(self):
-        lanes = ["shop", "docs-2"]
-        with mock.patch.object(traystore, "other_lanes", lambda at: ["lead", *lanes]):
-            for entry in ("Shop: choose **Yes** on the prompt.", "**docs-2:** pick the fix.",
-                          "`shop`: choose the fix.", "Lane shop: choose the fix.",
-                          "Tab 9 (shop): try the page from your phone.",
-                          "**Tab 4 (gone-lane):** answer its question or press Esc.",
-                          "Tab 5 (`gone-lane`): answer it so it can start building.",
-                          "**gone-lane (tab 15 when I last checked):** choose the fix.",
-                          "Answer the permission prompt in tab 11 (gone-lane): it's stopped until you do.",
-                          "Look at tab 11 (shop) and answer what it's asking.",
-                          "In shop's window: accept its plan.", "In the lead's window: pick the order.",
-                          "The question in lane docs-2's window."):
-                with self.subTest(entry=entry):
-                    self.assertJudged(f"Waiting on you:\n- {entry}")
-            for entry in ("Tab 1, 8 or 9: run `apply.py`.", "Shopping list: paste it here.", "Shop page: check it on your phone.",
-                          "docs-20: paste the log.", "Run the page's test and tell `shop` what it shows.",
-                          "Paste the block in tab 3 here.", "Try the shop on your phone.",
-                          "After the restart, type `back` in tab 1 (this window).",
-                          "Tell me whether the block in tab 3 (`Ctrl-b 3`) is orange.",
-                          "In a new tab, run `apply.py`.", "Run `apply.py` in tab 3."):
-                with self.subTest(entry=entry):
-                    self.assertJudged(f"Waiting on you:\n- {entry}", unfiled=[entry])
-
-    def test_a_question_the_reply_asks_is_left_alone(self):
-        for entry in ("Should I plan for a font without icons?", "Which of the two names do you want?",
-                      "**Answer here, no rush:** should I open a small lane for it?",
-                      "Do you want the one-key version, or is this enough? (this window)",
-                      "Here: what time should I have the lanes ready?", "What port is it on?",
-                      "Not urgent, answer in this window: which look is better?"):
-            with self.subTest(entry=entry):
-                self.assertJudged(f"Waiting on you:\n- {entry}")
-
-    def test_an_item_it_stops_for_is_marked_with_no_second_reply(self):
-        for reply in ("Waiting on you: T{}", "Waiting on you:\n- T{}: run it, then tell me",
-                      "Waiting on you:\n- Run it (T{})."):
-            with self.subTest(reply=reply):
-                item = self.file()
-                self.assertJudged(reply.format(item))
-                self.assertTrue(self.waits_for(item))
-                self.assertEqual(self.rev(item), 1)  # or his next click would be refused
-                self.him("tick", item)
-                self.assertEqual(self.pending()["how"], "wake")
-                self.confirm()
-
-    def test_one_it_says_it_does_not_stop_for_is_not_marked(self):
-        for words in ("no rush", "not urgent", "doesn't block me", "neither of them stops me",
-                      "nothing waits for it"):
-            with self.subTest(words=words):
-                item = self.file()
-                self.assertJudged(f"Waiting on you: T{item}, {words}")
-                self.assertFalse(self.waits_for(item))
-        for words in ("I can't go on, it blocks me", "not done yet: the build waits for it"):
-            with self.subTest(words=words):
-                item = self.file()
-                self.assertJudged(f"Waiting on you: T{item}, {words}")
-                self.assertTrue(self.waits_for(item))
-
-    def test_a_tick_before_the_mark_still_wakes_it(self):
-        self.him("tick", self.plain)
-        self.assertEqual(self.pending()["how"], "soon")
-        self.assertJudged(f"Waiting on you: T{self.plain}")
-        self.assertEqual(self.pending()["how"], "wake")
-
-    def test_a_list_of_things_that_wait(self):
-        self.assertJudged("Done.\n\n**Waiting on you:**\n- run 012.sql\n- your yes to push x\n"
-                          "- T99, once more\n1. nothing", unfiled=["run 012.sql"], foreign=[99])
-
-    def test_an_item_named_must_wake_and_still_be_open(self):
-        self.assertJudged(f"Waiting on you: T{self.waits}")
-        self.assertJudged(f"Waiting on you: T{self.plain}, T{self.waits}, T{self.plain}")
-        self.him("tick", self.waits)
-        self.assertJudged(f"Waiting on you: T{self.waits}")  # the wake is on its way
-        self.confirm()
-        self.assertJudged(f"Waiting on you: T{self.waits}", stale=[self.waits])
-        self.him("note", self.waits, "by the way")  # which wouldn't wake it
-        self.assertJudged(f"Waiting on you: T{self.waits}", stale=[self.waits])
-
-    def test_one_he_takes_off_while_the_reply_is_written(self):
-        self.him("remove", self.waits)
-        self.assertJudged(f"Waiting on you: T{self.waits}")  # the wake is on its way
-        self.confirm()
-        self.assertJudged(f"Waiting on you: T{self.waits}", foreign=[self.waits])
-        self.him("remove", self.plain)  # which wouldn't wake it if it didn't stop for it
-        self.assertJudged(f"Waiting on you: T{self.plain}, no rush", foreign=[self.plain])
-        self.assertJudged(f"Waiting on you: T{self.plain}")
-
-    def test_items_nothing_reaches_it_from(self):
-        theirs, shut = self.file(lane="y"), self.file()
-        self.op("withdraw", id=shut, rev=1, reason="done")
-        self.assertJudged(f"Waiting on you: T{theirs}, T{shut}", foreign=[theirs, shut])
-        self.assertJudged(f"Waiting on you: T{theirs}, T{shut}", lane="main", foreign=[shut])
-        self.assertFalse(self.waits_for(theirs))
-
-    def test_approvals_and_nothing_are_left_alone(self):
-        for entry in ("nothing", "None.", "n/a", "your approval of T1", "your OK to delete it",
-                      "push T1?", "**Merge** it", "the go-ahead", "--", "Deploy to prod"):
-            with self.subTest(entry=entry):
-                self.assertJudged(f"Waiting on you:\n- {entry}")
-
-    def test_no_list_does_not_open_the_store(self):
-        for text in ("All done.", "", "> Waiting on you: T1", "Waiting on you: nothing"):
-            with self.subTest(text=text), mock.patch.object(traystore, "connect") as connect:
-                got = traystore.run_op(self.at(), "s", json.dumps(
-                    {"action": "reply", "text": text}).encode())
-                self.assertEqual({k: v for k, v in got.items() if k != "reader"},
-                                 {"unfiled": [], "deaf": [], "stale": [], "foreign": []})
-                connect.assert_not_called()
-
-    def test_an_item_told_in_words_is_still_that_item(self):
-        for entry in (f"T{self.plain}: approve the consent screen",
-                      f"**Approve** the consent screen (T{self.plain})."):
-            with self.subTest(entry=entry):
-                self.d.execute("update follow set need=0")
-                self.assertJudged(f"Waiting on you:\n- {entry}")
-                self.assertTrue(self.waits_for(self.plain))
-
-    def test_an_approval_asked_in_other_words_stays_in_the_chat(self):
-        for entry in ("Yes or no in this window to pushing `fix/axis` and opening a draft PR.",
-                      "Say if I may delete the three old index entries.",
-                      "May I run the case once more, at more than $0.31 of usage?",
-                      "Can I merge #12 after the docs PR?",
-                      "In the lead's window: say yes when it asks to close lane docs.",
-                      "Say **go** for the deploy.", "OK to push `fix/axis`?",
-                      "Is it okay if I drop the table?", "Shall I push `fix/axis`?",
-                      "Should I merge #12?", "Want me to deploy?", "Your go to push",
-                      "Yes or no: push `fix/axis`?", "Yes or no to the merge of #12",
-                      "Say **OK** to push `fix/axis`", "Say ok and I push.", "Neither of these blocks step 8."):
-            with self.subTest(entry=entry):
-                self.assertJudged(f"Waiting on you:\n- {entry}")
-
-    def test_a_step_that_mentions_an_approval_word_still_belongs_on_the_tray(self):
-        for entry in ("Paste the output here so I can go on.",
-                      "After #12 merges, post the note from its body.",
-                      "Before the deploy, create the `release` environment.",
-                      "Say **ready** when you are at the browser.",
-                      "Say in this window which month the form shows; it may be May.",
-                      "Tell me whether the page looks OK on the phone.",
-                      "Tell me whether the page looks OK to you.",
-                      "Run setup.sh and say ok when it finishes.",
-                      "Tell me which port can I use.",
-                      "Try it and tell me if it attaches. If it does, do you want the one-key version?",
-                      "Run the installer and say yes to its first prompt.",
-                      "Open the page and tell me yes or no: does the chart show?"):
-            with self.subTest(entry=entry):
-                self.assertJudged(f"Waiting on you:\n- {entry}", unfiled=[entry])
-
-    def test_a_session_that_does_not_read_is_not_judged(self):
-        self.assertEqual(self.reply("Waiting on you: pick a name", session="second"),
-                         {"reader": False, "unfiled": [], "deaf": [], "stale": [], "foreign": []})
-
-
 class TheFile(Store):
     def test_it_is_his_alone_under_any_umask(self):
         old = os.umask(0o002)
@@ -1475,8 +1296,8 @@ class Identity(_fixture.LanesRepo):
         at = traystore.At(f"{self.key}/main", "", self.common)
         chart, table = self.lane_path("chart"), self.lane_path("table")
         self.assertEqual(traypane.folders_of(at), {"chart": chart, "table": table})
-        self.assertEqual(traystore.other_lanes(at), ["chart", "table"])
-        self.assertEqual(traystore.other_lanes(at._replace(scope=f"{at.key}/table")), ["lead", "chart"])
+        self.assertEqual(trayhooks.other_lanes(at), ["chart", "table"])
+        self.assertEqual(trayhooks.other_lanes(at._replace(scope=f"{at.key}/table")), ["lead", "chart"])
         elsewhere = os.path.join(self.tmp, "elsewhere")
         os.mkdir(elsewhere)
         with open(os.path.join(self.common, "lanes/table/lane.json"), "w") as f:

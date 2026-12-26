@@ -3,6 +3,7 @@
 
   tray-store who ROOT            {"on": true, "at": ...}, or {"on": false, "why": ...}
   tray-store op AT SESSION       one request on stdin, one reply on stdout
+  tray-store hook                a command hook's payload on stdin, its answer on stdout (trayhooks.py)
   tray-store follow AT SESSION   the bell: a line when something new waits, until stdin closes
 
 It runs outside the Bash sandbox, which can't write the store. No command here ticks or answers.

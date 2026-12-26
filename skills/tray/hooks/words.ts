@@ -1,7 +1,7 @@
 // Everything the plugin says to Claude. The store's lines arrive with titles and Hayden's words
 // quoted. What this file puts together itself goes through quoted(), so text inside an item can't
 // pass for a line of ours.
-import type { Item, Verdict } from './store.ts'
+import type { Item } from './store.ts'
 
 /** As JSON on one line. Whatever doesn't print is escaped too, as traystore.quoted does: a U+2028
  *  would read as a new line. */
@@ -108,35 +108,3 @@ export const PHONE = 'The user wrote this on their phone, which doesn\'t show th
   + 'reply with the open items, each with its id and what it asks, under a heading of its own: On '
   + 'the Tray. Under Waiting on you, put only those you stop for, and any approval you need. This goes before a rule to '
   + 'name items by id only, for this reply.'
-
-const names = (ids: number[]) => ids.map(n => `T${n}`).join(', ')
-
-/** Why a reply goes back, by reason. A reply goes back at most once for each. */
-export function objections(v: Verdict): Map<string, string> {
-  const why = new Map<string, string>()
-  if (v.unfiled.length) why.set('unfiled',
-    'Your reply lists things that wait on the user, and it will scroll away: '
-    + `${v.unfiled.map(x => quoted(x.slice(0, 120))).join('; ')}. First drop each that has no `
-    + 'place in your list: a different lane or tab asks it there, your reply asks it already, or '
-    + 'it is done. Put what is left on the Tray, or find the item it already has, with waits: true '
-    + 'if you stop for it. Two things never go there: a question you haven\'t asked yet goes in the '
-    + 'question dialog, and a request to push, merge, deploy, delete or spend stays in the chat, '
-    + 'on the list.')
-  if (v.stale.length) why.set('stale',
-    `The user has already ticked or answered ${names(v.stale)}, so there is nothing left there `
-    + 'for them to do. Withdraw it, or if it has to be done again, edit its text to say what is '
-    + 'still wrong: that opens it again.')
-  if (v.foreign.length) why.set('foreign',
-    `Not an open item of this session, so don't wait there: ${names(v.foreign)}. It is closed, `
-    + 'maybe because the user has just taken it off the Tray, or belongs to a different lane. If '
-    + 'you need something from that lane, message it.')
-  return why
-}
-
-export const sendBack = (why: Iterable<string>, isHidden: boolean) =>
-  `[tray] ${[...why].join(' ')} Then, only if you stop for open items, end with `
-  + (isHidden ? 'a list under Waiting on you: the id and what each asks, since the user can\'t see '
-    + 'the Tray now.' : 'one line, ids only: Waiting on you: T7, T9.')
-  + ' If your list also asks for an approval, end with that list again: each approval as it was, '
-  + 'and the items as one more entry. Do not repeat the rest of the reply. With nothing left to '
-  + 'list, one short line is enough.'

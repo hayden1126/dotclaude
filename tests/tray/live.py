@@ -8,6 +8,7 @@ Prints a PASS or FAIL line per check and ends with `LIVE exit N`. Needs tmux and
 with the Bash sandbox off. test_live.py runs the same cases under unittest."""
 import contextlib
 import os
+import re
 import subprocess
 import sys
 import time
@@ -694,7 +695,13 @@ def rewound(world, check):
 def compacted(world, check):
     s = world.session()
     s.file(kind="note", title="KEEP-THIS")
+    ticked = s.file(kind="step", title="HEARD-EARLY")
     s.start().reads().play("hello")
+    s.he("tick", ticked)
+    s.play("carries it")
+    s.settle()
+    check("control: it heard the tick, and nothing waits", s.count('"HEARD-EARLY": Hayden ticked') == 1
+          and s.untold() == 0)
     s.script.replies = [[say("SUMMARY")]]
     s.type("/compact")
     time.sleep(6)
@@ -703,6 +710,7 @@ def compacted(world, check):
     check("control: the conversation before it is gone", "OK-hello" not in now, now[-600:])
     check("after /compact the open items are listed again",
           OPEN in now and "KEEP-THIS" in now, now[-600:])
+    check("the tick it hadn't dealt with too", re.search(r'ticked, rev 2\) "HEARD-EARLY"', now), now[-600:])
 
 
 @case
@@ -1326,11 +1334,8 @@ def names_what_cant_wake(world, check):
     s.he("tick", once)
     s.hears('"DONE-ONCE": Hayden ticked')
     n = sent_back("redo", [say("Waiting on you:\n- run 012 again, on prod")],
-                  [say(f"Waiting on you: T{once}")],
-                  [call(action="edit", id=f"T{once}", rev=2, title="DONE-ONCE, now on prod")],
                   [say(f"Waiting on you: T{once}")])
-    check("sent back to file it, it names a ticked item: sent back for that too, then it stops",
-          n == 4 and s.state(once) == "open", n)
+    check("a reply that went back once isn't sent back again in that turn", n == 2, n)
     n = sent_back("push?", [say(f"Waiting on you:\n- your yes to push (T{again} is done)")])
     check("an approval that mentions an item passes", n == 1, n)
 
