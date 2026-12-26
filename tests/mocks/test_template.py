@@ -212,6 +212,25 @@ class Template(unittest.TestCase):
     def open(self, edits=(), size=SIZE) -> layout_check.Page:
         return self.open_path(self.write(edits), size)
 
+    def navigate(self, path, size) -> layout_check.Page:
+        """A tab on its way to the page: unlike open(), it doesn't wait for the load."""
+        tab = layout_check.Page(self.browser)
+        self.addCleanup(tab.close)
+        tab.set_viewport(*size)
+        tab.call("Page.navigate", {"url": path.as_uri()})
+        return tab
+
+    def wait_for(self, tab, condition: str, failure: str):
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                if tab.evaluate(condition):
+                    return
+            except layout_check.BrowserError as exc:   # a page that navigates drops the call in flight
+                failure = f"{failure} (last error: {exc})"
+            self.assertLess(time.monotonic(), deadline, failure)
+            time.sleep(0.02)
+
     def wait_stored(self, writer, reader):
         """Until `reader` sees everything `writer` has stored so far. A write reaches other tabs a
         moment later, in the order the writer made it, so a fresh mark stored last arrives last."""
@@ -673,15 +692,8 @@ class Template(unittest.TestCase):
                     ("no frames", (SCREENS_LINE, SCREENS_LINE + "window.requestAnimationFrame = () => 0;\n"), "complete"),
                     ("no load event", ("</aside>", f"</aside>{image}"), "interactive")):
                 with self.subTest(name):
-                    path = self.write([edit])
-                    tab = layout_check.Page(self.browser)
-                    self.addCleanup(tab.close)
-                    tab.set_viewport(*SIZE)
-                    tab.call("Page.navigate", {"url": path.as_uri()})
-                    deadline = time.monotonic() + 10
-                    while not tab.evaluate(f"{ready} && document.readyState === {state!r}"):
-                        self.assertLess(time.monotonic(), deadline, "the mock never drew")
-                        time.sleep(0.02)
+                    tab = self.navigate(self.write([edit]), SIZE)
+                    self.wait_for(tab, f"{ready} && document.readyState === {state!r}", "the mock never drew")
                     self.assertTrue(self.has_pills(tab))
                     self.assertEqual(self.errors(tab), [])
 
@@ -690,13 +702,18 @@ class Template(unittest.TestCase):
         tab.evaluate("scrollTo(0, 300)")
         tab.evaluate(FRAMES_JS)
         tab.evaluate("window.old = true; setTimeout(() => location.reload(), 0)")
-        deadline = time.monotonic() + 10
-        while tab.evaluate("!!window.old") or not tab.evaluate(layout_check.LOADED_JS):
-            self.assertLess(time.monotonic(), deadline, "the page never came back")
-            time.sleep(0.02)
+        self.wait_for(tab, f"!window.old && {layout_check.LOADED_JS}", "the page never came back")
         self.assertTrue(tab.settle(390, 844))
         self.assertEqual(tab.evaluate("scrollY"), 300)
-        self.assertLess(tab.evaluate("document.documentElement.scrollHeight"), 3000, "the page keeps its own height")
+
+    def test_the_page_takes_its_own_height_once_drawn(self):
+        # The render's image never arrives, so the render is still loading.
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            image = f'<img src="http://127.0.0.1:{silent.getsockname()[1]}/x.png" alt="">'
+            tab = self.navigate(self.write([(MAIN_OPEN, MAIN_OPEN + image)]), (390, 844))
+            self.wait_for(tab, f"!!document.querySelector({question(1)!r})", "the mock never drew")
+            self.assertLess(tab.evaluate("document.documentElement.scrollHeight"), 5000)
+            self.assertEqual(tab.evaluate("document.documentElement.dataset.mock"), "loading")
 
     def test_storage_that_throws_only_loses_the_picks(self):
         tab = self.open([(SCREENS_LINE, SCREENS_LINE + THROWING_STORAGE)])

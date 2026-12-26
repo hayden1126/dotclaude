@@ -119,7 +119,7 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 @media (width < 1101px) { html { scrollbar-gutter: stable; } }
 /* A reload restores the page's scroll before start() has drawn anything: until then the page is tall
    enough to hold it. Without overflow-anchor, the boxes drawn above that point would move it. */
-@media (width < 1101px) { html[data-mock="opening"] { min-height: 20000px; overflow-anchor: none; } }
+@media (width < 1101px) { html[data-mock="undrawn"] { min-height: 20000px; overflow-anchor: none; } }
 /* fitTop() adds these in order until the row fits on one line. */
 .m-fit-1 h1 { display: none; }
 .m-fit-2 .m-ctl > span { display: none; }
@@ -1139,10 +1139,11 @@ function start() {
   document.fonts.ready.then(refit);
 }
 
-// layout_check.py waits while the page is marked "opening": until the first render has loaded, or start()
-// failed or drew an empty render, which loads nothing.
-const opened = () => { delete document.documentElement.dataset.mock; };
-document.documentElement.dataset.mock = "opening";
+// The page's mark: "undrawn" until start() has run, then "loading" until the first render has loaded, then
+// none. A start() that failed, or drew an empty render, which loads nothing, goes straight to none.
+// layout_check.py waits for none.
+const pageRoot = document.documentElement, opened = () => { delete pageRoot.dataset.mock; };
+pageRoot.dataset.mock = "undrawn";
 let started = false;
 const startOnce = () => {
   if (started) return;
@@ -1151,7 +1152,8 @@ const startOnce = () => {
   try {
     start();
   } finally {
-    if (!app.srcdoc) opened();
+    if (app.srcdoc) pageRoot.dataset.mock = "loading";
+    else opened();
   }
 };
 const afterFrames = () => requestAnimationFrame(() => requestAnimationFrame(startOnce));

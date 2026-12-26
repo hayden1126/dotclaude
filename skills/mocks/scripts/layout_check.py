@@ -129,10 +129,10 @@ MOCK_ID_JS = 'typeof MOCK_ID === "string" ? MOCK_ID : null'
 TEMPLATE_PAGE = pathlib.Path(__file__).resolve().parents[1] / "template" / "mock.html"
 TEMPLATE_ID = re.compile(r'^const MOCK_ID = "([^"\\]*)";$', re.M)
 
-# A template since 2026-12-26 draws two frames after its load event and marks itself "opening" until
+# A template since 2026-12-26 draws two frames after its load event and carries a data-mock mark until
 # its first render has loaded. An older one draws before the event and has no mark.
 LOADED_JS = ("location.protocol !== 'about:' && document.readyState === 'complete'"
-             " && document.documentElement.dataset.mock !== 'opening'")
+             " && !document.documentElement.dataset.mock")
 
 # Resolves true once the viewport has taken the size, fonts are in, the render has
 # loaded and the frame has a size that holds for several painted frames.
