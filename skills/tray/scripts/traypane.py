@@ -119,6 +119,7 @@ class Place(NamedTuple):
     window_width: int
     columns: int
     beside: tuple[int, str] | None  # the columns and id of the pane across the border to its left
+    before: frozenset[str]  # the panes to its left
     after: tuple[str, ...]  # the panes to its right
     is_active: bool  # its title is the tab's
     is_zoomed: bool  # one pane fills the window
@@ -162,6 +163,7 @@ def look_around(me: str, claude: str) -> Place | None:
     touching = [(b - a + 1, pane) for pane, (a, b, c, d) in sides.items()
                 if b + 2 == left and c <= bottom and top <= d]
     return Place(int(window_width), right - left + 1, max(touching, default=None),
+                 frozenset(pane for pane, (_, b, *_) in sides.items() if b < left),
                  tuple(pane for pane, (a, *_) in sides.items() if a > right),
                  active == "1", zoomed == "1", star, title, folder)
 
@@ -224,6 +226,7 @@ class Pane:
         self.copied: dict = {}  # what its own pane has of Claude's
         self.coming: int | None = None  # the width tmux was asked for, until the terminal has it
         self.fitted = None      # the Tray's width when it was last set, and what else decided on it
+        self.seen: Place | None = None  # the place at the last look that could set it
         self.changed: dict[int, float] = {}  # when the file of an item last changed on the screen
         self.shown = None       # as last told to the store
         self.beat = self.asked = self.read = float("-inf")
@@ -359,11 +362,20 @@ class Pane:
         return True
 
     def fit(self, width: int) -> None:
-        """Set the width when it changes, or the window's does, or the panes to the right do, whose
-        columns tmux may have given the Tray. In between it is his to drag. The columns come from the
+        """Set the width when it changes, or the window's does, or the panes to the right do, or one to
+        the left closes: tmux may have given the Tray its columns. In between it is his to drag. The columns come from the
         pane to its left and go back there: tmux would take them from one to its right."""
         want = lambda: (self.place.window_width, self.place.after, width)
-        if self.place.is_zoomed or want() == self.fitted:
+        if self.place.is_zoomed:
+            return
+        # tmux 3.8 gives the columns of a pane that closes to its left to the Tray (3.7: to the pane
+        # before that one). limit: one that came and went between two looks can't be told from his
+        # dragging, so then the Tray keeps them.
+        now, seen = self.place, self.seen or self.place
+        if seen.before - now.before and seen.columns != now.columns:
+            self.fitted = None
+        self.seen = now
+        if want() == self.fitted:
             return
         with contextlib.suppress(TmuxFailed):
             # The last look is up to ASK_IDLE old. He may have zoomed since, which this would end.

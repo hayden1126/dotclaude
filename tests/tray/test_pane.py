@@ -23,8 +23,8 @@ import trayview  # noqa: E402
 
 TRAY_PANE = str(SCRIPTS / "tray-pane")
 KEY = "0123456789ab"
-PLACE = traypane.Place(window_width=200, columns=3, beside=(196, "%1"), after=(), is_active=False, is_zoomed=False, star="",
-                       title="", folder="/")
+PLACE = traypane.Place(window_width=200, columns=3, beside=(196, "%1"), before=frozenset({"%1"}),
+                       after=(), is_active=False, is_zoomed=False, star="", title="", folder="/")
 
 
 class Rules(unittest.TestCase):
@@ -529,6 +529,21 @@ class InTmux(unittest.TestCase):
         self.tmux("kill-pane", "-t", new)
         self.tmux("resize-window", "-t", "t", "-x", "241")
         self.wait(lambda: self.columns()[tray] == 52 and self.columns()[self.claude] > 60, "no room")
+
+    def test_a_pane_that_closes_to_its_left_leaves_its_columns_to_claude(self):
+        self.tmux("resize-window", "-t", "t", "-x", "180")
+        tray = self.tray("x")
+        self.wait(lambda: self.columns() == {self.claude: 127, tray: 52}, "not open")
+        # Closed and widened in one go: what tmux 3.8 makes of the close alone, on any version.
+        new = self.split("-h")
+        time.sleep(traypane.ASK_IDLE + 1)  # the Tray has seen it
+        self.tmux("kill-pane", "-t", new, ";", "resize-pane", "-t", tray, "-x", "116")
+        self.wait(lambda: self.columns() == {self.claude: 127, tray: 52}, self.columns())
+        self.tmux("resize-pane", "-t", tray, "-x", "70")  # his to drag, also when he then splits
+        self.wait(lambda: self.columns()[tray] == 70, "not dragged")
+        self.split("-v")
+        time.sleep(traypane.ASK_IDLE + 1)
+        self.assertEqual(self.columns()[tray], 70)
 
     def test_it_settles_in_every_layout(self):
         """Its own width decides nothing about how wide it should be."""
