@@ -10,6 +10,7 @@ end in a real lanes repo (tests/lanes/_fixture.py) for the lane test and failing
 """
 import fcntl
 import importlib.util
+import itertools
 import json
 import os
 import shutil
@@ -259,19 +260,32 @@ class Rules(unittest.TestCase):
         self.forget()
         self.assertBlocks(self.decide("I'm done here; no longer waiting for the review."))
 
-    def test_an_approval_below_tray_items_is_kept(self):
-        for items in (["T7, T9"], ["T7 (log in to the console)"], ["T7", "**T9**: run it"]):
-            for shape in ("**Waiting on you:** {}", "**Waiting on you:**\n\n- {}"):
-                for gap in ("\n", "\n\n"):
-                    text = shape.format(f"{gap}- ".join([*items, "your yes to push"]))
-                    with self.subTest(text=text):
-                        self.assertEqual(sc.hayden_waits(text), [*items, "your yes to push"])
-        # after any other entry a blank line ends the list, as before
-        for text in ("Waiting on you: pick A\n\n- the tests pass",
-                     "Waiting on you:\n- pick A\n\n- the tests pass"):
+    def test_a_list_with_a_tray_item_keeps_every_entry(self):
+        # every order of an item, in each way a reply names one, and two approvals; every gap
+        push, merge = "your yes to push", "approve the merge"
+        for item in ("T7, T9", "**T7**", "T7 (log in to the console)",
+                     "Log in to the console (T7)"):
+            for order in itertools.permutations([item, push, merge]):
+                for head in ("**Waiting on you:** ", "**Waiting on you:**\n- ",
+                             "Waiting on you:\n\n- "):
+                    for gap in ("\n- ", "\n\n- "):
+                        text = head + gap.join(order) + "\n\nThat is all."
+                        with self.subTest(text=text):
+                            want = [x.strip("*") if x is order[0] and head.endswith(" ")
+                                    and "\n" not in head else x for x in order]
+                            self.assertEqual(sc.hayden_waits(text), want)
+
+    def test_an_item_that_wraps_goes_on(self):
+        text = "Waiting on you:\n- T7: log in\n  and copy the key\n- push?"
+        self.assertEqual(sc.hayden_waits(text), ["T7: log in and copy the key", "push?"])
+
+    def test_a_list_without_a_tray_item_ends_as_it_always_did(self):
+        for text, want in (("Waiting on you: pick A\n\n- the tests pass", ["pick A"]),
+                           ("Waiting on you:\n- pick A\n\n- the tests pass", ["pick A"]),
+                           ("Waiting on you:\n- pick A\n  or B\n- push?", ["pick A"]),
+                           ("Waiting on you: T7\n\nAll tests pass.\n- a\n", ["T7"])):
             with self.subTest(text=text):
-                self.assertEqual(sc.hayden_waits(text), ["pick A"])
-        self.assertEqual(sc.hayden_waits("Waiting on you: T7\n\nAll tests pass.\n- a\n"), ["T7"])
+                self.assertEqual(sc.hayden_waits(text), want)
 
     # ---- background work (rule 5) ----
     def test_running_background_work_ends_free(self):

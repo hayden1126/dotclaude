@@ -271,14 +271,35 @@ def ctx_line(sid, transcript) -> str:
         return CTX_ANY
 
 
+def list_items(first: str, lines: list[str], is_loose: bool) -> list[str]:
+    """The items of a list whose heading's own line holds first ("" for none), read from the lines
+    below it up to the first other line. With neither there nor in a bullet, the first plain line
+    with a word in it is the one item, past blank lines and markup. is_loose: blank lines between
+    items don't end the list, and an indented line goes on with the item above it."""
+    items = [first] if first else []
+    for line in lines:
+        if not line.strip() and (is_loose or not items):
+            continue
+        m = WAIT_ITEM.match(line)
+        if m:
+            items.append(m.group(1).strip())
+        elif items:
+            if not (is_loose and line[:1].isspace()):
+                break
+            items[-1] += " " + line.strip()
+        elif re.search(r"[^\W_]", line):  # else markup alone (a code fence, a rule)
+            items.append(line.strip())
+            break
+    return items
+
+
 def hayden_waits(text) -> list[str]:
     """The items of the reply's last Waiting on you (or Waiting on Hayden) list: the text after
-    the heading on its own line, then each bullet after it, up to the first other line. A
-    heading with neither takes the first plain line under it with a word in it as its one
-    item, past blank lines and markup. A blank line doesn't end the list while each item so far
-    opens with a Tray id (lanelib.TRAY_ITEM): an approval listed below it must not be lost. A
-    heading the reply only quotes (in a fence, a
-    blockquote or a code span: lanelib.unquote_heads) is none."""
+    the heading on its own line, then each bullet after it, up to the first other line
+    (list_items). A heading the reply only quotes (in a fence, a blockquote or a code span:
+    lanelib.unquote_heads) is none. A list that names an item of the Tray (skills/tray) is read
+    loosely: an approval stands beside the ids there, and one lost to a blank line would be shown
+    nowhere. Any other list ends at a blank line."""
     # On \n alone, as lanelib.waits_on_hayden splits (splitlines() also breaks on \r, \x85 and
     # the like): lane done's gate and this list must agree on every line.
     heading = wait_heading()
@@ -288,18 +309,9 @@ def hayden_waits(text) -> list[str]:
     if start is None:
         return []
     rest = heading.match(lines[start]).group(2).rstrip().strip(" *_:")  # rstrip: a CRLF's \r
-    items = [rest] if rest else []
-    for line in lines[start + 1:]:
-        if not line.strip() and all(lanes_lib().TRAY_ITEM.match(item) for item in items):
-            continue
-        m = WAIT_ITEM.match(line)
-        if not m:
-            if not items:  # the first plain line with a word under the heading is its one item
-                if not re.search(r"[^\W_]", line):
-                    continue  # markup alone (a code fence, a rule)
-                items.append(line.strip())
-            break
-        items.append(m.group(1).strip())
+    items = list_items(rest, lines[start + 1:], is_loose=True)
+    if not any(lanes_lib().TRAY_ITEM.search(item) for item in items):
+        items = list_items(rest, lines[start + 1:], is_loose=False)
     # A lone surrogate would raise when `lane asks` prints it: make it "?", as stop_ring does.
     return [stop_ring.utf8(item[:ITEM_MAX]) for item in items[:ITEMS_MAX]]
 

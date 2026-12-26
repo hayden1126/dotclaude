@@ -3012,8 +3012,7 @@ HAYDEN_WAIT_HEAD = r"^[\W_]*waiting on (you|hayden)(?![^\W_])"  # no \b: "_you_"
 HAYDEN_WAIT = re.compile(HAYDEN_WAIT_HEAD, re.IGNORECASE | re.MULTILINE)
 # A wait that only names items on the Tray (skills/tray): "T7, T9 and T12".
 TRAY_IDS = re.compile(r"[\W_]*T[0-9]+(?:(?:[\W_]|\band\b)+T[0-9]+)*[\W_]*")
-# One that opens with such an item, whatever it says of it: "T7 (log in to the console)".
-TRAY_ITEM = re.compile(r"[\W_]*T[0-9]+\b")
+TRAY_ITEM = re.compile(r"(?<![^\W_])T[0-9]+(?![^\W_])")  # the id of one, anywhere in a text
 BLOCKQUOTE = re.compile(r"\s{0,3}>")
 
 
