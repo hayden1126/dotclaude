@@ -1019,7 +1019,8 @@ need nothing extra.
     `rm "./${p:?}"` passes: it makes the path relative, though a `..` in it still climbs;
   - is a top-level or home tree, or a glob directly inside one (`/`, `/tmp/*`, `~`, `~/.*`,
     `~/{code,vault}`, `~/.claude`, ...), following the command's own values, `for` loops and
-    `set --`;
+    `set --`. A relative path is read from the folder the shell is in, and a path through a link
+    also counts as where it leads (`rm link` takes only the link);
   - is relative, after a `cd` into an untrusted path or a top-level tree (`cd "$TMPDIR" && rm -rf ./*`).
     An untrusted `cd` holds for the rest of the command, or of its `( ... )`, whatever `cd`
     follows it.

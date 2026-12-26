@@ -27,9 +27,11 @@ class DeleteGuard(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.env = dict(os.environ, XDG_STATE_HOME=self.tmp, HOME="/home/u")
 
-    def fire(self, command, off=True, raw=None):
+    def fire(self, command, off=True, raw=None, cwd=None):
         event = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash",
                  "tool_input": {"command": command, "dangerouslyDisableSandbox": off}}
+        if cwd is not None:
+            event["cwd"] = cwd
         p = subprocess.run(["bash", HOOK], input=raw or json.dumps(event), capture_output=True,
                            text=True, env=self.env, timeout=10)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -42,8 +44,8 @@ class DeleteGuard(unittest.TestCase):
         except FileNotFoundError:
             return ""
 
-    def denied(self, command):
-        out = self.fire(command)
+    def denied(self, command, cwd=None):
+        out = self.fire(command, cwd=cwd)
         return out is not None and out["permissionDecision"] == "deny"
 
     def test_the_tmpdir_slip_is_denied_with_the_reason(self):
@@ -569,6 +571,49 @@ class DeleteGuard(unittest.TestCase):
                         "rm -rf ~/.*", "rm -rf ~/**", "rm -rf /tmp/?*", "nice rm -rf ~/*"):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
+
+    def test_a_relative_path_is_judged_from_the_shells_own_folder(self):
+        for command, cwd in (("rm -rf ./*", "/home/u"), ("rm -rf code", "/home/u"),
+                             ("rm -rf ../code", "/home/u/code"), ("rm -rf .", "/tmp"),
+                             ("cd sub && rm -rf ../*", "/home/u"),
+                             ("(cd /a/b && make); rm -rf ./*", "/home/u"),
+                             ("x=$(rm -rf code)", "/home/u"), ("find . -delete", "/home/u"),
+                             ("for d in code; do rm -rf $d; done", "/home/u")):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertTrue(self.denied(command, cwd))
+                self.assertIn(f"inside {cwd}" if "cd" not in command else "inside /",
+                              self.fire(command, cwd=cwd)["permissionDecisionReason"])
+        for command, cwd in (("rm -rf ./*", "/home/u/code/x"), ("rm -rf build", "/home/u/code/x"),
+                             ("rm -f notes.txt", "/home/u"), ("rm -rf code", "/a/b"),
+                             ("cd /a/b && rm -rf ./*", "/home/u"),
+                             ("find . -name x -delete", "/home/u"),
+                             ("rm -rf ./*", None), ("rm -rf ./*", 5), ("rm -rf ./*", "")):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertFalse(self.denied(command, cwd))
+
+    def test_a_path_through_a_link_is_judged_by_where_it_leads(self):
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(os.path.join(home, "code", "proj", "build"))
+        os.makedirs(os.path.join(self.tmp, "data"))
+        self.env["HOME"] = home
+        link = os.path.join(self.tmp, "l")
+        os.symlink(os.path.join(home, "code"), link)
+        os.symlink(os.path.join(home, "code", "proj"), os.path.join(self.tmp, "p"))
+        os.symlink(os.path.join(self.tmp, "data"), os.path.join(home, "vault"))
+        for command, cwd in ((f"rm -rf {link}/*", None), (f"rm -rf {link}/", None),
+                             (f"rm -rf {link}/proj/../*", None), (f"rm -rf {self.tmp}/p/..", None),
+                             (f"cd {link} && rm -rf ./*", None), ("rm -rf l/*", self.tmp),
+                             ("rm -rf ./*", link), (f"find {link}/ -delete", None),
+                             (f"rm -rf {self.tmp}/data/*", None)):  # a home tree that is a link
+            with self.subTest(command=command, cwd=cwd):
+                self.assertTrue(self.denied(command, cwd))
+        self.assertIn(os.path.join(home, "code"),
+                      self.fire(f"rm -rf {link}/*")["permissionDecisionReason"])
+        # rm on the link itself takes only the link, and a folder below the tree is ordinary.
+        for command in (f"rm {link}", f"rm -rf {link}/proj/build", f"rm -rf {self.tmp}/p/*",
+                        f"rm -rf {self.tmp}/data/x"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
 
     def test_macos_roots_are_catastrophic_only_on_darwin(self):
         # The hook runs the platform it is on, so these call the rule with each platform.
