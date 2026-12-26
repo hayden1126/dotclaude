@@ -76,13 +76,13 @@ reads.
 Accepted limits: a program that a variable or a substitution names (`$W`, `$(which curl)`) passes,
 unless another word of that command is a tool above or a verb in WRITING (`$W deploy`), since asking
 on every variable would ask too often. One that the command sets itself is filled in too, which can
-add an ask and never drops one: with a local address, a local path or a GraphQL query in a variable,
-a call may ask needlessly. Neither are these seen: a tool in neither table whose verb is another
-(`helm upgrade`), a GET that acts (a webhook), an option in an array or in a variable that the
-command doesn't set, a function around curl, a substitution in arithmetic, a script file, an alias,
-a function, a language's own HTTP client, a query that calls a function that writes, a browser tool
-that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't true (the hook
-sees that a reviewer ran, not what it said).
+add an ask and never drops one: with a local address or path, an option or a GraphQL query in a
+variable, a call may ask needlessly. Neither are these seen: a tool in neither table whose verb is
+another (`helm upgrade`), a GET that acts (a webhook), an option in an array or in a variable that
+the command doesn't set, a function around curl, a substitution in arithmetic, a script file, an
+alias, a function, a language's own HTTP client, a query that calls a function that writes, a
+browser tool that submits a form, a spend the plan doesn't declare, and a `## Start` that isn't true
+(the hook sees that a reviewer ran, not what it said).
 
 tests/setup/test_plan_start.py holds the cases.
 """
@@ -615,6 +615,7 @@ NAMES = re.compile(r"(?<![\w-])(?:" + "|".join(sorted(GATED, key=len, reverse=Tr
 FETCHERS = re.compile(r"(?<![\w-])(?:curl|wget)(?![\w-])")
 CMD_MAX = 64 << 10
 DOC_STARTS = 20  # substitutions of one heredoc read on their own
+VALUES_MAX = 5  # values of one variable tried
 NEST_MAX = 4  # shells within shells read; deeper counts as unparsable
 READ_METHODS = {"GET", "HEAD", "OPTIONS"}
 MORE = "%STDIN%"  # the words xargs adds, which can't be read
@@ -994,37 +995,49 @@ def named_words(command):
     return words.union(*map(named_words, bodies))
 
 
+SETTERS = {"export", "local", "readonly", "declare", "typeset"}
+SET = re.compile(r"([A-Za-z_]\w*)\+?=(.*)", re.S)
+# A value that names a place: what decides whether a call stays on this PC.
+PLACE = re.compile(r"[^\s-]\S*[/:@.]|[/.~]|localhost\b")
+
+
 def literals(command):
-    """{variable: the last value} of each one that the command sets in plain sight for the commands
-    after it (`A=1 cmd` sets it for cmd alone). A value in $'...' can't be read."""
-    bw, found = reader(), {}
+    """[{variable: its value}], the nth with the nth value that the command gives each variable in
+    plain sight, or its last one. `A=1 cmd` sets it for cmd alone, which doesn't count, and a
+    value in $'...' can't be read."""
+    bw, values = reader(), {}
     for words in bw.segments(command):
-        rest = itertools.dropwhile(lambda w: w == "export" or w in bw.KEYWORDS, words)
-        if all(pairs := [bw.ASSIGN.match(w) for w in rest]):
-            found.update({m[1]: m[2] for m in pairs if bw.ANSI not in m[2]})
-    return found
+        rest = itertools.dropwhile(
+            lambda w: w in SETTERS or w in bw.KEYWORDS or w.startswith("-"), words)
+        if all(pairs := [SET.fullmatch(w) for w in rest]):
+            for m in pairs:
+                if bw.ANSI not in m[2]:
+                    values.setdefault(m[1], {})[m[2]] = None
+    most = min(VALUES_MAX, max(map(len, values.values()), default=0))
+    return [{k: (list(v) + list(v)[-1:] * most)[n] for k, v in values.items()} for n in range(most)]
 
 
 BARE = re.compile(r"(?<=\s)\$(?:\w+|\{\w+\})(?=[\s;&|)]|$)")  # a variable as an unquoted word
 
 
-def filled(name, args, known, bare=()):
-    """(name, args) with the known variables filled in. A value is one word, but for one that names
-    the program (`SSH="ssh me@host"; $SSH ls`) or is in bare: its words, as bash splits them."""
-    def fill(word):
-        for _ in range(4):  # one value may hold another
-            word = re.sub(r"\$(?:\{(\w+)\}|(\w+))",
-                          lambda m: known.get(m[1] or m[2], m[0]), word)
-        return word
-    first, *more = (fill(name).split() if "$" in name else []) or [name]
+def readings(name, args, known, bare):
+    """Each (name, args) that a call may stand for with the variables in known filled in. The words
+    of a value that names the program are split, as bash splits them: `SSH="ssh me@host"; $SSH ls`.
+    In the first reading a value that names a place stays unread, as the plain call has it: the
+    command may not be sure to set it. A value is one word, and its words where bare, which is
+    what BARE finds in the command, has the variable."""
+    def fill(word, values):
+        return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: values.get(m[1] or m[2], m[0]), word)
+    first, *more = (fill(name, known).split() if "$" in name else []) or [name]
     if more or first != name:
         first = os.path.basename(first)
-    for a in args:
-        more += fill(a).split() if a in bare else [fill(a)]
-    return first, more
+    others = {k: v for k, v in known.items() if not PLACE.match(v)}
+    for values, split in ((others, bare), (known, ()), (known, bare)):
+        yield first, more + [w for a in args for w in (
+            fill(a, values).split() if a in split else [fill(a, values)])]
 
 
-SUBSTITUTION = re.compile(r"(?<!\\)(?:\$\(|`(?:[^`\\]|\\.)*`)", re.S)
+SUBSTITUTION = re.compile(r"(?<!\\)(?:\$\(|`((?:[^`\\]|\\.)*)`)", re.S)
 DOCKER_SET = re.compile(r"""(?<![\w-])(?<!-e\ )(?<!-e\ ["'])(?<!--env[ =])(?<!--env[ =]["'])
     (DOCKER_HOST|DOCKER_CONTEXT)=
     (?:"([^"]*)"|'([^']*)'|([^\s;'"&|)]*))""", re.X)
@@ -1045,7 +1058,7 @@ def script_writes(command, outside, cwd, depth=0):
             raise ValueError("too long or too deep to read")
         heads = og.HEADS | named_words(command) | GATED | {"env -S"}
         found = bw.calls(command, heads, cwd)
-        known = literals(command) if "=" in command and "$" in command else {}
+        known = literals(command) if "=" in command and "$" in command else []
         fed, docs, inner = [], [], []
         bw.prepass(command, [], docs)
         if any(name in bw.SHELLS and bw.reads_stdin(args)
@@ -1055,9 +1068,10 @@ def script_writes(command, outside, cwd, depth=0):
         elif docs and re.search(r"<<-?\s*[\w.]", command):  # the shell fills in this text's $(...)
             for text in docs:
                 # An apostrophe or a # hides what follows it, so each $( and `...` is read alone.
-                starts = [m.start() for m in SUBSTITUTION.finditer(text)] \
-                    if re.search("['#]", text) else []
-                for start in (0, *starts[:DOC_STARTS]):
+                alone = list(SUBSTITUTION.finditer(text)) if re.search("['#]", text) else []
+                inner += [m[1] for m in alone if m[1]]
+                starts = [m.start() for m in alone if not m[1]][:DOC_STARTS]
+                for start in (0, *starts):
                     with contextlib.suppress(ValueError):
                         bw.prepass(text[start:], inner)
             fed += dict.fromkeys(inner)
@@ -1071,8 +1085,8 @@ def script_writes(command, outside, cwd, depth=0):
         """A variable's value adds a reading and never replaces the plain one, in which a variable
         may lead anywhere: whether the command always sets it first can't be told for sure."""
         ways = [(name, args)]
-        if known:
-            ways += filled(name, args, known), filled(name, args, known, bare)
+        for values in known:
+            ways += readings(name, args, values, bare)
         found = (call_writes(*way, outside, cwd, depth)
                  for n, way in enumerate(ways) if way not in ways[:n])
         return next(filter(None, found), None)

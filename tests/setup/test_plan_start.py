@@ -879,10 +879,21 @@ F="dist/ me@host:/srv/"; rsync -a $F
 O="-j8 --no-print-directory"; make $O deploy
 A="-d a=1 https://x.example"; curl $A
 A="cdk deploy"; npx $A
+C="/usr/bin/kubectl delete pod p"; ionice -c3 taskset 1 $C
 C="ssh me@host rm x"; echo Running: $C; bash -c "$C"
 S="ssh me@host"; for f in $($S ls /srv); do $S rm "/srv/$f"; done
 S="ssh me@host"; echo "waiting for $S"; $S rm x
 if x; then S="ssh me@host"; fi; $S rm x
+S=ls; S="ssh me@host"; $S rm x
+S="ssh me@host"; $S rm x; S=ls; $S
+f() { local S="ssh me@host"; $S rm x; }; f
+declare -r S="ssh me@host"; $S rm x
+R="rsync -a"; H=me@prod:/srv; [ -n "$L" ] && H=/tmp/srv; $R dist/ "$H"
+S=ssh; [ -n "$H" ] || H=localhost; $S "$H" rm x
+C="/usr/bin/curl -d a=1"; B=http://localhost; $C "$B/x"
+A="-d a=1"; B=http://localhost; curl $A "$B/x"
+B=http://localhost; C="curl -d a=1 $B/x"; bash -c "$C"
+A="-s"; A+=" -X POST"; curl $A https://x.example
 [ -n "$DRY_RUN" ] && RUN=echo; $RUN kubectl apply -f k8s/
 [ -n "$B" ] || B=http://localhost:3000; curl -d a=1 "$B/x"
 B=http://localhost:3000; curl -d a=1 "$B/x"
@@ -905,6 +916,7 @@ x=$($W deploy)
 curl -d a=1 'https://x.example""".splitlines() + [
     "cat > n.md <<EOF\n$(ssh host rm x)\nEOF", "cat > n.md <<EOF\nIt's: $(ssh host rm x)\nEOF", "cat <<EOF | tee f | sh\nssh host rm x\nEOF",
     "cat > n.md <<EOF\n# Restart with `ssh host rm x`\nEOF",
+    "cat > n.md <<EOF\n" + "`date` " * 20 + "it's $(ssh host rm x)\nEOF",
     "cat > n.md <<EOF\n# Log $(ssh host rm x)\nEOF",
     "cat > n.md <<EOF\nThe log:\n$(date), it's $(ssh host rm x)\nEOF",
     "bash <<'EOF'\nssh host rm x\nEOF", "dash <<'EOF'\nssh host rm x\nEOF"]
@@ -944,6 +956,8 @@ K='kubectl delete' ./x; $K pod
 P='Check that curl -d a=1 https://x.example works'; claude -p "$P"
 docker run -e DOCKER_HOST=tcp://dind:2375 o/i
 docker run --env DOCKER_HOST=tcp://dind:2375 o/i
+A="-s -o f"; curl $A https://x.example
+P=apps/web; T="npx vitest"; $T run "$P"
 docker run -e "DOCKER_HOST=tcp://dind:2375" o/i
 docker run --env='DOCKER_HOST=tcp://dind:2375' o/i
 DOCKER_HOST='' docker compose up -d
