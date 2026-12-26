@@ -1027,7 +1027,7 @@ need nothing extra.
   Ordinary cleanup passes: a narrower glob (`rm -rf /tmp/pytest-*`), `"${dir:?}"/*`, and a
   `find` that filters before it deletes (`find ~/code -name __pycache__ -exec rm -rf {} +`),
   unless it starts from a relative path after an untrusted `cd`. The filter has to be on the same
-  side of an `-o` or `,` as the delete.
+  side of an `-o` or `,` as the delete, and not negated (`! -name x` can take nearly everything).
 
   Replayed over three months of transcripts (42,254 sandbox-off calls, 1,629 with a delete), it
   denies 51, none of them the cleanup of a plain `d=$(mktemp -d)`. Normal `rm` never asks. Not covered:

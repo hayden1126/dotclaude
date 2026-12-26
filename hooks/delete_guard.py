@@ -42,7 +42,8 @@ A find with a filter (one of FIND_FILTERS: -name, -path, -mtime, ...) before eac
 is held only to the untrusted rules, the cd's included: `find ~/code -name __pycache__ -exec rm
 -rf {} +` is ordinary cleanup. A filter after the action comes too late, and one on the other
 side of an `-o` or a `,` narrows nothing (`find ~/code -name keep -prune -o -delete`). A negated
-filter counts like any other.
+filter (`! -name x`, `-not`, bfs's `-exclude`) doesn't count, since it can take nearly everything,
+and neither does a negated group or a filter negated twice. A plain filter beside one still does.
 
 A delete inside a $(...) or `...` is judged too, by the variables and the cwd in force before the
 simple command that holds it; what the body sets ends with it. After a ( ... ), a delete has to
@@ -113,6 +114,7 @@ ARRAY = re.compile(r"([A-Za-z_]\w*)\+?=")  # `a=(...)`, which the split ends at 
 VAR = re.compile(r"\$(?:\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*)|([0-9@*#?!-]))")
 FIND_FILTERS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex",
                 "-iregex", "-newer", "-mtime", "-mmin", "-user", "-size", "-empty"}
+FIND_NOTS = {"!", "-not", "-exclude"}  # -exclude: bfs's, which takes all that doesn't match
 FIND_EXECS = {"-exec", "-execdir", "-ok", "-okdir"}
 MAX_CANDIDATES = 64
 
@@ -582,26 +584,29 @@ def deletes_at(find_args, k):
 def all_filtered(find_args):
     """Whether find reaches every deleting action only through a filter. An `-o` or a `,` starts a
     branch that the tests before it don't narrow, and a group narrows what follows it when each
-    of its branches holds a filter."""
-    outer, every, branch, words = [], True, False, False  # every: each earlier branch had one
+    of its branches holds a filter. A negated filter or group narrows nothing."""
+    # every: each earlier branch had a filter. negated: a `!` is waiting for its test or group.
+    outer, every, branch, words, negated = [], True, False, False, False
     for k, a in enumerate(find_args):
-        if deletes_at(find_args, k) and not (branch or any(b for _, b in outer)):
+        if deletes_at(find_args, k) and not (branch or any(b for _, b, _ in outer)):
             return False
         if words:  # of an -exec, up to its `;` or `{} +`
             words = a != bash_words.END and find_args[k - 1:k + 1] != ["{}", "+"]
         elif a in FIND_EXECS:
             words = True
         elif a in FIND_FILTERS:
-            branch = True
+            branch = branch or not negated
         elif a in ("-o", "-or", ","):
             every, branch = every and branch, False
         elif a == bash_words.OPEN:
-            outer.append((every, branch))
+            outer.append((every, branch, negated))
             every, branch = True, False
         elif a == bash_words.CLOSE and outer:
             group = every and branch
-            every, branch = outer.pop()
-            branch = branch or group
+            every, branch, inverted = outer.pop()
+            branch = branch or group and not inverted
+        # GNU find's -daystart is no test: a `!` before it negates what follows.
+        negated = a in FIND_NOTS or negated and a == "-daystart"
     return True
 
 

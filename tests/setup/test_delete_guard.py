@@ -405,7 +405,43 @@ class DeleteGuard(unittest.TestCase):
                         "find ~/code -type f -o \\( -name x \\) -delete",
                         "find ~/code -type f -exec grep -o y {} + -name x -delete",
                         "find ~/code -name x -exec cp {} y \\; -exec rm {} \\;",
-                        "find ~/code ! -name x -delete", "find /a/b -name x -o -delete"):
+                        "find /a/b -name x -o -delete"):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command))
+
+    def test_a_negated_find_filter_is_no_filter(self):
+        for command in ("find ~/code ! -name x -delete", "find ~/code -not -name x -delete",
+                        "find ~/code \\! -name x -exec rm -rf {} +",
+                        "find ~/code ! ! -name x -delete", "find ~/code -not ! -name x -delete",
+                        "find ~/code ! \\( -name x \\) -delete",
+                        "find ~/code -not '(' -type f -name x ')' -delete",
+                        "find ~/code ! \\( ! -name x \\) -delete",
+                        "find ~/code ! \\( \\( -name x \\) \\) -delete",
+                        "find ~/code \\( ! \\( -name x \\) \\) -delete",
+                        "find ~/code \\( -type f ! -name x \\) -delete",
+                        "find ~/code ! \\( ! -name x -delete \\)",
+                        "find ~/code -name y -o ! -name x -delete",
+                        "find ~/code \\( -name y -o ! -name x \\) -delete",
+                        # GNU find hands the ! on to the test after -daystart.
+                        "find ~/code ! -daystart -mtime +7 -delete",
+                        "find ~/code ! -daystart \\( -name x \\) -delete",
+                        # bfs's -exclude skips what matches and takes the rest.
+                        "find ~/code -exclude -name x -delete",
+                        "cd ~ && find code ! -name x -delete"):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command))
+        for command in ("find ~/code -name y ! -name x -delete",
+                        "find ~/code ! -name x -name y -delete",
+                        "find ~/code ! \\( -name x \\) -name y -delete",
+                        "find ~/code -name y ! \\( -name x \\) -exec rm -rf {} +",
+                        "find ~/code ! -type d -name y -delete",
+                        "find ~/code ! \\( -type d \\) \\( -name y \\) -delete",
+                        "find ~/code ! \\( -name x -delete \\)",
+                        "find ~/code -name y ! \\( -type f -delete \\)",
+                        "find ~/code ! -name x -o -name y -delete",
+                        "find ~/code -daystart -mtime +7 -delete",
+                        "find ~/code ! -exec grep -q x {} \\; -name y -delete",
+                        "find /a/b ! -name x -delete"):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
 
