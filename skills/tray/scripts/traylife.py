@@ -200,19 +200,26 @@ class Program:
             traystore.opened(self.d, self.at.key, item, rev)
         self.stamp = None
 
-    def do_draft(self, item: int, text: str, act: str = "") -> None:
-        """What he typed so far, and what for (trayview.slot). Until the store has it, the view does."""
+    def do_draft(self, item: int, text: str, act: str = "") -> bool:
+        """What he typed so far, and what for (trayview.slot). Until the store has it, the view does. Returns
+        whether it is a text that may be kept."""
         at = trayview.slot(item, act)
         try:
-            traystore.keep_draft(self.d, item, text, act)
+            traystore.keep_draft(self.d, item, text, act, self.view.seen_at.get(at, 0))
         except traystore.Refused as e:
-            self.view.drafts[at], self.view.at = "", 0
+            self.view.drafts[at] = ""
+            self.view.missed.discard(at)
+            if at == trayview.slot(self.view.typing_on(), self.view.doing):
+                self.view.at = 0
             self.view.said(item, f"Not taken: {e}")
+            self.stamp = None
+            return False
         except sqlite3.Error:
             self.view.missed.add(at)
         else:
             self.view.missed.discard(at)
         self.stamp = None
+        return True
 
     def do_copy(self, number: int, block: int | None = None) -> None:
         """What an item gives him to paste: its text, or else its file, or else the file's path. block:

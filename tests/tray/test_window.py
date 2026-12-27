@@ -169,6 +169,85 @@ class TheGuide(OnAStore):
         self.does(Text(" plan?", True), "enter")
         self.assertEqual(self.d.execute("select data from event where what='question'").fetchone()[0], "Which plan?")
 
+    def test_enter_on_words_begun_with_a_click_goes_back_to_claude(self):
+        pane, draw = self.pane(); self.program.view = pane
+        left = []; self.program.do_leave = lambda: left.append(1)
+        draw()
+        x, y = next((a, y) for y, r in enumerate(pane.hits) for a, _, t in r if t == ("say", "question", self.steps[0]))
+        for e in (Mouse("press", x, y), Text("why", True), Key("enter"), Text("d")):
+            self.clock.now += 1; self.program.on(e); draw()
+        self.assertEqual((left, self.states()[0]), ([1], "."))
+
+    def test_a_double_click_loses_no_words_while_a_locked_store_takes_its_time(self):
+        now = [100.0]
+        def locked(*_):
+            now[0] += traystore.BUSY
+            raise traystore.sqlite3.OperationalError("locked")
+        self.does("a")
+        self.program.warned = self.program.closed_by = None
+        with mock.patch.object(traystore, "keep_draft", locked), \
+                mock.patch.object(traypopup.time, "monotonic", lambda: now[0]):
+            self.program.on(Text("why", True))
+            for _ in range(3):
+                traypopup.Window.do_shut(self.program, "ctrl-c")
+        self.assertIsNone(self.program.closed_by)
+
+    def test_what_waits_beside_his_words_outlives_the_question(self):
+        self.op("edit", id=self.steps[5], rev=1, body={}); self.look()
+        self.does(*["down"] * 3, "a", Text("Which ", True), "esc", "d", Text("dom", True))
+        self.op("edit", id=self.steps[3], rev=1, body={"text": "Click"})
+        self.does("x")
+        self.assertIn("Which", self.text)
+
+    def test_words_the_store_missed_outlive_the_question(self):
+        self.op("edit", id=self.steps[5], rev=1, body={}); self.look()
+        self.does(*["down"] * 3, "d")
+        with mock.patch.object(traystore, "keep_draft", side_effect=traystore.sqlite3.OperationalError("locked")):
+            self.program.on(Text("dom_1", True))
+        self.op("edit", id=self.steps[3], rev=1, body={"text": "Click"})
+        self.program.stamp = None; self.program.read_store(False)
+        self.view.draw(self.program.board, trayback.Picture(150, 44, [], []), 150, 44)
+        self.look()
+        self.assertIn("dom_1", self.text)
+
+    def test_a_key_that_the_store_missed_is_refused_before_it_closes(self):
+        self.does(*["down"] * 3, "d")
+        with mock.patch.object(traystore, "keep_draft", side_effect=traystore.sqlite3.OperationalError("locked")):
+            self.program.on(Text("sk-" + "ant-" + "a1" * 20, True))
+        self.program.warned = self.program.closed_by = None
+        traypopup.Window.do_shut(self.program, "esc")
+        self.assertIn("never go on the Tray", self.view.message)
+        self.assertIsNone(self.program.closed_by)
+        traypopup.Window.do_shut(self.program, "esc")
+        self.assertEqual(self.program.closed_by, "esc")
+
+    def test_a_store_that_was_never_read_is_said(self):
+        p = self.program
+        p.board, p.resumes, p.picture, p.warned = None, (0,), None, None
+        p.view.trouble = "The Tray's store doesn't answer (it is damaged)"
+        p.screen.size.return_value = (150, 44)
+        traypopup.Window.draw(p)
+        rows = p.screen.draw.call_args[0][0]
+        self.assertEqual(len(rows), 44)
+        self.assertIn("it is damaged", "".join(map(plain, rows)))
+        self.assertEqual(self.view.guide, self.guide)  # there once it can be read
+
+    def test_x_removes_a_guide_whose_step_is_below_the_edge(self):
+        for n in range(8):
+            self.op("add", kind="step", title=f"Loose {n}", waits=True)
+        pane = traywindow.View(traylife.Settings())
+        pane.clock = self.clock
+        draw = lambda: pane.rows(traystore.board(self.d, self.at), 52, 20)
+        draw()
+        for _ in range(9):
+            self.clock.now += 1
+            pane.on(Key("down"))
+            draw()
+        self.assertEqual(pane.selected, ("open", self.guide))
+        self.assertIn("x remove", "".join(map(plain, draw())))
+        self.clock.now += 1
+        self.assertEqual(pane.on(Text("x")), [("item", "remove", self.guide, 1)])
+
     def test_a_key_never_reaches_the_store(self):
         self.does(*["down"] * 3)
         for step in self.steps[1:2]:
@@ -768,7 +847,8 @@ class ItsLife(unittest.TestCase):
 
     def test_it_keeps_words_the_store_does_not_take(self):
         window = self.program(traypopup.Window)
-        window.closed_by, window.warned = None, float("-inf")
+        window.closed_by = window.warned = window.board = window.picture = None
+        window.screen.size.return_value = (150, 44)
         window.do_draft, window.view.unsaved = mock.Mock(), lambda: [(4, "why", "")]
         now = [100.0]
         with mock.patch.object(traypopup.time, "monotonic", lambda: now[0]):
@@ -776,10 +856,24 @@ class ItsLife(unittest.TestCase):
                 window.do_shut("esc")
                 self.assertIsNone(window.closed_by)
                 self.assertIn("aren't saved", window.view.say.call_args[0][0])
+                now[0] += 2  # a look at a locked store, before he can see any of that
+                window.draw()
                 now[0] += 0.5
             now[0] += 1
             window.do_shut("esc")
         self.assertEqual(window.closed_by, "esc")
+
+    def test_the_window_waits_for_words_the_store_does_not_take(self):
+        pane = self.program(traypane.Pane)
+        pane.do_draft, pane.open_window, missed = mock.Mock(), mock.Mock(), [(4, "why", "")]
+        pane.view.unsaved = lambda: missed
+        pane.do_window(None)
+        pane.do_draft.assert_called_once_with(4, "why", "")
+        pane.open_window.assert_not_called()
+        self.assertIn("aren't saved", pane.view.say.call_args[0][0])
+        pane.do_draft.side_effect = lambda *_: missed.clear()
+        pane.do_window(None)
+        pane.open_window.assert_called_once()
 
     def test_a_tray_that_says_nothing_for_a_while_is_still_there(self):
         window = self.program(traypopup.Window)

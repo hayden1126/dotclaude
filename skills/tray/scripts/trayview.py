@@ -118,6 +118,7 @@ class View:
         self.cut: int | None = None  # the item he was typing on when the field went away under him
         self.at = self.rev = 0  # where in his text, and the item's rev as he began
         self.missed: set = set()  # the slots whose words the store couldn't take
+        self.seen_at: dict = {}  # slot -> the item's rev as he last saw his words there with the store's
         self.acted = float("-inf")  # when a letter last came, or the store's answer to one
         self.letter_was = ""  # which one
         self.was_key = False  # whether it counted as a key
@@ -794,7 +795,7 @@ class View:
         if not target or target[0] in PLACES:
             return []
         acts = self.act(target)
-        self.is_clicked = target[0] == "type"
+        self.is_clicked = target[0] in ("type", "say")
         # Whatever he types next is for Claude, unless he is about to go on here.
         is_here = target[0] in ("open", "type", "checked", "closed", "lane", "step", "say", "fold", "window")
         return acts if is_here else [*acts, ("leave",)]
@@ -896,6 +897,8 @@ class View:
         act = self.doing if act is None else act
         self.reveal = ("typing", item)
         self.drafts[slot(item, act)] = text
+        if known := self.item(item):
+            self.seen_at.setdefault(slot(item, act), known["rev"])
         return [("draft", item, text, *((act,) if act else ()))]
 
     # ---- the field
@@ -914,9 +917,8 @@ class View:
         there = {slot(i["id"], act): text for i in self.all_items(board) for act, text in (
             ("", i["draft"]), *((act, i.get("asides", {}).get(act, "")) for act in trayguide.SAYS))}
         item = self.item(self.typing_on()) if self.typing_on() is not None else None
-        if item and item.get("parent") and not self.doing and "ask" not in item["body"]:
-            self.doing = "question"  # the store has made his words one, so that he still sees them
-            self.drafts[slot(item["id"], "question")] = self.drafts.pop(item["id"], "")
+        if item and item.get("parent") and "ask" not in item["body"]:
+            self.join_words(item, there[slot(item["id"], "question")])
         kept, number = {}, None if self.typing_on() is None else slot(self.typing_on(), self.doing)
         for n, text in self.drafts.items():
             if n not in there:
@@ -926,9 +928,12 @@ class View:
                 kept[n] = text
             elif n == number:
                 kept[n] = there[n]
-                if there[n] != text:  # he went on with it in a different Tray
-                    self.at = len(there[n])
+                if there[n] != text and not ("apart" in item and there[n].startswith(text)):
+                    self.at = len(there[n])  # he went on with it in a different Tray
         self.drafts, self.missed = kept, self.missed & kept.keys()
+        now = {i["id"]: i["rev"] for i in self.all_items(board)}
+        self.seen_at = {n: self.seen_at.get(n, 0) if n in self.missed else now.get(n[0] if type(n) is tuple else n, 0)
+                        for n in kept}
         if self.field is None:
             return
         item = self.item(self.field)
@@ -937,6 +942,24 @@ class View:
             self.said(self.field, "it is gone" if item is None else "it was closed while you wrote."
                       + (" Your words are kept with it, not sent." if self.draft(item, self.doing) else ""))
             self.cut_off()
+
+    def join_words(self, item: dict, stored: str) -> None:
+        """The step he is typing on asks for no value any more, so the store shows his value as a part of his
+        question. Here the same is done with what the store couldn't take, which it doesn't know."""
+        value, question = item["id"], slot(item["id"], "question")
+        was, typed = item.get("apart", (stored, ""))
+        if not self.doing:
+            self.doing, text = "question", self.drafts.pop(value, "")
+            if value in self.missed:
+                before = self.drafts[question] if question in self.missed else was
+                self.at += len(before) + 1 if before else 0
+                self.missed = self.missed - {value} | {question}
+                text = " ".join(filter(None, (before, text)))
+        elif question in self.missed and typed and self.seen_at.get(question) != item["rev"]:
+            text = " ".join(filter(None, (self.drafts[question], typed)))
+        else:
+            return
+        self.drafts[question], self.seen_at[question] = text, item["rev"]
 
     def field_key(self, name: str) -> list[tuple]:
         number = self.typing_on()
@@ -1046,7 +1069,7 @@ class View:
         elif step and self.clock() - self.moved.get(step["parent"], float("-inf")) < STILL:
             if text[0] == "a":  # he meant the step that was there, and so do the words he goes on with
                 self.talk()
-        elif step and not self.in_sight(step):  # its guide's row is selected, and that ends at the edge
+        elif step and not self.in_sight(step) and text != "x":  # its guide's row is selected, which ends at the edge
             self.reveal = "at", step["id"]
             if text[0] == "a":
                 self.talk()

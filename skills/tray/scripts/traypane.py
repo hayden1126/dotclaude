@@ -327,6 +327,12 @@ class Pane(Program):
 
     # ---- the big window
     def do_window(self, guide: int | None) -> None:
+        """Not while the store doesn't have his last words: he would go on without them there, and this Tray would
+        save them over what he writes."""
+        for words in self.view.unsaved():
+            self.do_draft(*words)
+        if self.view.unsaved():
+            return self.view.say("The store doesn't answer, so your last words aren't saved. Open the window once they are.")
         self.open_window(Layers(guide is None, guide or 0, self.view.steps.get(guide, 0)))
 
     def open_window(self, layers: Layers, client: str = "") -> None:

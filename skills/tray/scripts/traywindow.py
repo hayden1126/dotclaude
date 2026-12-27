@@ -1,7 +1,7 @@
 """The big window: the whole Tray, or one guide, in the middle of the tab. It is a tmux popup as big as the
 tab, with the dimmed tab drawn behind it (trayback.py), so that a click beside it can close it."""
 import trayguide
-from traydraw import DIM, PURPLE, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix
+from traydraw import DIM, PURPLE, RED, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix
 from trayterm import Key, Text, width
 from trayview import SMALL, STILL, Box, View, needs_him
 
@@ -135,15 +135,19 @@ class WindowView(View):
         return super().step_letter(text, step)
 
     # ---- the frame
-    def draw(self, board: dict, picture, columns: int, lines: int) -> list[str]:
+    def draw(self, board: dict | None, picture, columns: int, lines: int) -> list[str]:
         return self.drawn(board, lambda: self.layer(board, picture, columns, lines))
 
-    def layer(self, board: dict, picture, columns: int, lines: int) -> list[str]:
+    def layer(self, board: dict | None, picture, columns: int, lines: int) -> list[str]:
         self.is_hidden = columns < SMALL
         if self.is_hidden:  # no room for a window, and a click anywhere closes it
             self.hide()
             self.hits, self.areas = [[(0, columns, ("shut",))] for _ in range(lines)], []
             return [picture.cut(y, 0, columns) for y in range(lines)]
+        if not board:  # the store couldn't be read yet, and the news says why
+            size = self.width_in(columns, WIDEST)
+            return self.framed(picture, columns, lines, size, "Tray", RED, [], self.news(size - 6, lines - 4), "Esc close",
+                               picture.bar_rows + 1)
         if guide := self.shown_guide():
             return self.guide_window(guide, picture, columns, lines)
         if self.guide:

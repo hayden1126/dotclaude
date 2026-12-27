@@ -5,6 +5,7 @@ The focus is on the Tray's pane for as long as it is open. A popup hears every k
 presses a moment too late goes to the pane under it, and in Claude's three quick Ctrl-C quit it. So the
 window gives the focus to Claude only when he closes it by other means than Ctrl-C, as its last act."""
 import contextlib
+import math
 import time
 
 import trayback
@@ -58,7 +59,8 @@ class Window(Program):
         self.picture: trayback.Picture | None = None
         self.read_at = self.pictured = float("-inf")
         self.closed_by: str | None = None  # what he closed it with: "ctrl-c", or anything else
-        self.warned = float("-inf")  # when it last said that closing would lose words
+        # When what it last said of words that closing would lose came on the screen: math.inf until it does
+        self.warned: float | None = None
 
     def look_now(self) -> str | None:
         if self.closed_by:
@@ -70,7 +72,7 @@ class Window(Program):
         if is_due:
             self.read_at = traystore.now()
         if not self.view.unsaved():
-            self.warned = float("-inf")
+            self.warned = None
         if self.is_tray_gone():
             return "its Tray is gone"
         self.look_at_files(time.monotonic())
@@ -111,22 +113,24 @@ class Window(Program):
 
     def draw(self) -> None:
         size = self.screen.size()
-        if self.board:
-            if self.resumes[0]:
-                self.view.board = self.board
-                self.view.resume(*self.resumes)
-                self.resumes = (0,)
-            self.screen.draw(self.view.draw(self.board, self.picture or trayback.Picture(*size, [], []), *size))
+        if self.board and self.resumes[0]:
+            self.view.board = self.board
+            self.view.resume(*self.resumes)
+            self.resumes = (0,)
+        self.screen.draw(self.view.draw(self.board, self.picture or trayback.Picture(*size, [], []), *size))
+        if self.warned == math.inf:
+            self.warned = time.monotonic()
 
     def do_shut(self, by: str) -> None:
         """Closing it a second time loses what the store didn't take, but not before he can have read that: a
-        double click, or Ctrl-C pressed three times, only says it again."""
-        for words in self.view.unsaved():
-            self.do_draft(*words)
-        if self.view.unsaved():
-            before, self.warned = self.warned, time.monotonic()
-            if self.warned - before < READING or before == float("-inf"):
-                return self.view.say("The store doesn't answer, so your last words aren't saved. Close again to lose them.")
+        double click, or Ctrl-C pressed three times, only says it again. A locked store takes its time to say
+        no, so what counts is when he closed it. Words that may not be kept are said first too."""
+        start = time.monotonic()
+        if not all([self.do_draft(*words) for words in self.view.unsaved()]):
+            return
+        if self.view.unsaved() and (self.warned is None or start - self.warned < READING):
+            self.warned = math.inf
+            return self.view.say("The store doesn't answer, so your last words aren't saved. Close again to lose them.")
         self.closed_by = by
 
     def give_focus(self) -> None:
