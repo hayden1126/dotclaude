@@ -52,7 +52,7 @@ BREAKAGES = {
     "a pasted key takes the words before it": ("trayview.py", "traysteps.SECRET.search(new):", "False:"),
     "a late key takes the words beside it": ("traystore.py", "where item=? and act=?\", (item, act))", "where item=?\", (item,))"),
     "a value begun on a step that asks for none any more is hidden": (
-        "trayguide.py", "out += view.unsent_rows(step, columns, indent, [\"\"])", "pass"),
+        "trayguide.py", "out += [line._replace(target=None) for line in view.unsent_rows(step, columns, indent, [\"\"])]", "pass"),
     "a text begun as one thing is kept as another": (
         "traylife.py", "traystore.keep_draft(self.d, item, text, act)", "traystore.keep_draft(self.d, item, text, act and \"question\")"),
     "the window opens again at a different text": (
