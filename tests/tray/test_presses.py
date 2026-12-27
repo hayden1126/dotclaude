@@ -42,7 +42,14 @@ BREAKAGES = {
     "a letter in a field is lost": ("trayview.py", "        text = text[:self.at] + new + text[self.at:]",
                                     "        text = text[:self.at] + new.replace('e', '') + text[self.at:]"),
     "a letter acts on a step below the edge": ("trayview.py", "elif step and not self.in_sight(step) and text != \"x\":", "elif False:"),
-    "words the store couldn't take are forgotten": ("trayview.py", "elif n in self.missed or not is_news:", "elif not is_news:"),
+    "words the store couldn't take go with their guide": ("trayview.py", "        self.drafts = kept\n",
+        "        self.drafts = kept\n        self.missed = {n: text for n, text in self.missed.items() if n in there}\n"),
+    "words the store couldn't take are forgotten once sent for something else": (
+        "trayview.py", "            self.missed.pop(at, None)\n", "            self.missed.clear()\n"),
+    "Esc empties the field": ("trayview.py", "                self.field = self.cut = None\n            case \"backspace\"",
+        "                self.drafts[slot(number, self.doing)] = \"\"\n                acts = self.keep(number, \"\")\n"
+        "                self.field = self.cut = None\n                return acts\n            case \"backspace\""),
+    "a pasted key takes the words before it": ("trayview.py", "traysteps.SECRET.search(new):", "False:"),
     "a late key takes the words beside it": ("traystore.py", "where item=? and act=?\", (item, act))", "where item=?\", (item,))"),
     "a value begun on a step that asks for none any more is hidden": (
         "trayguide.py", "out += view.unsent_rows(step, columns, indent, [\"\"])", "pass"),

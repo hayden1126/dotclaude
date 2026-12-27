@@ -36,6 +36,7 @@ import traywindow  # noqa: E402
 from trayterm import Key, Mouse, Text  # noqa: E402
 
 KEY = "a" * 12
+TOKEN = "sk-" + "ant-" + "a1" * 20  # what never may be kept as a value
 STEPS = 60  # events of a story
 NAMES = ("up", "down", "tab", "back tab", "enter", "esc", "ctrl-c", "ctrl-d", "ctrl-f", "left", "right", "home", "end",
          "backspace", "delete", "page up", "page down", "blur", "focus")
@@ -81,8 +82,15 @@ class Story:
             setattr(self.program, f"do_{name}", lambda *_: None)
         self.program.do_leave = lambda: setattr(self, "has_left", True)
         take = self.program.do_item
-        self.program.do_item = lambda do, item, rev, text=None: (
-            self.acts.append((do, item, text)), take(do, item, rev, text))
+
+        def do_item(do, item, rev, text=None):
+            last = "select max(seq) from event where actor='Hayden'"
+            self.acts.append((do, item, text))
+            was = self.d.execute(last).fetchone()
+            take(do, item, rev, text)
+            if do in SENT and self.d.execute(last).fetchone() != was:  # the store has it
+                self.but.add((item, do if do in traystore.ASIDES else ""))
+        self.program.do_item = do_item
         tick = self.program.do_part
         self.program.do_part = lambda item, rev, text, is_on: (
             self.acts.append(("part", item, text)), tick(item, rev, text, is_on))
@@ -134,7 +142,14 @@ class Story:
             here = {step for step, _ in self.shown.values()}
             row = self.random.choice([r for r in near if r["id"] in here] or near) if self.random.random() < .5 \
                 else self.random.choice(near)
+        if self.random.random() < .2 and (news := self.op(action="turn").get("pending")):  # it hears of what he did
+            self.op(action="confirm", seqs=news["seqs"])
+            return self.op(action="finished", seqs=news["seqs"])
         body = self.body()
+        missed = [n[0] if type(n) is tuple else n for n in getattr(getattr(self, "view", None), "missed", ())]
+        if missed and self.random.random() < .3 and (lost := next((r for r in rows if r["id"] == missed[0]), None)):
+            lost = next((r for r in rows if r["id"] == lost["parent"]), lost)  # his words are nowhere but in the Tray
+            return self.op(action="withdraw", id=lost["id"], rev=lost["rev"], reason="done")
         if (writing := self.view.field if hasattr(self, "view") else None) and self.random.random() < (
                 .8 if self.has_two(writing) or self.view.missed else .3):
             row, body = next((r for r in rows if r["id"] == writing), row), {"text": "It asks for nothing."}
@@ -174,7 +189,7 @@ class Story:
             return [Mouse("press", *self.random.choice(beside))]  # to write something else on the same step
         if self.view.field and kind < .4:  # each text is one of a kind, so none can pass for a different one
             self.texts += 1
-            return [Text(f"{self.texts}w", True)]
+            return [Text(TOKEN if self.random.random() < .1 else f"{self.texts}w", True)]
         if self.view.field and kind < .6 or is_after_a_change and kind < .7:
             return [Text(self.random.choice("dpl d" if is_after_a_change else "de"))]
         if kind < .3:
@@ -203,6 +218,8 @@ class Story:
         rows = self.view.draw(board, trayback.Picture(self.columns, self.lines, [], []), self.columns, self.lines) \
             if self.is_window else self.view.rows(board, self.columns, self.lines)
         self.text = re.sub(r"\x1b\[[0-9;:]*m", "", "\n".join(rows))
+        if not board:  # it opened while the store was locked
+            return self.rule(self.is_down and self.view.trouble, "nothing to see")
         shown = {i["id"]: self.view.step_of(i)["id"] for i in board["items"] if i["kind"] == "guide" and i["steps"]}
         self.shown = {guide: (step, self.now if not is_his and guide in self.shown and self.shown[guide][0] != step
                               else self.shown.get(guide, (0, 0))[1]) for guide, step in shown.items()}
@@ -213,12 +230,18 @@ class Story:
         view, now = self.view, {}
         for item in view.all_items(view.board):
             now.update({(item["id"], act): text for act in ("", *traystore.ASIDES) if (text := view.draft(item, act))})
+        now.update({(item, act): text for item, text, act in view.unsaved() if text})  # also of an item off the board
         for (item, act), text in self.had.items():
-            self.rule((item, act) in self.but or now.get((item, act)) == text, "lost words", item, act, text, now)
+            self.rule((item, act) in self.but or now.get((item, act)) == text or not text.strip(), "lost words", item, act, text, now)
         if self.is_window and self.columns > 80 and self.lines > 40 and view.field is None and (guide := view.shown_guide()):
             step = view.step_of(guide)
-            self.rule("ask" in step["body"] or (step["id"], "") not in now or "not sent: " in self.text,
-                      "his words don't show", step["id"], now)
+            self.rule("ask" in step["body"] and step["state"] == "open" or (step["id"], "") not in now
+                      or "not sent: " in self.text, "his words don't show", step["id"], now)
+        values = {row[0] for row in self.d.execute("select id from item where kind='waiting' or parent is not null")}
+        kept = [text for item, text in self.d.execute("select item, text from draft") if item in values]
+        self.rule(not any(TOKEN in text for text in [*kept, *(now[at] for at in now if at[1] == "" and at[0] in values)]),
+                  "a key was kept", kept)
+        self.rule(self.is_down or not view.trouble, "trouble that is over", view.trouble)
         self.had, self.but = now, set()
 
     def rule(self, holds, *what):
@@ -240,12 +263,11 @@ class Story:
         place = view.hit(view.hits, event.x, event.y) if isinstance(event, Mouse) else None
         items = {i["id"]: dict(i) for i in view.all_items(view.board)}
         shown, text, is_hidden = self.shown, self.text, self.columns < trayview.SMALL
-        if field is not None and not isinstance(event, Mouse):
+        if field is not None and (isinstance(event, Text) or event in (Key("backspace"), Key("delete"))):
             self.but.add((field, doing))
         if place and place[0] == "clear":
             self.but.add((place[1], "".join(place[2:])))
         self.program.on(event)
-        self.but |= {(item, do if do in traystore.ASIDES else "") for do, item, _ in self.acts if do in SENT}
         if view.field is not None and view.field != field:
             self.is_clicked = isinstance(event, Mouse)
             if isinstance(event, Text) and len(event.text) > 1:  # "add it" is `a` and the first words
@@ -287,7 +309,7 @@ class Story:
             elif do != "untick":
                 self.rule(was and (it["title"][:8] in text or self.columns < 40), "a key on an item that doesn't show", do, item, was)
         if isinstance(event, Text) and field is not None:
-            self.typed = field, before[:at] + event.text + before[at:]
+            self.typed, self.was_typed = (field, before[:at] + event.text + before[at:]), before
 
     def failing(self, real):
         """A function of the store that finds it locked while it is down."""
@@ -299,7 +321,7 @@ class Story:
 
     def run(self):
         with mock.patch.multiple(traystore, **{name: self.failing(getattr(traystore, name)) for name in (
-                "keep_draft", "hayden", "tick_part", "opened")}):
+                "keep_draft", "hayden", "tick_part", "opened", "board")}):
             self.turns()
 
     def turns(self):
@@ -334,7 +356,9 @@ class Story:
                 self.press(event, n > 0 and pause < trayview.STILL)
                 self.look(True)
                 if self.typed and self.view.typing_on() == self.typed[0]:
-                    self.rule(self.view.words(self.typed[0]) == self.typed[1] or "never go" in self.view.message,
+                    item = self.view.item(self.typed[0]) or {}
+                    is_value = event.text == TOKEN and not self.view.doing and (item.get("parent") or item.get("kind") == "waiting")
+                    self.rule(self.view.words(self.typed[0]) == (self.was_typed if is_value else self.typed[1]),
                               "a lost letter", event, self.typed, self.view.words(self.typed[0]))
                 self.rule(self.is_down or not self.is_due or not self.view.unsaved(), "words the store doesn't have", self.view.unsaved())
                 field = self.view.field
