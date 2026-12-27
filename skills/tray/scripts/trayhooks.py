@@ -129,7 +129,7 @@ def judge(d: sqlite3.Connection, at: traystore.At, entries: list[str]) -> Verdic
                 closed.append(number)
         elif item["state"] != "open":
             (done if "guide" in item else stale).append(number)
-        elif item.get("unanswered") or item["kind"] == "guide" and not item["for_him"]:
+        elif item.get("unanswered") or item.get("paused") or item["kind"] == "guide" and not item["for_him"]:
             yours.append(number)
     return Verdict(unfiled, stale, closed, done, yours)
 

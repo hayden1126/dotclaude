@@ -48,7 +48,7 @@ export const TOOL = {
     properties: {
       action: { type: 'string', enum: ACTIONS },
       id: { type: 'string', description: 'Such as T7.' },
-      rev: { type: 'number', description: 'For edit and withdraw: the rev you last saw.' },
+      rev: { type: 'number', description: 'For edit, withdraw and reply: the rev you last saw.' },
       kind: { type: 'string', enum: KINDS, description: 'step: something only they can do. '
         + 'waiting: a value or result they have to bring back, which they can type on the item. '
         + 'note: something they will need again, with nothing to do. '

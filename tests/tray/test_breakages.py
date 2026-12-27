@@ -56,11 +56,12 @@ BREAKAGES = {
     "an item he took off stays open": ('"remove": "closed"}', '"remove": "open"}'),
     "an answer doesn't wake": ('acts & {"answer", "value",', 'acts & {"value",'),
     "an undo drops the tick before it": (
-        "\"and (actor='Hayden' or what=", "\"and (actor='Hayden' and what<>'untick' or what="),
+        "\"(actor='Hayden' or what=", "\"(actor='Hayden' and what<>'untick' or what="),
     "a closed lane keeps its closed items": (
         'set scope=? where scope=?", (lead, lane))\n        d.execute("update follow',
         "set scope=? where scope=? and state<>'closed'\", (lead, lane))\n"
         '        d.execute("update follow'),
+    "the lead isn't told what a closed lane never answered": ("[(i,) for i in waiting]", "[]"),
     "a closing lane's unread news is dropped": (
         "set scope=?, told=min(told,done) where", "set scope=?, told=99999 where"),
     "a different lane can change an item": (

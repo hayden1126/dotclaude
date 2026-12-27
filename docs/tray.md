@@ -59,7 +59,8 @@ The guide itself can say what the session does after the last step (`then`).
 and ask about it. He can take a tick, a value or "looks wrong" back. A value he took back stays in his
 field, to change and send again. The step says how long ago a session last wrote it.
 
-**"Looks wrong" pauses the step,** and every step that needs it, at any depth. The store refuses a tick or
+**"Looks wrong" pauses the step,** and every step that needs it, at any depth. A withdrawn step no longer
+counts there. The store refuses a tick or
 value on a paused step. The pause ends when the session answers under the step (`reply`), edits it, or when
 he takes it back. "Didn't work" and a question pause nothing.
 
@@ -81,7 +82,9 @@ A guide whose steps are all done, or whose open steps are all paused, isn't coun
 **His value goes into a command only when it is plain:** letters, digits and `._:/@+=-`, 200 characters at
 most, starting with a letter or digit. He runs that command in a shell, so any other value goes to the
 session alone, and he is told to ask for the command. A command whose placeholder isn't filled can't be
-copied, since a shell would take `<domain>` for a file. A value that looks like a key or token is refused and
+copied, since a shell would take `<domain>` for a file. A name that no step fills is no placeholder to the
+store, since `<div>` in something to paste looks the same: it copies as it stands, and the session that wrote
+it is told so. A value that looks like a key or token is refused and
 not kept, not even as a draft. The check knows the marks that common services put in their keys, so it
 misses a password, or a key with no such mark.
 

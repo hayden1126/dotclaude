@@ -535,6 +535,69 @@ class Guides(Store):
         self.him("tick", b)
         self.assertFalse(for_him())
 
+    def test_taking_a_withdrawal_back_leaves_a_guide_that_fits_together(self):
+        guide, (a, c) = self.guide({"ask": "?", "fills": "<d>"}, "C")
+        self.op("withdraw", id=a, rev=1, reason="replaced")
+        b = self.op("add", kind="step", title="B", parent=guide, body={"ask": "?", "fills": "<d>"})["id"]
+        self.op("edit", id=c, rev=1, body={"copy": "ping <d>"})
+        self.refused("fits there no more", "untick", a)
+        self.him("problem", c, "x")
+        self.assertIn("rev", self.op("reply", id=c, rev=self.rev(c), text="ok"))
+        for step in (c, b):
+            self.op("withdraw", id=step, rev=self.rev(step), reason="replaced")
+        self.refused("fits there no more", "untick", c)  # nothing would fill its command
+        self.him("untick", b)
+        self.him("untick", c)
+
+    def test_no_more_steps_come_back_than_a_guide_holds(self):
+        guide, steps = self.guide(*["s"] * traystore.STEPS_MAX)
+        self.op("withdraw", id=steps[0], rev=1, reason="replaced")
+        self.op("add", kind="step", title="One more", parent=guide)
+        self.refused("fits there no more", "untick", steps[0])
+
+    def test_a_session_is_told_of_a_name_that_no_step_fills(self):
+        got = self.op("add", kind="guide", title="g", steps=[
+            {"title": "A", "body": {"ask": "?", "fills": "<domain>"}},
+            {"title": "B", "body": {"copy": ["ping <domain>", "curl <domian>/x"]}}])
+        b = got["steps"][1]
+        self.assertIn(f"T{b} has <domian>", got["note"])
+        self.assertNotIn("<domain>", got["note"])
+        self.assertNotIn("note", self.op("edit", id=b, rev=1, body={"copy": "ping <domain>"}))
+        got = self.op("add", kind="step", title="C", parent=got["id"], body={"copy": "<div>"})
+        self.assertIn(f"T{got['id']} has <div>", got["note"])
+
+    def test_a_guide_with_no_steps_is_nothing_for_him(self):
+        self.op("add", kind="guide", title="g")
+        item, = self.op("list")["items"]
+        self.assertEqual((item["for_him"], item["done"]), (False, "0 of 0 done"))
+
+    def test_the_lead_hears_what_a_closing_lane_never_answered(self):
+        guide, (a, b, c) = self.guide("A", "B", "C")
+        self.him("problem", a, "bad")
+        self.him("question", b, "why?")
+        self.him("question", c, "and this?")
+        self.op("reply", id=c, rev=self.rev(c), text="so")
+        marks = self.confirm()["seqs"]
+        self.op("finished", seqs=marks)
+        traystore.give_to_lead(self.d, ONE, "x")
+        got = self.pending("main")
+        self.assertEqual(got["how"], "wake")
+        self.assertIn('it\'s wrong: "bad"', got["text"])
+        self.assertIn('asks: "why?"', got["text"])
+        self.assertNotIn("and this?", got["text"])
+
+    def test_looking_for_news_costs_nothing_for_what_a_lane_closed(self):
+        def queries():
+            seen = []
+            self.d.set_trace_callback(seen.append)
+            self.assertEqual(traystore.waits_for(self.d, f"{ONE}/x"), [])
+            self.d.set_trace_callback(None)
+            return len(seen)
+        before = queries()
+        guide, _ = self.guide(*"ABCDEFGHIJ")
+        self.op("withdraw", id=guide, rev=1, reason="done")
+        self.assertEqual(queries(), before)
+
     def test_a_step_is_for_him_by_itself_only_where_the_session_stops_for_it(self):
         guide, (a, b) = self.guide("A", {"needs": [1]})
         self.op("edit", id=b, rev=1, waits=True)

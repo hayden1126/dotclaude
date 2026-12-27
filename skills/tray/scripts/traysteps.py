@@ -20,6 +20,10 @@ SECRET = re.compile(
     r"|\beyJ[\w-]{10,}\.eyJ[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY")
 
 
+NAME = r"<[A-Za-z][A-Za-z0-9 _-]{0,38}>"  # of a placeholder
+ANSWERS = ("edited", "reply", "again", "closed")  # what a session does that settles what he said of a step
+
+
 def facts(events: list, name) -> dict:
     """What a step's events say of it, oldest first. `wrong`: he says so, and the session hasn't answered.
     `asked`: he waits for an answer, and may go on. `again`: why it has to be done once more, or "".
@@ -38,7 +42,7 @@ def facts(events: list, name) -> dict:
                 seq = e["seq"]
             if what in ("problem", "failed", "question", "note"):
                 talk.append(("Hayden", text or NO_WORDS.get(what, "")))
-        elif what in ("edited", "reply", "again", "closed"):
+        elif what in ANSWERS:
             wrong = asked = False
             if what == "reply":
                 talk.append((name(e["actor"]), text))
@@ -74,7 +78,16 @@ def flaw(steps: list[dict]) -> str:
     for n, name in enumerate(names):
         if any(name in other for other in names[:n] + names[n + 1:]):
             return f"fills must differ from step to step, and two have {name}"
+    gone = {s["body"]["fills"] for s in steps if s["state"] == "closed" and "fills" in s["body"]} - {*names}
+    for step in steps:
+        if step["state"] != "closed" and (left := gone & {*named_in(step)}):
+            return f"copy: T{step['id']} has {min(left)}, and the step that filled it is withdrawn"
     return ""
+
+
+def named_in(step: dict) -> list[str]:
+    """What looks like a placeholder in a step's commands."""
+    return re.findall(NAME, "\n".join(blocks(step["body"])))
 
 
 def is_done(step: dict) -> bool:
