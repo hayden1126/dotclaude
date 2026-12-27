@@ -43,6 +43,8 @@ BREAKAGES = {
     "u passes over the step he went to": (
         "trayview.py", "if not self.is_chosen() and (last := self.last_did()):", "if last := self.last_did():"),
     "u is dead with no guide to press it for": ("trayview.py", "(kind or item or self.is_free_to_undo())", "(kind or item)"),
+    "u stays silent once the row that h selected is given up": (
+        "trayview.py", 'and not (self.is_from_h and kind == "closed"):', "and not self.is_from_h:"),
     "Backspace ends his words": ("traywindow.py", "            self.acted = self.clock()  # he is still at it\n", ""),
     "one letter of his words opens a field": (
         "trayview.py", "        if self.is_talking:\n            pass\n", "        if self.is_talking and text[0] != 'p':\n            pass\n"),

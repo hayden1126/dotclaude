@@ -203,6 +203,8 @@ class Story:
             return [Mouse("press", *self.random.choice(done)), Text("u")]  # that one after all
         if boxes and not self.view.field and self.random.random() < .06:
             return [Mouse("press", *self.random.choice(boxes)), Text("u")]  # a slip
+        if self.mine and self.is_window and self.view.selected == ("closed",) and self.random.random() < .5:
+            return [self.random.choice((Text("z"), Key("page up"), Key("page down"))), "wait", Text("u")]  # after `h`, the last thing he did
         if self.view.selected and self.view.selected[0] == "step" and kind < .4:
             return [Text("u")]
         if kind < .9 and self.has_missed_beside():
@@ -331,8 +333,8 @@ class Story:
                 self.last.add(items[number].get("parent") or number)
         did = self.program.on(event)
         is_due = event == Text("u") and self.is_quiet and since > traywindow.QUIET + .1 and self.is_window and not (is_talking or was or lit or field or view.guide) \
-            and mine and not getattr(view, "is_hidden", False) and not view.is_from_h
-        self.rule(not is_due or did or self.is_down, "u is dead", mine)
+            and mine and not getattr(view, "is_hidden", False)
+        self.rule(not is_due or did or view.message != said or self.is_down, "u is dead", mine)  # or says why not
         self.rule(not listed or did or view.field is not None or view.message != said or self.is_down, "a listed letter is dead", event, was, view.hover)
         if isinstance(event, Text) and field is None and not was:
             for number in {item for _, item, _ in self.acts} | ({view.field} if view.field is not None else set()):
@@ -457,6 +459,9 @@ class Story:
                 if event in ("locked", "free"):
                     self.is_down = event == "locked"
                     self.log.append(event)
+                    continue
+                if event == "wait":
+                    self.now, self.is_quiet = self.now + traywindow.QUIET + .2, not is_changed
                     continue
                 self.now += pause
                 self.log.append((round(self.now, 2), event))

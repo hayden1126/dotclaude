@@ -134,7 +134,7 @@ class View:
         self.turned = float("-inf")  # when a different one took its place, and not by a key of his
         self.went: int | None = None  # the item or guide he went to since he last ticked, answered or removed one
         self.pointer: tuple[int, int] | None = None  # where his pointer was when it last moved
-        self.is_from_h = False  # whether `h` selected the row he is on, and no arrow
+        self.is_from_h = False  # whether `h` selected the closed ones, and no arrow. Counts while that row is selected
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
         self.entered = float("-inf")  # when Enter last did something else than sending
         self.hover = self.selected = None
@@ -176,6 +176,7 @@ class View:
         if self.answered() in (("tick", number), ("remove", number)):  # step_saved has its own for a step
             self.selected = self.reveal = self.neighbour(number) or (
                 ("closed",) if do == "remove" else ("checked", ""))
+            self.is_from_h = False
         if do in UNDONE or do == "untick":
             self.did = [n for n in self.did if n != number] + [number] * (do != "untick")
         if do in ("answer", "note", "value", *trayguide.SAYS):
@@ -709,7 +710,7 @@ class View:
 
     def deselect_hidden(self) -> None:
         if self.selected and not self.is_shown(self.selected):
-            self.selected, self.turned, self.is_from_h = None, self.clock(), False
+            self.selected, self.turned = None, self.clock()
 
     def is_shown(self, target: tuple) -> bool:
         """Whether any row of it is on the screen."""
@@ -1121,7 +1122,7 @@ class View:
             return self.act(("closed",))
         elif self.has_new_words(self.selected) or self.has_new_words(("at", item["id"]) if item else None):
             pass
-        elif text == "u" and (kind or item or self.is_free_to_undo()) and not self.is_from_h:
+        elif text == "u" and (kind or item or self.is_free_to_undo()) and not (self.is_from_h and kind == "closed"):
             number = self.undone_by_u(kind, step)
             if (step or kind == "step") and not number:
                 self.say("There is nothing to take back in this guide.")

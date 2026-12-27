@@ -1130,6 +1130,56 @@ class TheWhole(OnAStore):
         self.does("u")
         self.assertEqual(self.states()[0], ".")
 
+    def test_u_after_h_and_a_letter_that_is_no_key(self):
+        self.op("withdraw", id=self.loose, rev=1, reason="done")
+        self.look()
+        self.does("d", "h", "z")
+        self.clock.now += 1.5
+        self.look()
+        self.assertIn("u undo", self.text)
+        self.does("u")
+        self.assertEqual(self.states()[0], ".")
+
+    def test_u_where_a_removal_led_back_to_the_closed_ones(self):
+        for number in (self.loose, self.guide):
+            self.op("withdraw", id=number, rev=1, reason="done")
+        guide = self.op("add", kind="guide", title="Solo", steps=[{"title": "Only"}])["id"]
+        self.look()
+        self.does("h", "z")
+        self.clock.now += 1.5
+        self.does("l", "esc", "d", "enter", "x")
+        self.assertEqual((self.view.selected, self.item(guide)["state"]), (("closed",), "closed"))
+        self.does("u")
+        self.assertEqual(self.item(guide)["state"], "open")
+
+    def test_u_after_h_and_a_window_that_was_too_small(self):
+        self.op("withdraw", id=self.loose, rev=1, reason="done")
+        self.look()
+        self.does("d", "h")
+        size = self.columns, self.lines
+        self.columns, self.lines = 20, 4
+        self.look()
+        self.columns, self.lines = size
+        self.look()
+        self.clock.now += 1.5
+        self.assertIn("u undo", self.text)
+        self.does("u")
+        self.assertEqual(self.states()[0], ".")
+
+    def test_the_last_row_lists_every_letter_that_does_something(self):
+        last = lambda: next(row for row in reversed(self.rows) if "╰─ " in row)
+        self.op("edit", id=self.steps[0], rev=1, body={"file": "/a/b.md"})
+        self.look()
+        self.clock.now += 1
+        self.assertIn("c copy", last())
+        self.does("d")
+        self.view.act(("step", self.steps[0]))
+        self.look()
+        self.clock.now += 1
+        self.assertIn("a ask", last())
+        self.does("a")
+        self.assertEqual(self.view.field, self.steps[0])
+
     def test_u_after_an_answer(self):
         self.op("withdraw", id=self.guide, rev=1, reason="done")
         item = self.op("add", kind="waiting", title="Which?")["id"]

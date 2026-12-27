@@ -297,9 +297,11 @@ def keys(step: dict, steps: list[dict], is_window: bool = False) -> list[str]:
     elif not is_done:
         out += [*([] if is_paused or step["body"].get("ask") else ["d done"]),
                 *([] if is_paused else ["p didn't work"]), "l looks wrong", "a ask"]
-    if traysteps.blocks(step["body"]) and not is_paused:
+    if (traysteps.blocks(step["body"]) or "file" in step["body"]) and not is_paused:
         out.append("c copy")
-    return [*out, "u undo"] if is_done or is_window and last_done(steps) else out
+    if is_done or is_window and last_done(steps):
+        out.append("u undo")
+    return [*out, "a ask"] if is_done and not step["wrong"] else out
 
 
 # ---- in the Tray ------------------------------------------------------------------------------
