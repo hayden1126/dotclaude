@@ -261,6 +261,8 @@ class Guides(Store):
                                    ("step", guide, {"parts": ["a", "a"]}), ("step", guide, {"parts": [" "]}),
                                    ("step", guide, {"parts": "a"}), ("step", guide, {"see": ["a"]}),
                                    ("step", guide, {"fills": "<a>"}), ("step", guide, {"ask": "x", "fills": "a"}),
+                                   ("step", guide, {"ask": " "}), ("step", guide, {"copy": ""}),
+                                   ("step", guide, {"copy": ["", "ls"]}),
                                    ("step", guide, {"ask": "x", "fills": "<$(x)>"})):
             with self.subTest(kind=kind, body=body):
                 self.assertIn("body", self.op("add", kind=kind, title="x", parent=parent, body=body)["error"])
@@ -709,6 +711,64 @@ class Guides(Store):
         self.assertEqual(len(alone()), 1)
         self.him("untick", guide)
         self.assertIn('"why?"', "".join(alone()))
+
+    def test_the_lead_hears_what_a_lane_with_nobody_there_never_answered(self):
+        for do in ("problem", "question", "failed"):
+            with self.subTest(do=do):
+                guide, (a, b) = self.guide("A", "B")
+                self.him(do, a, "bad")
+                self.op("finished", seqs=self.confirm()["seqs"])
+                self.clock += traystore.GONE + 1
+                alone = lambda: self.op("turn", "main", lead=True)["alone"]
+                self.assertIn('"bad"', alone())
+                self.op("reply", id=a, rev=self.rev(a), text="ok")
+                self.clock += traystore.GONE + 1
+                self.assertEqual(alone(), "")
+                self.op("withdraw", id=guide, rev=self.rev(guide), reason="done")
+
+    def test_a_closing_lane_hands_over_the_values_he_gave(self):
+        guide, (a, b) = self.guide({"ask": "?"}, "B")
+        self.him("value", a, "dom_1")
+        self.op("finished", seqs=self.confirm()["seqs"])
+        traystore.give_to_lead(self.d, ONE, "x")
+        self.assertIn(f"open, 1 of 2 done, T{a} answered dom_1", self.pending("main")["text"])
+
+    def test_a_closed_guide_still_says_how_far_he_was(self):
+        guide, (a, b, c) = self.guide({"ask": "?"}, "B", "C")
+        self.him("value", a, "dom_1")
+        self.op("withdraw", id=c, rev=1, reason="no longer applies")
+        self.him("remove", guide)
+        item = self.op("list")["items"][-1]
+        self.assertEqual((item["id"], item["done"]), (guide, "1 of 2 done"))
+        steps = self.op("show", id=guide)["steps"]
+        self.assertEqual([(s["id"], s["state"], s["answer"]) for s in steps], [(a, "answered", "dom_1"), (b, "open", None)])
+
+    def test_a_value_does_not_come_back_where_none_is_asked_for(self):
+        guide, (a, b) = self.guide({"ask": "?"}, "B")
+        self.him("value", a, "dom_1")
+        self.op("edit", id=a, rev=self.rev(a), body={"text": "x"})
+        self.assertEqual(self.drawn()[a]["draft"], "")
+        self.him("note", a, "ok")
+        self.assertEqual(self.drawn()[a]["draft"], "")
+        self.op("edit", id=a, rev=self.rev(a), body={"ask": "again?"})
+        self.him("value", a, "dom_2")
+        self.op("edit", id=a, rev=self.rev(a), body={"ask": "and now?"})
+        self.assertEqual(self.drawn()[a]["draft"], "dom_2")
+
+    def test_an_edit_says_which_fields_it_does_not_take(self):
+        guide, (a, b) = self.guide("A", "B")
+        for item, field in ((b, {"after": guide}), (guide, {"steps": [{"title": "new"}]}), (a, {"text": "x"})):
+            with self.subTest(field=field):
+                self.assertIn(f"{[*field][0]}:", self.op("edit", id=item, rev=1, title="other", **field)["error"])
+                self.assertEqual(self.rev(item), 1)
+
+    def test_a_badly_typed_field_is_refused_with_what_it_takes(self):
+        guide, (a,) = self.guide("A")
+        for body in ({"stop": ["a", "b"]}, {"ask": 4}, {"parts": 4}, {"copy": [4]}, {"strange": "x"}, ["x"]):
+            with self.subTest(body=body):
+                why = self.op("edit", id=a, rev=1, body=body)["error"]
+                for name in ("stop", "see", "ask", "fills", "needs", "parts"):
+                    self.assertIn(name, why)
 
     def test_words_he_typed_on_a_step_stay_when_its_guide_goes(self):
         guide, (a, b) = self.guide("A", "B")

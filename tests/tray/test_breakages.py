@@ -61,6 +61,8 @@ BREAKAGES = {
         "set scope=? where scope=? and state<>'closed'\", (lead, lane))\n"
         '        d.execute("update follow'),
     "the lead isn't told what a closed lane never answered": ("[(item,) for item in waiting]", "[]"),
+    "the lead isn't told what a lane with nobody there never answered": (
+        'is_unanswered = facts["wrong"] or facts["asked"]', "is_unanswered = False"),
     "a closing lane's unread news is dropped": (
         "set scope=?, told=min(told,done) where", "set scope=?, told=99999 where"),
     "a different lane can change an item": (
@@ -93,7 +95,7 @@ BREAKAGES = {
         '"or reason=? and', '"or reason=? and 0 and'),
     "an undo never wakes": ('"question", "untick"}:', '"question"}:'),
     "the lead's text repeats what a session finished": (
-        '        if row["state"] in ("open", "closed"):\n            handled',
+        '        if row["state"] in ("open", "closed") and not is_unanswered:\n            handled',
         "        if False:\n            handled"),
     "a message that is cut gives the rev": ("more = len(now) < len(w.news)", "more = False"),
     "a message that is cut counts as all of it": (

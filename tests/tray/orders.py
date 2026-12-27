@@ -251,6 +251,10 @@ class Story:
         item.state, item.is_off, item.is_wrong, item.since = state, False, False, []
         item.ended |= item.heard
 
+    @staticmethod
+    def is_unanswered(item):
+        return item.is_wrong or any(act.kind in ("question", "failed") for act in item.since)
+
     def edit(self, _, i, n):
         item = self.items[i]
         if item.lane not in self.away:
@@ -423,8 +427,7 @@ class Story:
                 item.lane, item.heard, item.is_owed = f"{key}/main", set(), False
                 if not item.guide:
                     item.since = []
-                elif item.state != "closed" and (
-                        item.is_wrong or any(act.kind in ("question", "failed") for act in item.since)):
+                elif item.state != "closed" and self.is_unanswered(item):
                     item.ended -= {act.number for act in item.since}  # nobody answered, so the lead hears it all
 
     # ---- the rules
@@ -517,8 +520,9 @@ class Story:
             empty = self.away.get(item.lane) == LONG_GONE or (
                 item.lane in self.away and item.lane in self.parked)
             if key_of(item.lane) == key_of(lead) and empty and not item.was:
-                is_ended = lambda act: (act.number in item.ended
-                                        and item.state not in ("ticked", "answered"))
+                is_told_whole = item.state in ("ticked", "answered") or \
+                    item.guide and item.state == "open" and self.is_unanswered(item)  # as when the lane closes
+                is_ended = lambda act: act.number in item.ended and not is_told_whole
                 want[i] = [act.words for act in itertools.dropwhile(is_ended, item.since)]
         for i in {*said, *want}:
             words, lines = want.get(i, []), said.get(i, [])

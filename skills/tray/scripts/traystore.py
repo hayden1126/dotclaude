@@ -566,7 +566,9 @@ def left_alone(d: sqlite3.Connection, at: At) -> str:
                          (f"{at.key}/%", at.scope, NOT_FOR_THE_TRAY)).fetchall():
         handled = d.execute("select coalesce(max(seq),0) from event where item=? "
                             "and actor<>'Hayden' and actor<>?", (row["id"], GUIDE)).fetchone()[0]
-        if row["state"] in ("open", "closed"):
+        facts = facts_of(d, row["id"]) if row["parent"] and row["state"] == "open" else {"wrong": 0, "asked": 0}
+        is_unanswered = facts["wrong"] or facts["asked"]  # then a turn that ended on it finished nothing
+        if row["state"] in ("open", "closed") and not is_unanswered:
             handled = max(handled, d.execute("select done from follow where item=? and scope=?",
                                              (row["id"], row["scope"])).fetchone()[0])
         news = news_since(d, row["id"], handled)
@@ -652,8 +654,9 @@ def details(value, name: str) -> dict:
     known = dict.fromkeys((*BODY_KEYS, *STEP_KEYS, *GUIDE_KEYS))
     if not (isinstance(value, dict) and value.keys() <= known.keys() and all(
             is_text(part, key in LISTS) for key, part in value.items() if key != "needs")):
-        raise Refused(f"{name} must be an object with text under {', '.join(BODY_KEYS)}, or lists of text "
-                      f"under {', '.join(LISTS)}")
+        texts = [key for key in known if key not in (*LISTS, "needs")]
+        raise Refused(f"{name} must be an object. {', '.join(texts)} are texts, {', '.join(LISTS)} are a text or "
+                      "a list of texts, and needs is a list of steps")
     for key, part in value.items():
         for text in [part] if isinstance(part, str) else part if key != "needs" else ():
             visible(text, name)
@@ -676,6 +679,9 @@ def check_details(body: dict, kind: str, is_step: bool, name: str = "body") -> N
     parts = body.get("parts", [])
     if isinstance(parts, str) or not all(map(str.strip, parts)) or len({*parts}) < len(parts):
         raise Refused(f"{name}.parts must be a list of texts that differ, and none of them empty")
+    if is_step and (empty := [key for key in ("copy", "ask") if key in body and not all(
+            map(str.strip, [body[key]] if isinstance(body[key], str) else body[key]))]):
+        raise Refused(f"{name}.{empty[0]} is empty: leave it out")
     if "fills" in body:
         if not re.fullmatch(traysteps.NAME, body["fills"]):
             raise Refused(f"{name}.fills must be a name in angle brackets, such as <domain>")
@@ -788,7 +794,7 @@ def in_a_list(d: sqlite3.Connection, where: str, *args) -> list[dict]:
     rows = d.execute("select id, item.scope, parent, kind, title, state, rev, answer, words, need as waits "
                      f"from item join follow on item=id and follow.scope=item.scope where {where}",
                      args).fetchall()
-    out, guides = [], {row["id"]: steps_of(d, row["id"]) for row in rows if row["kind"] == "guide"}
+    out, guides = [], {row["id"]: steps_as_left(d, row["id"]) for row in rows if row["kind"] == "guide"}
     for row in rows:
         said = in_short(his_words(d, row["id"], row["words"]))
         item = {**dict(row), "scope": lane_name(row["scope"]), "waits": bool(row["waits"]),
@@ -815,7 +821,7 @@ def show(d: sqlite3.Connection, at: At, request: dict) -> dict:
         raise Refused("that item belongs to a different lane")
     out = {**dict(row), "scope": lane_name(row["scope"]), "author": lane_name(row["author"]),
            "body": json.loads(row["body"]), "he_said": his_words(d, row["id"], 0)}
-    steps = steps_of(d, row["parent"] or row["id"])
+    steps = steps_of(d, row["parent"]) if row["parent"] else steps_as_left(d, row["id"])
     if row["kind"] == "guide":
         out["steps"] = [as_shown(step, steps) for step in steps]
     elif step := next((s for s in steps if s["id"] == row["id"]), None):
@@ -896,6 +902,20 @@ def steps_of(d: sqlite3.Connection, guide: int) -> list[dict]:
     return [step for step in all_steps(d, guide) if step["state"] != "closed"]
 
 
+def steps_as_left(d: sqlite3.Connection, guide: int) -> list[dict]:
+    """steps_of, also of a guide that is closed: then the steps that closed with it, in the state each had."""
+    if not is_closed(d, guide):
+        return steps_of(d, guide)
+    return [{**step, "state": state_before(d, step["id"])} for step in all_steps(d, guide)
+            if step["reason"] == WITH_ITS_GUIDE]
+
+
+def state_before(d: sqlite3.Connection, step: int) -> str:
+    """The state a step had when it closed with its guide."""
+    return d.execute("select was from event where item=? and what='guide closed' order by seq desc",
+                     (step,)).fetchone()["was"]
+
+
 def make_room(d: sqlite3.Connection, guide: int, after: int | None) -> int:
     """The place of a new step: after one that is there, first when `after` is the guide itself, or else last."""
     steps = all_steps(d, guide)
@@ -960,8 +980,7 @@ def open_steps(d: sqlite3.Connection, guide: int, actor: str) -> None:
     """The guide opens again, and the steps that closed with it are as they were."""
     for row in d.execute("select * from item where parent=? and state='closed' and reason=?",
                          (guide, WITH_ITS_GUIDE)).fetchall():
-        was = d.execute("select was from event where item=? and what='guide closed' order by seq desc",
-                        (row["id"],)).fetchone()["was"]
+        was = state_before(d, row["id"])
         d.execute("update item set state=?, reason=null, rev=rev+1 where id=?", (was, row["id"]))
         add_event(d, row, actor, "guide opened")
 
@@ -1032,6 +1051,9 @@ def ended(d: sqlite3.Connection, guide: int) -> dict:
 def edit(d: sqlite3.Connection, at: At, request: dict) -> dict:
     """New words open the item again, since his tick was about the old ones. Without any, his tick
     or answer stands. `again` opens a finished step also with the words it has."""
+    if strange := [key for key in ("steps", "after", "text") if key in request]:
+        raise Refused(f"{strange[0]}: edit takes title, body, waits and again. add puts a step in a guide, and reply "
+                      "answers under one")
     row, again = own_item(d, at, request), request.get("again")
     guide = row["parent"]
     if guide and is_closed(d, guide):
@@ -1269,7 +1291,11 @@ def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "") -> No
 
 def offer_value(d: sqlite3.Connection, item: int) -> None:
     """Puts an answer or value that no longer stands back where he typed it, as words he hasn't sent. What he
-    is writing there now goes first, such as a question: then it comes back once he has sent that."""
+    is writing there now goes first, such as a question: then it comes back once he has sent that. Not on a
+    step that asks for no value any more: he would never see it there."""
+    row = d.execute("select parent, body from item where id=?", (item,)).fetchone()
+    if row["parent"] and "ask" not in json.loads(row["body"]):
+        return
     d.execute("insert or ignore into draft select item, data from event where item=? and what in ('answer','value') "
               "and actor='Hayden' and not exists(select 1 from event later where later.item=event.item "
               "and later.what='tick' and later.seq>event.seq) order by seq desc limit 1", (item,))
@@ -1405,6 +1431,7 @@ def give_to_lead(d: sqlite3.Connection, key: str, lane_id: str) -> int:
             steps = steps_of(d, row["id"])  # none, but on a guide
             waiting += [step["id"] for step in steps if step["wrong"] or step["asked"]]
             how_far = f", {traysteps.progress(steps)}" if steps else ""
+            how_far += "".join(f", T{step['id']} answered {step['answer']}" for step in steps if step["answer"])
             add_event(d, row, lane, "handed over", row["state"] + answer + how_far)
         d.execute("update item set scope=? where scope=?", (lead, lane))
         d.execute("update follow set scope=?, told=min(told,done) where scope=?", (lead, lane))
