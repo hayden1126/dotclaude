@@ -24,8 +24,11 @@ in a plain repo (the root STATUS.md). Checks:
              resumes with; a marker on a later item is ignored) is dated on or after this
              session's start date, local time, and not after today. With the session start
              unknown, a first-item marker fails: nothing confirms it is this session's. A
-             same-day marker from an earlier session passes (its date can't tell). /pass reads
-             it to pick its resume mode
+             same-day marker from an earlier session passes (its date can't tell). It also fails
+             when the newest accepted plan in this session's transcript started without Hayden's
+             click (a hook can accept one, and Claude Code still words it as his approval) and he
+             has typed no prompt and answered no dialog since (lanelib.plan_unclicked). /pass
+             reads the marker to pick its resume mode
   absolute   no relative identity ("another session", "this session"; the guard's lint) outside
              HTML comments and code. A failure in a lanes repo; in a plain repo, where no peer
              misreads it, only a warning
@@ -66,8 +69,8 @@ session that wrote the record instead:
              lane, also during one of the lane's sessions: the writer is the latest lane.json
              sessions[] entry that started at or before the write, and none fails. Outside a lane
              there is no session history (session files are per process), so HEAD alone counts
-  approval   a first-item marker is judged against the writer's start in a lane; outside a lane
-             only a malformed or future-dated marker fails
+  approval   a first-item marker is judged against the writer's start and transcript in a lane;
+             outside a lane only a malformed or future-dated marker fails
 A session's own handoff (the plain check) still needs its own write. The gate's lane rule
 judges a record older than a merge on the board (`lane ls`, handoff_why), not here.
 """
@@ -104,45 +107,85 @@ PREDATES = ("the status file predates every session of the lane (lane.json sessi
             "it in a session")
 
 
-def writer_start(lane: dict | None, mtime: float) -> tuple[float | None, str]:
+def lane_starts(lane: dict) -> list[tuple[float, str | None]]:
+    """(start in epoch seconds, session id) per lane.json sessions[] entry with a readable start."""
+    return [(t, s.get("session_id")) for s in lane.get("sessions", [])
+            if (t := lanelib.parse_iso(s.get("startedAt")))]
+
+
+def newest(starts: list[tuple[float, str | None]]) -> tuple[float, str | None]:
+    return max(starts, key=lambda s: s[0])
+
+
+def writer_start(lane: dict | None, mtime: float) -> tuple[float | None, str, str | None]:
     """--gate's session: the start (epoch seconds) of the lane session that wrote the record at
-    mtime, the latest lane.json sessions[] entry that started at or before it, and where it came
-    from. (None, "") outside a lane; (None, PREDATES) when every session started after it; with
-    no session start at all, unknown as session_start has it (the plain check warns and skips)."""
+    mtime, the latest lane.json sessions[] entry that started at or before it, where it came
+    from, and the session's id. (None, "", None) outside a lane; (None, PREDATES, None) when
+    every session started after it; with no session start at all, unknown as session_start has it
+    (the plain check warns and skips)."""
     if lane is None:
-        return None, ""
-    starts = [t for s in lane.get("sessions", []) if (t := lanelib.parse_iso(s.get("startedAt")))]
-    if not starts:
-        return None, "lane.json sessions[]"
-    if not (before := [t for t in starts if t <= mtime]):
-        return None, PREDATES
-    return max(before), "the lane session that wrote it (lane.json sessions[])"
+        return None, "", None
+    if not (starts := lane_starts(lane)):
+        return None, "lane.json sessions[]", None
+    if not (before := [s for s in starts if s[0] <= mtime]):
+        return None, PREDATES, None
+    start, sid = newest(before)
+    return start, "the lane session that wrote it (lane.json sessions[])", sid
 
 
-def session_start(repo: lanelib.Repo, lane: dict | None) -> tuple[float | None, str]:
-    """This session's start (epoch seconds) and where it came from. Untrusted when no readable
-    session file holds $CLAUDE_CODE_SESSION_ID and one won't read (lanelib.session_scan, which
-    rules out one named for a pid that is gone where pids are visible: this session's claude
-    runs): it may be this session's, with a later start than the newest readable one here."""
-    if lane is not None:
-        starts = [t for s in lane.get("sessions", []) if (t := lanelib.parse_iso(s.get("startedAt")))]
-        return (max(starts), "lane.json sessions[]") if starts else (None, "lane.json sessions[]")
+def session_start(repo: lanelib.Repo, lane: dict | None) -> tuple[float | None, str, str | None]:
+    """This session's start (epoch seconds), where it came from, and its id: in a lane the newest
+    session's start, but the id $CLAUDE_CODE_SESSION_ID holds when it is one of the lane's.
+    Untrusted when no readable session file holds $CLAUDE_CODE_SESSION_ID and one won't read
+    (lanelib.session_scan, which rules out one named for a pid that is gone where pids are
+    visible: this session's claude runs): it may be this session's, with a later start than the
+    newest readable one here."""
     sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if lane is not None:
+        if not (starts := lane_starts(lane)):
+            return None, "lane.json sessions[]", None
+        start, last = newest(starts)
+        return start, "lane.json sessions[]", sid if sid in [s for _, s in starts] else last
     files, unread = lanelib.session_scan()
     files = [s for s in files if isinstance(s.get("startedAt"), (int, float))]
     if sid:
         for s in files:
             if s.get("sessionId") == sid:
-                return s["startedAt"] / 1000, f"session {sid}"
+                return s["startedAt"] / 1000, f"session {sid}", sid
     if unread:
         held = f"session {sid}" if sid else "this session (CLAUDE_CODE_SESSION_ID is unset)"
         raise lanelib.Untrusted(f"session start unknown: {unread[0]} can't be read as a session "
                                 f"file, and no readable one holds {held}")
     here = [s for s in files if os.path.realpath(s.get("cwd") or "/nonexistent") == repo.toplevel]
     if here:
-        newest = max(here, key=lambda s: s["startedAt"])
-        return newest["startedAt"] / 1000, f"newest session in {repo.toplevel}"
-    return None, "no session found"
+        last = max(here, key=lambda s: s["startedAt"])
+        return last["startedAt"] / 1000, f"newest session in {repo.toplevel}", last.get("sessionId")
+    return None, "no session found", None
+
+
+def plan_gap(sid: str | None, who: str) -> tuple[bool, str] | None:
+    """(fails, why) when a first-item approval marker can't rest on the plan session sid (who, in
+    words) last had accepted, or None. A transcript that is there but can't be read fails the
+    marker, as an unknown session start does: nothing confirms it, and removing the marker
+    clears it. One that isn't there only warns: Claude Code deletes old transcripts, so --gate
+    may ask about a session whose approval was real, and a missing file is no sign of a hook. A
+    session may have one under two project dirs: either one's unclicked plan fails the marker."""
+    found = lanelib.transcripts_of(sid)
+    if not found:
+        return False, (f"no transcript found for {who} ({sid or 'no session id'}): whether Hayden "
+                       "approved its newest plan went unchecked")
+    for path in found:
+        try:
+            unclicked = lanelib.plan_unclicked(path)
+        except lanelib.TurnUnread as e:
+            return True, ("approval marker on the first Next item, but can't confirm Hayden "
+                          f"approved the newest plan in {who} ({path} {e}): remove the marker or "
+                          "get a fresh approval")
+        if unclicked:
+            return True, (f"approval marker on the first Next item, but the newest plan in {who} "
+                          "started without Hayden's click, and he has typed no prompt and "
+                          "answered no dialog since: remove the marker or get a fresh approval")
+    return None
 
 
 AGENT_WORKTREES = ".claude/worktrees/"
@@ -420,10 +463,10 @@ def check(cwd: str, closing: bool = False, abandon: bool = False,
             fails.append("the status file is older than HEAD's commit: update it after the last "
                          "commit (it should cite the commit range)")
     try:
-        start, source = ((None, "") if closing else writer_start(lane, mtime) if gate
-                         else session_start(repo, lane))
+        start, source, sid = ((None, "", None) if closing else writer_start(lane, mtime) if gate
+                              else session_start(repo, lane))
     except lanelib.Untrusted as e:
-        start, source = None, ""
+        start, source, sid = None, "", None
         fails.append(str(e))
     if source == PREDATES:
         fails.append(source)
@@ -450,6 +493,7 @@ def check(cwd: str, closing: bool = False, abandon: bool = False,
     elif not closing:
         since = datetime.date.fromtimestamp(start) if start is not None else None
         state = lanelib.approval(block, since)
+        who = "the session that wrote the record" if gate else "this session"
         if state == lanelib.MALFORMED:
             fails.append("malformed approval marker in the Next block: write `(approved by "
                          "Hayden YYYY-MM-DD)` with the date Hayden approved the step, or drop it")
@@ -462,8 +506,9 @@ def check(cwd: str, closing: bool = False, abandon: bool = False,
             fails.append("approval marker on the first Next item, but can't confirm this "
                          "session's start: remove the marker or run inside the session")
         elif state == lanelib.STALE:
-            who = "the session that wrote the record" if gate else "this session"
             fails.append(f"approval marker predates {who}: remove it or get a fresh approval")
+        elif state == lanelib.APPROVED and (gap := plan_gap(sid, who)):
+            (fails if gap[0] else warns).append(gap[1])
 
     if not closing and (size := size_gap(repo, lane, text)):
         (fails if size[0] else warns).append(size[1])

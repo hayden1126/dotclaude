@@ -352,7 +352,7 @@ class Baseline(unittest.TestCase):
         # The research gate: a deny before the plan dialog, by JSON. The entry runs the shim
         # only when it exists and then exits 0, and the shim exits 0 on any failure.
         check = 'bash "$HOME/.claude/hooks/plan-check.sh"'
-        (cmd,) = commands("PreToolUse", "ExitPlanMode")
+        cmd, _ = commands("PreToolUse", "ExitPlanMode")  # beside plan-start's form
         self.assertEqual(cmd, '[ -f "$HOME/.claude/hooks/plan-check.sh" ] && ' + check + "; exit 0")
         (entry,) = [e for e in S["hooks"]["PreToolUse"] if e.get("matcher") == "ExitPlanMode"]
         self.assertLessEqual(entry["hooks"][0]["timeout"], 5)
@@ -1121,12 +1121,14 @@ class Baseline(unittest.TestCase):
                     "lane init --coord-repo https://github.com/o/r",
                     "lane init --device pc --coord-repo=git@github.com:o/r",
                     "lane init --status-limit 0", "lane init --status-limit=120",
-                    "lane init --tray", "lane init --cap 3 --tray"):
+                    "lane init --tray", "lane init --cap 3 --tray",
+                    "lane init --plan-start", "lane init --cap 3 --plan-start"):
             self.assertTrue(matching("ask", raw), raw)
         # Naming the device or the person sends nothing anywhere new.
         self.assertFalse(matching("ask", "lane init --device pc --person Hayden"))
         self.assertFalse(matching("ask", "lane init --no-push-ok"))  # turning it off is safe
         self.assertFalse(matching("ask", "lane init --no-tray"))
+        self.assertFalse(matching("ask", "lane init --no-plan-start"))
 
     def test_the_tray_needs_no_deny_rule_of_its_own(self):
         # Its plugin and store program run outside the sandbox (docs/tray.md). The links setup.sh

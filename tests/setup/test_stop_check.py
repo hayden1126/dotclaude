@@ -158,6 +158,15 @@ class Rules(unittest.TestCase):
                      result("t1", "User has approved your plan."), say())
         self.assertBlocks(self.decide())
 
+    def test_a_typed_turn_whose_plan_a_hook_started_gets_the_test(self):
+        self.entries(typed("plan it"), use("t1", "ExitPlanMode", plan="# Plan"),
+                     result("t1", "User has approved your plan.",
+                            toolUseResult={"plan": "# Plan", "isAgent": False},
+                            permissionDecision={"decision": "accept", "source": "hook",
+                                                "reasonType": "hook", "reasonCode": "unknown"}),
+                     say())
+        self.assertBlocks(self.decide())
+
     def test_a_rejected_plan_leaves_the_turn_hayden_s(self):
         self.entries(typed("plan it"), use("t1", "ExitPlanMode", plan="# Plan"),
                      result("t1", "The user doesn't want to proceed with this tool use.",
@@ -173,6 +182,20 @@ class Rules(unittest.TestCase):
                 self.forget()
                 self.entries(typed(text), say())
                 self.assertBlocks(self.decide())
+
+    def test_a_compact_line_still_counts_as_hayden_s(self):
+        # It is in lanelib.MACHINE_PROMPTS, since a compact pass types one, but not among the
+        # openings this hook reads.
+        text = "/compact Keep the exact ids."
+        self.assertTrue(text.startswith(lanelib.MACHINE_PROMPTS))
+        self.entries(typed(text), say())
+        self.assertIsNone(self.decide())
+
+    def test_the_openings_are_what_pass_and_lane_open_send(self):
+        for prompt in (lanelib.resume_text(".lane/STATUS.md", True, False),
+                       lanelib.resume_text(".lane/STATUS.md", True, True),
+                       lanelib.open_prompt({"id": "alpha", "path": "/x"})):
+            self.assertTrue(prompt.startswith(lanelib.LAUNCH_OPENINGS), prompt)
 
     def test_a_peer_message_turn_gets_the_test(self):
         self.entries(peer(), say("Noted."))

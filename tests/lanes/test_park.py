@@ -47,6 +47,13 @@ def approved(plan="# Plan: merge main, then trial", at=5):
                 {"type": "tool_result", "tool_use_id": "toolu_1", "content": "approved"}]}}
 
 
+def plan_start(at=5):
+    """A plan a hook started: approved's row, but for who decided."""
+    return dict(approved(at=at), permissionDecision={"decision": "accept", "source": "hook",
+                                                     "reasonType": "hook",
+                                                     "reasonCode": "unknown"})
+
+
 def said(text, at=5):
     """A transcript's reply record (lanelib.reply_text), after the record's write by default."""
     when = stamp(at)
@@ -352,6 +359,14 @@ class ParkRefusals(ParkBase):
         # Review round 3, finding 1: both launches start in plan mode; the approval is input.
         launch = lanelib.resume_text(".lane/STATUS.md", True, False)
         claude = self.after_pass(turn(launch), said("Plan ready."), approved(), said("Done."))
+        p = self.run_lane("park", "chart-fix")
+        self.assertIn("took 2 inputs since: it may hold work the record lacks", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+
+    def test_a_new_session_whose_plan_a_hook_started_refuses(self):
+        # Nobody clicked, yet the work has begun: the record may lack it all the same.
+        launch = lanelib.resume_text(".lane/STATUS.md", True, False)
+        claude = self.after_pass(turn(launch), said("Plan ready."), plan_start(), said("Done."))
         p = self.run_lane("park", "chart-fix")
         self.assertIn("took 2 inputs since: it may hold work the record lacks", p.stderr)
         self.assertRefusedUntouched(p, claude)
