@@ -13,7 +13,7 @@ import presses
 
 SCRIPTS = os.path.join(presses.REPO, "skills", "tray", "scripts")
 CLEAN = 60       # stories the Tray as it is passes
-SECONDS = "150"  # a breakage gets at most: the rarest is caught in about 1 of 570 stories
+SECONDS = "150"  # a breakage gets at most: a machine with much else to do needs that for the few hundred stories of the rarest
 
 # name: (file, the text it replaces, what with)
 BREAKAGES = {
@@ -38,6 +38,8 @@ BREAKAGES = {
     "a letter is for the guide he used first": ("traywindow.py", 'self.used = item.get("parent") or item["id"]',
                                                 'self.used = self.used or item.get("parent") or item["id"]'),
     "what a session takes away hands its letters on": ("trayview.py", "self.clock() - self.turned < STILL and", "False and"),
+    "u after a slip is for the guide": (
+        "trayview.py", "if not self.is_chosen() and (last := self.last_did()):", "if False and (last := self.last_did()):"),
     "Backspace ends his words": ("traywindow.py", "            self.acted = self.clock()  # he is still at it\n", ""),
     "one letter of his words opens a field": (
         "trayview.py", "        if self.is_talking:\n            pass\n", "        if self.is_talking and text[0] != 'p':\n            pass\n"),

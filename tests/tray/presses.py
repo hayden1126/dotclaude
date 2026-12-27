@@ -91,13 +91,18 @@ class Story:
             self.acts.append((do, item, text))
             was = self.d.execute(last).fetchone()
             take(do, item, rev, text)
-            if do in SENT and self.d.execute(last).fetchone() != was:  # the store has it
+            if self.d.execute(last).fetchone() == was:
+                return
+            if do in SENT:  # the store has it
                 self.but.add((item, do if do in traystore.ASIDES else ""))
+            if do in ("tick", "value", "answer", "remove", "untick"):
+                self.mine = [n for n in self.mine if n != item] + [item] * (do != "untick")
         self.program.do_item = do_item
         tick = self.program.do_part
         self.program.do_part = lambda item, rev, text, is_on: (
             self.acts.append(("part", item, text)), tick(item, rev, text, is_on))
         self.program.do_copy = lambda item, block=None: self.acts.append(("copy", item, block))
+        self.mine = []  # what he ticked, answered or removed here, and `u` takes back
         self.is_talking = False  # a letter that is no key came, so those after it are for Claude too
         self.last_text = float("-inf")  # in the window only until a pause
         self.shown = {}  # by guide: the step it shows, and when one came there that he didn't go to
@@ -188,9 +193,13 @@ class Story:
     # ---- him
     def event(self, is_after_a_change):
         kind = self.random.random()
+        boxes = [(first, y) for y, row in enumerate(self.view.hits) for first, _, target in row
+                 if target and target[0] in ("tick", "remove") and not (self.view.item(target[1]) or {}).get("parent")]
+        if boxes and not self.view.field and self.random.random() < .06:
+            return [Mouse("press", *self.random.choice(boxes)), Text("u")]  # a slip
         if self.view.selected and self.view.selected[0] == "step" and kind < .4:
             return [Text("u")]
-        if kind < .7 and self.has_missed_beside():
+        if kind < .9 and self.has_missed_beside():
             return [Key("enter")]
         if self.view.field and kind < .25:
             return [Key(self.random.choice(("enter", "enter", "esc", *NAMES)))]
@@ -198,10 +207,13 @@ class Story:
             rows = [(first, y) for y, row in enumerate(self.view.hits) for first, _, target in row if target and target[0] in ("step", "undo", "open")]
             first = Mouse("move", *self.random.choice(rows)) if rows and kind > .94 else Key("page down")
             return [first, Text(self.random.choice("dplacu"))]  # with something else lit, or the step out of sight
-        if self.view.field and self.random.random() < (.6 if self.view.missed else .3) and (beside := [
+        if self.view.field and self.random.random() < (.9 if self.view.missed else .3) and (beside := [
                 (first, y) for y, row in enumerate(self.view.hits) for first, _, target in row
-                if target and target[0] in ("say", "type") and target[1] == self.view.field]):
-            return [Mouse("press", *self.random.choice(beside))]  # to write something else on the same step
+                if target and target[0] in ("say", "type") and trayview.number_of(target) == self.view.field]):
+            there = Mouse("press", *self.random.choice(beside))  # to write something else on the same step
+            self.texts += 1
+            return [there] if self.random.random() < .8 else [
+                "locked", Text(f"{self.texts}w", True), there, Text("so", True), "free", Key("enter")]
         if self.view.field and kind < .4:  # each text is one of a kind, so none can pass for a different one
             self.texts += 1
             return [Text(TOKEN if self.random.random() < .1 else f"{self.texts}w", True)]
@@ -291,14 +303,15 @@ class Story:
         at, doing, self.typed = view.at, view.doing, None
         place = view.hit(view.hits, event.x, event.y) if isinstance(event, Mouse) else None
         items = {i["id"]: dict(i) for i in view.all_items(view.board)}
+        mine = [n for n in self.mine if n in items and items[n]["state"] != "open"]
         shown, text, is_hidden = self.shown, self.text, self.columns < trayview.SMALL
         there = {trayview.number_of(stop.target) for stop in view.stops if stop.target[0] != "step" and view.is_shown(stop.target)}
         lit = {target for row in view.hits for *_, target in row if target == view.hover and target[0] not in (
-            "at", "typing", "shut", "window")}
+            "at", "typing", "shut", "window", "command")}
         last = [row for row in text.split("\n") if "╰─ " in row or not self.is_window][-1:] or [""]  # the keys that act
         listed = self.is_quiet and not is_talking and isinstance(event, Text) and field is None and event.text in LETTERS \
             and re.search(f"[·─ ] {event.text} [a-z]", last[0])
-        said = view.message
+        said, is_moved_on = view.message, view.is_moved_on
         if field is not None and (isinstance(event, Text) or event in (Key("backspace"), Key("delete"))):
             self.but.add((field, doing))
         if place and place[0] == "clear":
@@ -310,7 +323,8 @@ class Story:
         self.rule(not listed or did or view.field is not None or view.message != said or self.is_down, "a listed letter is dead", event, was, view.hover)
         if isinstance(event, Text) and field is None and not was:
             for number in {item for _, item, _ in self.acts} | ({view.field} if view.field is not None else set()):
-                self.alone(event, items, number, text, there, lit, shown.get(items[number].get("parent"), (None,))[0])
+                if event.text != "u" or number not in mine[-1:]:  # that is for what he did last, wherever it was
+                    self.alone(event, items, number, text, there, lit, shown.get(items[number].get("parent"), (None,))[0])
         opened = isinstance(event, Text) and field is None and view.field
         self.rule(not opened or not is_talking and (not is_in_a_word or event.text[0] == "a"), "a word opened a field", event)
         for number in {item for _, item, _ in self.acts} | ({view.field} if opened else set()):
@@ -348,6 +362,8 @@ class Story:
             if isinstance(event, Mouse) or field is not None:
                 continue
             self.rule(not is_hidden, "a key on what doesn't show", do, item, event)
+            if do == "untick" and mine and (not was or is_moved_on) and not (self.is_window and view.guide):
+                self.rule(item == mine[-1], "u took back something else than the last", item, mine)
             if do == "untick" and was and was[0] in ("at", "step") and items[was[1]]["state"] in ("ticked", "answered"):
                 self.rule(item == was[1], "u took back something else", item, was)
             if do != "untick" and was and was[0] == "open" and it.get("parent") and self.columns >= 40 and not getattr(view, "guide", None):
@@ -394,7 +410,7 @@ class Story:
             waits = self.has_missed_beside()
             self.is_down = self.random.random() < (.3 if waits else .7 if self.is_down else .3 if self.view.field and not self.view.doing else
                                                    .15 if self.view.field else .04)
-            is_changed = self.random.random() < (.2 if waits else .8 if self.view.missed else .3) and not self.is_down
+            is_changed = self.random.random() < (.1 if waits else .5 if self.view.missed else .3) and not self.is_down
             if is_changed:
                 self.log.append("session")
                 field, was = self.view.field, self.view.item(self.view.field) if self.view.field else None
@@ -420,6 +436,10 @@ class Story:
             self.is_quiet = pause >= .5 and not is_changed  # so that no guard of a moment keeps a letter from acting
             events = self.event(is_changed)
             for n, event in enumerate(events):
+                if event in ("locked", "free"):
+                    self.is_down = event == "locked"
+                    self.log.append(event)
+                    continue
                 self.now += pause
                 self.log.append((round(self.now, 2), event))
                 self.press(event, n > 0 and isinstance(events[n - 1], Text) and pause < trayview.STILL)

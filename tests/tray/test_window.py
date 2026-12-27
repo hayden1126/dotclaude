@@ -661,6 +661,35 @@ class TheGuide(OnAStore):
         self.assertRegex("\n".join(map(plain, pane.rows(board, 52, 40))), r"lane-a .* 1 not sent")
         self.assertTrue(pane.has_items(board))
 
+    def test_u_after_a_slip_in_the_pane(self):
+        self.does("d")
+        pane, _ = self.pane()
+        self.program.view = pane
+
+        def draw():
+            self.program.stamp = None
+            self.program.read_store(True)
+            pane.rows(self.program.board, 52, 44)
+        draw()
+        pane.selected = "open", self.loose
+        draw()
+        for key in "xu":
+            self.clock.now += 1
+            self.program.on(Text(key))
+            draw()
+        self.assertEqual((self.states()[0], self.item(self.loose)["state"]), ("x", "open"))
+
+    def test_words_on_a_lanes_note_show_as_it_unfolds(self):
+        note = self.op("add", kind="note", title="Good to know")["id"]
+        for item in (self.guide, self.loose):
+            self.op("withdraw", id=item, rev=1, reason="done")
+        traystore.keep_draft(self.d, note, "half a note")
+        pane, _ = self.pane()
+        draw = lambda: "\n".join(map(plain, pane.rows(traystore.board(self.d, self.at._replace(scope=f"{KEY}/main")), 52, 40)))
+        self.assertIn("1 not sent", draw())
+        pane.act(("lane", "lane-a"))
+        self.assertIn("half a note", draw())
+
     def test_x_and_h_are_no_keys_of_a_step(self):
         pane, draw = self.pane()
         for step in (0, 3):  # one asks for a value
@@ -935,6 +964,52 @@ class TheWhole(OnAStore):
         self.click("Save the key")
         self.does("d", "d")
         self.assertEqual(self.states(), "xxx.x.......")  # and on to the first that is left
+
+    def test_u_takes_back_what_he_did_last(self):
+        """Also when that was no step: a slip, and then `u`."""
+        self.does("d")
+        at = self.place(self.view.icons.box)
+        self.does(Mouse("move", *at), Mouse("press", *at))
+        self.assertIn("u undo", self.text)
+        self.does("u")
+        both = lambda: (self.states()[0], self.item(self.loose)["state"])
+        self.assertEqual(both(), ("x", "open"))
+        self.does(Mouse("move", 0, 0))
+        self.view.selected = "open", self.loose
+        self.look()
+        self.does("x")
+        self.assertEqual(both(), ("x", "closed"))
+        self.does("u")
+        self.assertEqual(both(), ("x", "open"))
+        self.does("u")
+        self.assertEqual(both(), (".", "open"))
+
+    def test_u_on_a_row_he_chose_is_for_that_one(self):
+        self.does("d")
+        self.click(self.view.icons.box)
+        self.does("down")
+        self.assertEqual(self.view.selected, ("open", self.guide))
+        self.does("u")
+        self.assertEqual((self.states()[0], self.item(self.loose)["state"]), (".", "ticked"))
+
+    def test_a_row_that_moved_from_under_the_pointer_is_not_lit(self):
+        self.lines = 18
+        self.look()
+        self.does(Mouse("wheel down", 40, 8))
+        at = self.place("Look at the page")
+        self.does(Mouse("move", *at), Mouse("wheel up", *at))
+        self.assertIn("Look at the page", self.text)
+        self.assertIn("d done", self.text)
+        self.does("d")
+        self.assertEqual(self.states()[0], "x")
+
+    def test_letters_work_beside_a_copied_command(self):
+        self.program.do_text = lambda *_: None
+        self.view.say("too long to copy", "ssh pc cat x | pbcopy")
+        self.look()
+        at = self.place("copy the command")
+        self.does(Mouse("move", *at), Mouse("press", *at), "d")
+        self.assertEqual(self.states()[0], "x")
 
     def test_nor_while_a_folded_row_is_lit(self):
         self.does("d")

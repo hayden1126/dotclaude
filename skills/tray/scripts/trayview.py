@@ -132,6 +132,8 @@ class View:
         self.left: tuple | None = None  # the row that words took the selection from
         self.aimed: int | None = None  # the item or step his letters are for, as drawn
         self.turned = float("-inf")  # when a different one took its place, and not by a key of his
+        self.is_moved_on = False  # whether the row he is on was selected by what he did on a different one
+        self.pointer: tuple[int, int] | None = None  # where his pointer was when it last moved
         self.is_from_h = False  # whether `h` selected the row he is on, and no arrow
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
         self.entered = float("-inf")  # when Enter last did something else than sending
@@ -172,6 +174,7 @@ class View:
         if self.answered() in (("tick", number), ("remove", number)):  # step_saved has its own for a step
             self.selected = self.reveal = self.neighbour(number) or (
                 ("checked", "") if do == "tick" else ("closed",))
+            self.is_moved_on = True
         if do in UNDONE or do == "untick":
             self.did = [n for n in self.did if n != number] + [number] * (do != "untick")
         if do in ("answer", "note", "value", *trayguide.SAYS):
@@ -197,7 +200,7 @@ class View:
             left = traysteps.current([{**s, "state": "ticked"} if s is step else s for s in guide["steps"]])
             self.reveal = ("at", left["id"]) if left else ("open", guide["id"])
         if self.selected:
-            self.selected = self.reveal
+            self.selected, self.is_moved_on = self.reveal, True
 
     def waited(self, seconds: float) -> None:
         """The Tray was busy for so long. What he pressed meanwhile came sooner than it seems."""
@@ -495,6 +498,8 @@ class View:
             if is_open and dialog:
                 out.append(Line([Seg("    "), Seg(dialog.long, YELLOW)]))
             if is_open:
+                left = [item for item in lane["items"] if item["kind"] == "note" and self.unsent(item)]
+                out += [row for item in left for row in self.item_rows(item, columns, 2)]
                 out += [*self.for_him(lane["items"], columns, 2),
                         *self.checked_rows(lane["items"], lane["lane"], columns, 2), Line([])]
         if (more := self.lanes - len(shown)) > 0:
@@ -569,6 +574,10 @@ class View:
         if board:
             self.forget(board, is_news)
         rows = draw()
+        if self.hover and self.pointer and self.hit(self.hits, *self.pointer) != self.hover:
+            self.hover = None  # the row went from under it, and only what is under it may be lit
+            self.stops, self.boxes, self.hits = [], [], []
+            rows = draw()
         aim, self.aimed = self.aimed, self.aim()
         if is_news and aim != self.aimed and self.led is None:
             self.turned = self.clock()
@@ -780,6 +789,7 @@ class View:
             case Mouse("move", x, y):
                 self.turned = self.clock() if self.selected else self.turned  # what he had selected is no longer
                 self.hover, self.selected, self.is_from_h = self.hit(self.hits, x, y), None, False
+                self.pointer = x, y
             case Mouse("press", x, y):
                 return self.press(self.hit(self.hits, x, y), x, y)
             case Mouse(("wheel up" | "wheel down") as way, x, y):
@@ -1032,7 +1042,7 @@ class View:
     # ---- keys
     def key(self, name: str) -> list[tuple]:
         if name in ("up", "down", "tab", "back tab", "enter", "esc"):
-            self.is_talking = False
+            self.is_talking = self.is_moved_on = False
         match name:
             case "up" | "down":
                 self.letter_was, self.is_from_h = "", False  # he has chosen what the next letter is for
@@ -1160,8 +1170,18 @@ class View:
             return self.begin(step, "")
         return self.ask("tick", step["id"])
 
+    def is_chosen(self) -> bool:
+        """Whether he went to the row that is selected."""
+        return bool(self.selected) and not self.is_moved_on
+
+    def last_did(self) -> int | None:
+        return next((n for n in reversed(self.did) if self.item(n)), None)
+
     def undone_by_u(self, kind: str, step: dict | None) -> int | None:
-        """What `u` takes back where he is, or None: then it is what he did last."""
+        """What `u` takes back where he is, or None: then it is what he did last. On a row he chose it is for that,
+        and else for what he did last here, or a slip on one item would cost him the tick on a different one."""
+        if not self.is_chosen() and (last := self.last_did()):
+            return last
         if not step and kind == "step":  # the row of one that isn't open
             step = self.item(self.selected[1])
         if step:

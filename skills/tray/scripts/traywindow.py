@@ -150,12 +150,16 @@ class WindowView(View):
     def is_lit(self) -> bool:
         """Whether something is lit under his pointer, now or in the rows drawn so far, but for what is only the
         window's."""
-        return bool(self.hover) and self.hover[0] not in (*PLACES, "shut", "window") \
+        return bool(self.hover) and self.hover[0] not in (*PLACES, "shut", "window", "command") \
             and any(target == self.hover for row in self.hits for *_, target in row)
 
     def aim(self) -> int | None:
         guide = self.only_guide()
         return self.step_of(guide)["id"] if guide else super().aim()
+
+    def is_chosen(self) -> bool:
+        """In a guide's own window `u` takes back nothing outside it."""
+        return bool(self.shown_guide()) or not self.is_alone and super().is_chosen()
 
     def in_sight(self, step: dict) -> bool:
         return bool(self.shown_guide()) or super().in_sight(step)
@@ -323,7 +327,8 @@ class WindowView(View):
             return SILENT
         guide = self.only_guide() if self.typing_on() is None else None
         if guide and self.in_sight(step := self.step_of(guide)):
-            return self.keys_of(["Tab box", *trayguide.keys(step, guide["steps"], True)], columns)
+            keys = trayguide.keys(step, guide["steps"], True)
+            return self.keys_of(["Tab box", *keys, *(["u undo"] if self.last_did() and "u undo" not in keys else [])], columns)
         text = super().hints(columns).replace("w width", "Esc close")
         return text if "Esc" in text or width(text) + 12 > columns else f"{text} · Esc close"
 
