@@ -21,10 +21,37 @@ class Replies(test_store.Store):
         super().setUp()
         self.plain, self.waits = self.file("PLAIN"), self.file("NEEDED", waits=True)
 
-    def assertJudged(self, text, lane="x", unfiled=(), stale=(), closed=()):
+    def assertJudged(self, text, lane="x", unfiled=(), stale=(), closed=(), done=(), yours=()):
         with traystore.transaction(self.d):
             got = trayhooks.judge(self.d, self.at(lane), trayhooks.waiting_entries(text))
-        self.assertEqual(got, trayhooks.Verdict(list(unfiled), list(stale), list(closed)))
+        self.assertEqual(got, trayhooks.Verdict(*map(list, (unfiled, stale, closed, done, yours))))
+
+    def guide(self, *bodies):
+        got = self.op("add", kind="guide", title="GUIDE", steps=[
+            {"title": f"s{n}", "body": body} for n, body in enumerate(bodies, 1)])
+        return got["id"], got["steps"]
+
+    def test_steps_of_a_guide(self):
+        guide, (a, b, c) = self.guide({}, {"needs": [1]}, {"needs": [1]})
+        for lane in ("x", "main"):
+            self.assertJudged(f"Waiting on you: T{guide}", lane=lane)
+            self.assertJudged(f"Waiting on you: T{b}, no rush", lane=lane)  # he did nothing on it yet
+        self.assertJudged(f"Waiting on you: T{b}", lane="y", closed=[b])
+        self.him("tick", a)
+        self.confirm()
+        self.assertJudged(f"Waiting on you: T{a}", done=[a])
+        self.him("untick", a)
+        self.confirm()
+        self.him("problem", a, "old menu")
+        self.assertJudged(f"Waiting on you: T{guide}, T{a}")  # the wake is on its way
+        self.confirm()
+        self.assertJudged(f"Waiting on you: T{guide}, T{a}", yours=[guide, a])
+        self.op("reply", id=a, rev=self.rev(a), text="It moved.")
+        self.assertJudged(f"Waiting on you: T{guide}, T{a}")
+        for step in (a, b, c):
+            self.him("tick", step)
+        self.confirm()
+        self.assertJudged(f"Waiting on you: T{guide}", yours=[guide])
 
     def waits_for(self, item):
         return self.d.execute("select need from follow where item=?", (item,)).fetchone()[0] == 1
@@ -317,6 +344,23 @@ class AfterACompaction(test_store.Store):
         self.assertIn(f'- T{item} (x, step, ticked, rev 2) "Run it"', told)
         self.assertIn("withdraw it with its rev", told)
         self.assertIn("None of it approves a push, merge, deploy, delete or spend", told)
+
+    def test_a_guide_and_its_steps(self):
+        got = self.op("add", session=self.ME, kind="guide", title="GUIDE",
+                      steps=[{"title": f"s{n}"} for n in range(1, 5)])
+        guide, (a, b, c, _) = got["id"], got["steps"]
+        self.him("tick", a)
+        self.him("problem", c, "old menu")
+        self.op("confirm", session=self.ME, seqs=self.pending(session=self.ME)["seqs"])
+        told = self.told()
+        for line in (f'- T{guide} (x, guide, 1 of 4 done, rev 1) "GUIDE"',
+                     f'- T{a} (x, step 1 of T{guide}, ticked, rev 2) "s1"',
+                     f'- T{c} (x, step 3 of T{guide}, open, rev 2) "s3", he said ["Hayden says it\'s wrong: '
+                     'old menu"], and he waits for your reply'):
+            self.assertIn(line + "\n", told)
+        self.assertNotIn(f"T{b} ", told)
+        self.assertIn("withdraw the guide once", told)
+        self.assertNotIn("Once you have dealt with a ticked", told)
 
     def test_an_answer_and_what_he_said(self):
         item = self.add("Which name?")

@@ -100,6 +100,8 @@ class Verdict(NamedTuple):
     unfiled: list[str]  # entries with no item that are none of a different lane's asks
     stale: list[int]    # items he has ticked or answered, with nothing on its way that would wake it
     closed: list[int]   # ones that are no open item of this lane, so it would wait there for nothing
+    done: list[int] = []   # finished steps of a guide, which stays there without them
+    yours: list[int] = []  # guides and steps where he waits for the session, not it for him
 
 
 def judge(d: sqlite3.Connection, at: traystore.At, entries: list[str]) -> Verdict:
@@ -116,16 +118,27 @@ def judge(d: sqlite3.Connection, at: traystore.At, entries: list[str]) -> Verdic
                    if not HOLDS_NOTHING_UP.search(entry)])
     known = {item["id"]: item for item in traystore.open_items(d, at, own=False)}
     waking = {w.item for w in traystore.waits_for(d, at.scope) if w.how == "wake"}
-    stale, closed = [], []
+    waking |= {known[number]["guide"] for number in waking if "guide" in known.get(number, ())}
+    stale, closed, done, yours = [], [], [], []
     for number in dict.fromkeys(n for numbers in named.values() for n in numbers):
         item = known.get(number)
         if number in waking or item and item["scope"] != traystore.lane_name(at.scope):
             continue
         if item is None:
-            closed.append(number)
+            if not is_open_step(d, at, number):
+                closed.append(number)
         elif item["state"] != "open":
-            stale.append(number)
-    return Verdict(unfiled, stale, closed)
+            (done if "guide" in item else stale).append(number)
+        elif item.get("unanswered") or item["kind"] == "guide" and not item["for_him"]:
+            yours.append(number)
+    return Verdict(unfiled, stale, closed, done, yours)
+
+
+def is_open_step(d: sqlite3.Connection, at: traystore.At, number: int) -> bool:
+    """A step he did nothing on isn't on the list by itself, and he can still be waited for there."""
+    return d.execute("select 1 from item where id=? and parent is not null and state='open' and "
+                     "(scope=? or ? and scope like ?)",
+                     (number, at.scope, at.is_lead, f"{at.key}/%")).fetchone() is not None
 
 
 def names(ids: list[int]) -> str:
@@ -149,6 +162,13 @@ def send_back(v: Verdict) -> str | None:
             f"The user has already ticked or answered {names(v.stale)}, so there is nothing left there "
             "for them to do. Withdraw it, or if it has to be done again, edit its text to say what is "
             "still wrong: that opens it again.")
+    if v.done:
+        why.append(f"The user has already done {names(v.done)}, and a finished step stays on its guide, so "
+                   "leave it out. If it has to be done once more, edit it with again: the reason.")
+    if v.yours:
+        why.append(f"There is nothing for the user to do on {names(v.yours)}: they wait for you. If every step "
+                   "is done, deal with that and withdraw the guide. If they asked something there or said a "
+                   "step is wrong or didn't work, check it, then edit it or answer with action reply.")
     if v.closed:
         why.append(
             f"Not an open item of this session, so don't wait there: {names(v.closed)}. It is closed, "
@@ -211,11 +231,12 @@ def item_line(item: dict) -> str:
     if item["state"] == "closed":
         how = "taken off the Tray by the user"
     else:
-        how = item["state"] + (", more about it follows" if item["rev"] is None else f", rev {item['rev']}")
-    head = f"- T{item['id']} ({item['scope']}, {item['kind']}, {how}) {traystore.quoted(item['title'])}"
+        how = item.get("done", item["state"]) + (", more about it follows" if item["rev"] is None else f", rev {item['rev']}")
+    kind = f"step {item['step']} of T{item['guide']}" if "guide" in item else item["kind"]
+    head = f"- T{item['id']} ({item['scope']}, {kind}, {how}) {traystore.quoted(item['title'])}"
     answer = f", answered {traystore.quoted(item['answer'])}" if item["answer"] else ""
     said = f", he said {traystore.quoted(item['he_said'])}" if item["he_said"] else ""
-    line = head + answer + said
+    line = head + answer + said + (", and he waits for your reply" if item.get("unanswered") else "")
     return line if units(line) <= LINE_MAX else f"{head}, more than fits here: call tray with action show"
 
 
@@ -264,7 +285,10 @@ def compacted(payload: dict, env) -> dict | None:
         "it asks beside its id, also where a rule says ids only." if shows in ("strip", "gone") else ""]
     after = [
         "Once you have dealt with a ticked or answered item, withdraw it with its rev."
-        if any(item["state"] in ("ticked", "answered") for item in items) else "",
+        if any(item["state"] in ("ticked", "answered") and "guide" not in item for item in items) else "",
+        "A finished step stays on its guide: withdraw the guide once all of it is done and dealt with. Where "
+        "Hayden waits for your reply, check the step, then edit it or answer with action reply."
+        if any(item["kind"] == "guide" and item["state"] == "open" for item in items) else "",
         "Nobody is in these lanes now, and this isn't finished there. Only a lane can change or close its "
         f"item: message it, or tell the user.\n{alone}" if alone else ""]
     room = TEXT_MAX - sum(units(part) + 2 for part in (*before, *after)) - len("On the Tray:\n")

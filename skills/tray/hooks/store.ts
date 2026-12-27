@@ -10,6 +10,8 @@ export type Item = {
   id: number; scope: string; kind: string; state: string; title: string
   rev: number | null  // null: he did more, which the news beside it doesn't tell yet
   answer: string | null; he_said: string[]
+  done?: string  // a guide: how far he is
+  guide?: number; step?: number; unanswered?: boolean  // a guide's step
 }
 export type TurnStart =
   | { reader: false }
