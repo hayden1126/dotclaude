@@ -47,7 +47,7 @@ def notice(t):
 def queued(t):
     return {"type": "attachment", "timestamp": stamp(t), "sessionId": SID,
             "attachment": {"type": "queued_command", "prompt": "one more thing",
-                           "origin": {"kind": "human"}}}
+                           "commandMode": "prompt", "origin": {"kind": "human"}}}
 
 
 def bang(t):
@@ -68,6 +68,19 @@ def approval(t):
     recorded on 2026-12-12)."""
     return dict(tool_result(t), toolUseResult={"plan": "# Plan", "isAgent": False,
                                                "filePath": "/p.md", "hasTaskTool": True})
+
+
+def plan_start(t):
+    """A plan a hook started, as recorded on 2026-12-26: approval's row but for who decided."""
+    return dict(approval(t), permissionDecision={"decision": "accept", "source": "hook",
+                                                 "reasonType": "hook", "reasonCode": "unknown"})
+
+
+def clicked(t):
+    """Hayden's approval of a plan with who decided on its row, as recorded on 2026-12-26."""
+    return dict(approval(t), permissionDecision={
+        "decision": "accept", "source": "user_temporary", "grantScope": "session",
+        "reasonCode": "unknown"})
 
 
 def answer(t):
@@ -114,7 +127,8 @@ class LastTurn(unittest.TestCase):
     def test_each_kind_of_input_is_a_turn(self):
         for make, kind in ((typed, "human"), (peer, "peer"), (notice, "task-notification"),
                            (queued, "human"), (bang, None), (answer, "answer"),
-                           (approval, "approval"), (refused, "refusal")):
+                           (approval, "approval"), (clicked, "approval"),
+                           (plan_start, "plan-start"), (refused, "refusal")):
             with self.subTest(make.__name__):
                 self.write(typed(self.t), make(self.t + 30))
                 self.assertEqual(lanelib.last_turn(self.path), (self.t + 30, kind))
@@ -124,6 +138,73 @@ class LastTurn(unittest.TestCase):
         agents = dict(tool_result(self.t + 30), toolUseResult={"plan": "# Plan", "isAgent": True})
         self.write(typed(self.t), agents)
         self.assertEqual(lanelib.last_turn(self.path), (self.t, "human"))
+
+    def test_whose_accept_a_plans_row_holds(self):
+        row = approval(self.t)
+        self.assertTrue(lanelib.plan_was_haydens(row))  # an older row names no decision
+        for decided, his in ((None, True), ({"source": "user_temporary"}, True),
+                             ({"source": "user_permanent"}, True), ({"source": "hook"}, False),
+                             ({"source": "config"}, False), ({"source": None}, False),
+                             ({"decision": "accept"}, False), ("user", False)):
+            with self.subTest(decided=decided):
+                self.assertIs(lanelib.plan_was_haydens(dict(row, permissionDecision=decided)), his)
+
+    def test_a_plan_started_with_no_input_of_haydens_since_is_unclicked(self):
+        def at(make, n, text=None):
+            rec = make(self.t + n)
+            if text is not None:
+                rec["message"]["content"] = text
+            return rec
+
+        def typed_mid_turn(n, text, mode="prompt"):
+            rec = queued(self.t + n)
+            rec["attachment"].update(prompt=text, commandMode=mode)
+            return rec
+
+        start = at(plan_start, 10)
+        compact = "/compact Keep the exact ids."
+        for name, rows, want in (
+                ("no plan", [], False),
+                ("a start", [start], True),
+                ("a click", [at(clicked, 10)], False),
+                ("a click, then a start", [at(clicked, 5), start], True),
+                ("a start, then a click", [start, at(clicked, 20)], False),
+                ("he typed", [start, at(typed, 20)], False),
+                ("he typed mid-turn", [start, queued(self.t + 20)], False),
+                ("he sent it before the start", [start, queued(self.t + 5)], True),
+                ("the same, and typed after", [start, queued(self.t + 5), at(typed, 20)], False),
+                ("he sent an image", [start, at(typed, 20, [{"type": "image"}])], False),
+                ("he answered a dialog", [start, at(answer, 20)], False),
+                ("he typed before it", [at(typed, 5), start], True),
+                ("a pass typed /compact", [start, at(typed, 20, compact)], True),
+                ("a pass typed it mid-turn", [start, typed_mid_turn(20, compact)], True),
+                ("a pass typed its prompt",
+                 [start, at(typed, 20, lanelib.resume_text(".lane/STATUS.md", True, True))], True),
+                ("lane open typed", [start, at(typed, 20, "You are lane `x`. Plan it.")], True),
+                ("a lane wrote", [start, at(peer, 20)], True),
+                ("a job ended", [start, at(notice, 20)], True),
+                ("a ! or slash command", [start, at(bang, 20)], True),
+                ("a ! command mid-turn", [start, typed_mid_turn(20, "ls", "bash")], True),
+                ("a prompt that opens with a path",
+                 [start, typed_mid_turn(20, "/tmp/x.png is wrong")], False),
+                ("a slash command mid-turn", [start, typed_mid_turn(20, "/cost")], True),
+                ("one with a dot", [start, typed_mid_turn(20, "/speckit.plan x")], True),
+                ("he refused a call", [start, at(refused, 20)], True),
+                # File order, not stamps: the wall clock steps.
+                ("a start stamped early", [at(typed, 20), start], True)):
+            with self.subTest(name):
+                self.write(typed(self.t), *rows)
+                self.assertIs(lanelib.plan_unclicked(self.path), want)
+
+    def test_an_unreadable_transcript_never_says_whose_the_plan_was(self):
+        self.assertIs(lanelib.plan_unclicked(self.path), False)  # no file: no plan
+        self.write(plan_start(self.t), raw=b'{"type":"user","mess\n')
+        with self.assertRaisesRegex(lanelib.TurnUnread, "line 2 won't parse"):
+            lanelib.plan_unclicked(self.path)
+        fifo = os.path.join(self.dir, "fifo.jsonl")
+        os.mkfifo(fifo)
+        with self.assertRaisesRegex(lanelib.TurnUnread, "is no regular file"):
+            lanelib.plan_unclicked(fifo)
 
     def test_an_input_of_a_kind_not_seen_yet_counts(self):
         # Fails closed: auto-continuation (a usage limit's reset resuming work) turned up in one
@@ -314,6 +395,11 @@ class DoneTurns(test_cli.Fakes):
                 self.assertIn("after its record's last write", p.stderr)
                 self.assertIn("Message the lane (`lane addr chart-fix`)", p.stderr)
                 self.assertRefusedUntouched(p, claude)
+        self.transcript_of(plan_start(self.w + 60))
+        p = self.run_lane("done", "chart-fix")
+        self.assertIn(f"lane chart-fix's session {SID} took a turn (a plan that started without "
+                      "Hayden's click)", p.stderr)
+        self.assertRefusedUntouched(p, claude)
         later = self.w + 120  # the lane writes its record again: newer than every turn
         os.utime(self.record("chart-fix"), (later, later))
         self.assertClosed(self.lane("done", "chart-fix"))

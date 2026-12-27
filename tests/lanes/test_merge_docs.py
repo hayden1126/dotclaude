@@ -246,6 +246,10 @@ HIS = [
     rec(type="user", message={"role": "user", "content": [
         {"type": "tool_result", "content": "plan: User has approved your plan."}]},
         toolUseResult={"plan": "# Plan", "isAgent": False, "filePath": "/p.md"}),
+    rec(type="user", permissionDecision={"decision": "accept", "source": "user_temporary"},
+        message={"role": "user", "content": [
+            {"type": "tool_result", "content": "click: User has approved your plan."}]},
+        toolUseResult={"plan": "# Plan", "isAgent": False, "filePath": "/p.md"}),
     rec(type="user", toolDenialKind="user-rejected", message={"role": "user", "content": [
         {"type": "tool_result", "is_error": True, "content": "refused: not that file"}]}),
 ]
@@ -271,6 +275,11 @@ NOT_HIS = [
     rec(type="user", message={"role": "user", "content": [
         {"type": "tool_result", "content": "agentplan: approved"}]},
         toolUseResult={"plan": "# Plan", "isAgent": True, "filePath": "/p.md"}),
+    rec(type="user", permissionDecision={"decision": "accept", "source": "hook",
+                                         "reasonType": "hook", "reasonCode": "unknown"},
+        message={"role": "user", "content": [
+            {"type": "tool_result", "content": "hookstart: User has approved your plan."}]},
+        toolUseResult={"plan": "# Plan", "isAgent": False, "filePath": "/p.md"}),
     rec(type="user", isSidechain=True, origin={"kind": "human"},
         message={"role": "user", "content": "sidechain: Hayden said go"}),
 ]
@@ -290,13 +299,15 @@ class RelayRecipe(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         lines = p.stdout.splitlines()
         self.assertEqual(len(lines), len(HIS), p.stdout)
-        for line, word in zip(lines, ("typed:", "queued:", "dialog:", "plan:", "refused:")):
+        for line, word in zip(lines, ("typed:", "queued:", "dialog:", "plan:", "click:",
+                                     "refused:")):
             self.assertTrue(line.startswith("2026-12-02T10:00:00.000Z "), line)
             self.assertIn(word, line)
         self.assertIn("SECOND-ANSWER", p.stdout)  # nothing is cut (review round 2)
         self.assertIn("NOTE-not-with-admin", p.stdout)  # his dialog note (review round 4)
         for word in ("peer:", "assistant:", "Base directory", "Another Claude", "task-notification",
-                     "Stop hook", "tool:", "rule:", "agentplan:", "sidechain:"):
+                     "Stop hook", "tool:", "rule:", "agentplan:", "hookstart:",
+                     "sidechain:"):
             self.assertNotIn(word, p.stdout)
 
     def test_the_doc_names_the_transcript_dir_as_claude_code_spells_it(self):

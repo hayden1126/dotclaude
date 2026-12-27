@@ -21,6 +21,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 HOOKS = os.path.join(REPO, "hooks")
 sys.path.insert(0, HOOKS)
 import improver_collect as ic  # noqa: E402
+sys.path.insert(0, os.path.join(REPO, "skills", "lanes", "scripts"))
+import lanelib  # noqa: E402
 
 SCRIPT = os.path.join(HOOKS, "improver_collect.py")
 DAY = ic.DAY
@@ -404,6 +406,23 @@ class Commands(unittest.TestCase):
 
     def test_a_call_with_no_recorded_decision_is_unknown(self):
         self.assertEqual(counts(bash("npm publish", permissionDecision=None))["risky:publish:unknown"], 1)
+
+
+    def plan(self, decided, **result):
+        """The two plan counts of a session whose one call was a plan that went through."""
+        recs = bash("", permissionDecision=decided,
+                    toolUseResult={"plan": "# Plan", "isAgent": False, **result})
+        recs[0]["message"]["content"][0].update(name="ExitPlanMode", input={"plan": "# Plan"})
+        n = counts(recs)
+        return n.get("you:accepted-plan", 0), n.get("unclicked-plan", 0)
+
+    def test_whose_accept_started_a_plan(self):
+        for decided in (None, {}, {"source": "user_temporary"}, {"source": "user_permanent"},
+                        {"source": "hook"}, {"source": "config"}):
+            with self.subTest(decided=decided):
+                his = lanelib.plan_was_haydens({"permissionDecision": decided})
+                self.assertEqual(self.plan(decided), (1, 0) if his else (0, 1))
+        self.assertEqual(self.plan({"source": "hook"}, isAgent=True), (0, 0))  # an agent's
 
 
 class RunTest(unittest.TestCase):

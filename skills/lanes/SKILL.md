@@ -57,6 +57,8 @@ an unregistered worktree: `lane whoami` tells you which.
    --private-fix`, from the main checkout only, flags a lane that fixes a private finding:
    while it is open, every push from the repo asks, opted in or not, those two included,
    until `lane done` clears the flag.
+   `lane init --plan-start` (his click again) lets a lane's plan start without his accept
+   ("Plans that start by themselves" below).
 2. **New lane:** `lane new chart-fix --claim 42 --goal "fix the axis labels" --files src/chart/
    --overlaps api-docs --done-when "axis test green"`. It fetches (and refuses if the fetch
    fails: a lane branches only from the commit the remote reports), branches from `origin/main`
@@ -277,7 +279,7 @@ an unregistered worktree: `lane whoami` tells you which.
    plan mode and plans that item at once, and Hayden approves during the wait. It keeps its cap
    slot meanwhile. Its turns end on the plan ask, then on `Waiting on lead: merge turn for #N`.
    A merge turn that comes before the approval leaves the ask open: the lane merges main and its
-   PR as usual. After approval it may build early, in a second checkout, never by switching its
+   PR as usual. After approval (or, in a `--plan-start` repo, once its plan started by itself) it may build early, in a second checkout, never by switching its
    folder. Every `lane next` verb runs sandboxed:
    - First a bare `gh pr list --head <b> --state all`: on any PR, pick another name. Then `lane
      next start <b>` checks `<b>` out from the base in `<lane>/.lane-next/tree`; a commit there
@@ -524,7 +526,8 @@ inherits the lead from it.
         renumber the version if taken; carry the lead's notes from `<lead-branch>` before your
         next push" (Lifecycle, step 6). When it is parked, run `lane open <id>` first, with no
         ask: a parked lane has no session to read the message. It opens in plan mode, so it
-        stops for Hayden's plan approval before it merges.
+        stops for Hayden's plan approval before it merges. In a `--plan-start` repo its plan may
+        start by itself, and the merge still waits for his yes.
       - **Its install released by step 3:** "#N merged and the lead's reinstall from main
         released your install: merge origin/main, then reinstall from your worktree before
         ready; renumber the version if taken", plus the carry when it is next.
@@ -638,6 +641,8 @@ inherits the lead from it.
             continue
         a = r.get("attachment") if isinstance(r.get("attachment"), dict) else {}
         t = r.get("toolUseResult") if isinstance(r.get("toolUseResult"), dict) else {}
+        d = r.get("permissionDecision")  # who accepted a plan; older rows lack it
+        his = d is None or (isinstance(d, dict) and str(d.get("source")).startswith("user"))
         if r.get("isMeta") or r.get("isSidechain"):
             continue
         text = None
@@ -647,7 +652,8 @@ inherits the lead from it.
             notes = {q: a.get("notes") for q, a in (t.get("annotations") or {}).items()
                      if isinstance(a, dict) and a.get("notes")}
             text = {"answers": t["answers"], "notes": notes} if notes else t["answers"]
-        elif ("plan" in t and t.get("isAgent") is not True) or r.get("toolDenialKind") == "user-rejected":
+        elif (("plan" in t and t.get("isAgent") is not True and his)
+              or r.get("toolDenialKind") == "user-rejected"):
             text = r["message"]["content"]
         if text is not None:
             print(r.get("timestamp"), json.dumps(text))
@@ -656,7 +662,9 @@ inherits the lead from it.
 
     It keeps his typed prompts (also those typed while the lane worked), his question-dialog
     answers with any note he added, plan approvals and refusals of a tool call with his note. It
-    drops what only looks like a turn: skill bodies, other sessions' messages, task notices. Some
+    drops what only looks like a turn: skill bodies, other sessions' messages, task notices, and
+    a plan that a hook started without his click, whose result says "User has approved your
+    plan" all the same: that is never his approval. Some
     lines print as typed but aren't his: the lane's first prompt, which `lane open` sends, and what
     a /pass sends (`/compact ...` and "Read your lane record ..., then continue with the approved
     next step.": its "approved" is the pass's, not a new word of his).
@@ -676,6 +684,32 @@ your Asks for Hayden", and one flagged `unanswered` gets "your last prompt has n
 checkout's `.claude/worktrees/`, but branched from the lane's HEAD (live probe, 2026-10-11). The
 stale-base trap (`worktree.baseRef`) therefore bites only a session rooted in the main checkout.
 
+## Plans that start by themselves
+
+In a repo with `lane init --plan-start` on (off by default), `hooks/plan_start.py` accepts a lane's
+plan in Hayden's place, in auto mode, when all of these hold (Hayden's design, 2026-12-26;
+docs/lanes.md, "Plans that start without a click"):
+
+- The session is the lane's main session, in plan mode.
+- The plan has one complete `## Start` section: `Wants:` (what he wants, two lines), `Spend: none`,
+  `Open choices: none`, `Picks:` (each choice made for him and how to undo it, or `none`).
+- When its Research names a file, a `reviewer` agent (`model: sonnet`) called since his last input
+  has finished, and a `Review:` line says what it found and what changed.
+
+On anything else the plan dialog opens as before. An open choice is a question: ask it in the
+question dialog before the plan, not in it. A plan that spends says what, and waits for him.
+
+**Such a start is not his approval.** The tool result says "User has approved your plan" all the
+same, and a note from the hook corrects it. Never cite it as his yes, never put an approval marker
+on it, and never tell another lane that he approved it. Pushes, merges, deploys, deletes and spend
+keep the asks they have. Until he types a prompt in that lane, or accepts a plan himself, the hook
+also asks him before a call that visibly writes outside this PC: a connector's write, a published
+page, a write by gh or curl, a sandbox-off `ssh`. A dialog answer or a slash command doesn't
+end that.
+
+`lane init --no-plan-start` turns it off for the repo, with no ask. An `ask` rule for `ExitPlanMode`
+in the user settings turns it off everywhere.
+
 ## Who asks Hayden what
 
 Hayden reads the lead's window and every lane's, so each ask has one owner, and the other
@@ -684,7 +718,7 @@ what").
 
 | Ask or step | Owner | How |
 |---|---|---|
-| The lane's plan, design picks | the lane | its window and its record's Asks for Hayden |
+| The lane's plan, design picks | the lane | its window and its record's Asks for Hayden; in a `--plan-start` repo a plan with a complete `## Start` section needs no ask ("Plans that start by themselves") |
 | Push, merge | the lane | on Hayden's approval in its window (a merge a repo's own skill gives the lead: the lead, in its window, The lead step 10); in a `--push-ok` repo with no lane flagged `--private-fix`, a shared lane's push of its own `lane/<id>` and, in a private repo, the lead's push of the lead branch need none (Lifecycle, step 6) |
 | Draft PR | the lane | covered by the approved push that opens it, no ask of its own |
 | Ready | the lane | no ask: marks it ready once its gates pass (Lifecycle, step 6), then reports it in its window |
@@ -699,9 +733,9 @@ what").
 | `lane park` of a lane waiting its merge turn | the lead | on the lane's `park me`, no ask: `lane open` undoes it |
 | `lane park --self` | the lane | when the lead's message asks it to park, no ask: `lane open` undoes it |
 | `lane handover <id>` to another device or person | the lead | when Hayden asks for it; the receiver runs a bare `lane sync` (in a repo opted in with `--push-ok`), then `lane new <id> --branch <b> --reuse-branch`, whose lane starts at origin's branch |
-| `lane open` of a parked lane at its merge turn | the lead | no ask (step 7.6): it opens in plan mode, so Hayden approves its plan first |
+| `lane open` of a parked lane at its merge turn | the lead | no ask (step 7.6): it opens in plan mode, so Hayden approves its plan first, or in a `--plan-start` repo the plan may start by itself and the merge asks him |
 | More PRs to come on the lane | the lane | `Keep open: <why>` at the top of its Next |
-| The next item's plan, during the merge wait | the lane | plan mode once its PR only waits its turn; Hayden approves in its window (Lifecycle, step 6) |
+| The next item's plan, during the merge wait | the lane | plan mode once its PR only waits its turn; Hayden approves in its window (Lifecycle, step 6), or in a `--plan-start` repo it may start by itself |
 | A `Keep open:` lane's pass after its merge | the lane | on its own `lane next wait-release` exiting 0 (Lifecycle, step 6), no ask |
 | An act past the lane's worktree (an install from it, a cap slot), or a step the lead must run | the lead | the lane messages the lead first (Lifecycle, step 3); the lead asks Hayden only when it needs his ok |
 
@@ -792,7 +826,7 @@ they run inherit their sandbox.
 
 `ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `handover`, `go`, `sync`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
 them. Each call meets the excluded-command guard first (docs/delegation.md), and the asks on
-`init --setup`, `init --root`, `init --push-ok`, `init --coord-repo`, `init --status-limit` and `done --abandon` still win over
+`init --setup`, `init --root`, `init --push-ok`, `init --plan-start`, `init --coord-repo`, `init --status-limit` and `done --abandon` still win over
 the allow rules.
 
 ## What to write where

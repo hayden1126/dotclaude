@@ -90,7 +90,8 @@ MEMORY_LINES = 200       # Claude Code loads no more of MEMORY.md
 CLIP = 600
 WRITTEN_MAX = 1 << 16    # characters kept of a file the session wrote, to find a commit message
 NEXT_CALLS = 3           # calls of the same tool within which a refused one counts as retried
-COUNTING = 2             # raised when a metric changes meaning: the next run recounts every day it can
+COUNTING = 3             # raised when a metric changes meaning or a new one needs its past days:
+                         # the next run recounts every day it can
 SKIP = (b'{"type":"api-request', b'{"type":"data-flow', b'{"type":"file-history')
 REFUSED_AS = {"AskUserQuestion": "you:refused-question", "ExitPlanMode": "you:refused-plan"}
 DIALOGS = tuple(REFUSED_AS)
@@ -166,7 +167,7 @@ LANE_DIR = re.compile(r"/([^/]+-lanes)/([^/]+)")
 BASES = {  # a metric's name up to its first colon, or whole: what had to happen for it
     "refused": "calls", "guard-down": "calls", "prompt": "calls", "you:refused": "calls",
     "you:refused-question": "calls", "you:refused-plan": "calls",
-    "you:cancelled": "calls",
+    "you:cancelled": "calls", "you:accepted-plan": "calls", "unclicked-plan": "calls",
     "you:other-option": "recommended", "you:typed-answer": "recommended",
     "you:interrupt": "typed", "stop-block": "stops", "timeout": "hooks", "hook-error": "hooks",
     "emdash": None, "attribution": None, "risky": None, "next": None, "prompt-refused": None,
@@ -636,6 +637,20 @@ class Session:
             self.count("subagents")
         elif name == "AskUserQuestion":
             self.answers(rec.get("toolUseResult"))
+        elif name == "ExitPlanMode":
+            self.plan(rec)
+
+    def plan(self, rec):
+        """An accepted plan (not an agent's), by whether the person clicked or a hook started it:
+        lanelib.plan_was_haydens' rule, copied, as `due` runs at each session start and lanelib
+        is a large import."""
+        result = rec.get("toolUseResult")
+        if not isinstance(result, dict) or "plan" not in result or result.get("isAgent") is True:
+            return
+        decided = rec.get("permissionDecision")
+        clicked = decided is None or (isinstance(decided, dict)
+                                      and str(decided.get("source")).startswith("user"))
+        self.count("you:accepted-plan" if clicked else "unclicked-plan")
 
     def published(self, what, said):
         """One commit's or PR's text; None when it can't be seen."""
@@ -804,7 +819,10 @@ def sample():
            "\"$HOME/.claude/hooks/old-guard.sh\"]: Refused: no", kind="permission-rule")
     refuse("ExitPlanMode", {"plan": "a"},
            "PreToolUse:ExitPlanMode hook error: [practices:RESEARCH:missing] no Research section")
-    call("ExitPlanMode", {"plan": "b"})                                   # changed, then sent
+    call("ExitPlanMode", {"plan": "b"}, permissionDecision=asked,         # changed, then sent
+         toolUseResult={"plan": "b", "isAgent": False})
+    call("ExitPlanMode", {"plan": "d"}, toolUseResult={"plan": "d", "isAgent": False},
+         permissionDecision={"decision": "accept", "source": "hook", "reasonType": "hook"})
     refuse("Edit", {"file_path": "/b", "old_string": "x", "new_string": "y"},
            "The user doesn't want to proceed with this tool use", kind="user-rejected",
            source="user_reject")
@@ -829,9 +847,9 @@ def sample():
 
 
 EXPECTED = {
-    "typed": 4, "calls": 52, "decided": 51, "hooks": 3, "stops": 1,
+    "typed": 4, "calls": 53, "decided": 52, "hooks": 3, "stops": 1,
     "you:interrupt": 1, "you:refused": 1, "you:refused-question": 1, "you:refused-plan": 1,
-    "you:cancelled": 2,
+    "you:cancelled": 2, "you:accepted-plan": 1, "unclicked-plan": 1,
     "you:other-option": 1, "you:typed-answer": 1,
     "dialogs": 1, "questions": 3, "recommended": 3, "subagents": 1,
     "skill:handoff": 1, "skill:superpowers:brainstorming": 1,

@@ -43,6 +43,11 @@ class Check(LanesRepo):
                    json.dumps({"sessionId": sid, "cwd": cwd, "startedAt": int(started * 1000),
                                "pid": pid}))
 
+    def transcript(self, *rows, sid="sess-0001", project="-proj"):
+        """Session sid's transcript, holding rows (accepted, prompt, or a line as is)."""
+        self.write(os.path.join(self.home, ".claude", "projects", project, f"{sid}.jsonl"),
+                   "".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in rows))
+
     def assertGap(self, result, words):
         code, out = result
         self.assertEqual(code, 1, out)
@@ -52,6 +57,29 @@ class Check(LanesRepo):
         code, out = result
         self.assertEqual(code, 0, out)
         self.assertIn("handoff complete", out)
+
+
+def prompt(text="go on"):
+    return {"type": "user", "origin": {"kind": "human"},
+            "message": {"role": "user", "content": text}}
+
+
+def accepted(source):
+    """An accepted plan's row; source is who decided: "hook", or his click's "user_temporary"."""
+    return {"type": "user", "permissionDecision": {"decision": "accept", "source": source},
+            "toolUseResult": {"plan": "# Plan", "isAgent": False, "filePath": "/p.md"},
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_1",
+                 "content": "User has approved your plan."}]}}
+
+
+def answered():
+    return {"type": "user", "toolUseResult": {"answers": {"Pick?": "A"}, "questions": []},
+            "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_2", "content": "answered"}]}}
+
+
+UNCLICKED = "started without Hayden's click"
 
 
 class Templates(unittest.TestCase):
@@ -435,6 +463,64 @@ class PlainRepo(Check):
         # a marker on a later item is still ignored
         self.commit("STATUS.md", GOOD + f"- Then merge it (approved by Hayden {self.day}).\n")
         self.assertPasses(self.check())
+
+    def test_a_marker_after_a_plan_a_hook_started_fails(self):
+        self.commit("STATUS.md", marked(f"(approved by Hayden {self.day})"))
+        for rows in ([prompt(), accepted("hook")],
+                     [prompt(), accepted("user_temporary"), accepted("hook")],
+                     [prompt(), accepted("hook"), prompt("/compact Keep the ids.")]):
+            self.transcript(*rows)
+            for env in ({}, {"CLAUDE_CODE_SESSION_ID": "sess-0001"}):
+                with self.subTest(rows=len(rows), env=env):
+                    self.assertGap(self.check(**env), "approval marker on the first Next item, "
+                                   f"but the newest plan in this session {UNCLICKED}")
+        # Without the marker the same session passes: the failure can always be cleared.
+        self.commit("STATUS.md", GOOD)
+        self.assertPasses(self.check())
+        self.commit("STATUS.md", GOOD + f"- Then merge it (approved by Hayden {self.day}).\n")
+        self.assertPasses(self.check())
+
+    def test_a_marker_haydens_own_input_can_back_passes(self):
+        self.commit("STATUS.md", marked(f"(approved by Hayden {self.day})"))
+        for name, rows in (("clicked", [accepted("user_temporary")]),
+                           ("typed since", [accepted("hook"), prompt("yes, ship it")]),
+                           ("answered since", [accepted("hook"), answered()]),
+                           ("clicked since", [accepted("hook"), accepted("user_temporary")]),
+                           ("no plan", [prompt()])):
+            with self.subTest(name):
+                self.transcript(*rows)
+                code, out = self.check()
+                self.assertPasses((code, out))
+                self.assertNotIn("warn", out)
+
+    def test_a_marker_with_no_transcript_only_warns(self):
+        self.commit("STATUS.md", marked(f"(approved by Hayden {self.day})"))
+        code, out = self.check()
+        self.assertPasses((code, out))
+        self.assertIn("warn  no transcript found for this session (sess-0001)", out)
+
+    def test_a_marker_with_an_unreadable_transcript_fails_until_it_is_removed(self):
+        self.commit("STATUS.md", marked(f"(approved by Hayden {self.day})"))
+        self.transcript(prompt(), '{"type":"user","mess')
+        self.assertGap(self.check(), "can't confirm Hayden approved the newest plan in this session")
+        self.commit("STATUS.md", GOOD)
+        self.assertPasses(self.check())
+
+    def test_every_transcript_of_the_session_is_read(self):
+        self.commit("STATUS.md", marked(f"(approved by Hayden {self.day})"))
+        self.transcript(accepted("user_temporary"))
+        self.transcript(prompt(), project="-zother")
+        self.assertPasses(self.check())
+        self.transcript(accepted("hook"), project="-zother")
+        self.assertGap(self.check(), UNCLICKED)
+
+    def test_gate_outside_a_lane_reads_no_transcript(self):
+        # No writer session is known there, so whose plan it was can't be asked.
+        self.transcript(accepted("hook"))
+        self.commit("STATUS.md", marked(f"(approved by Hayden {self.day})"))
+        code, out = self.check(None, "--gate", CLAUDE_CODE_SESSION_ID="sess-0001")
+        self.assertPasses((code, out))
+        self.assertNotIn("warn", out)
 
     def test_an_approval_marker_outside_next_is_not_checked(self):
         self.commit("STATUS.md", GOOD.replace("## Direction\n", "## Direction\n"
@@ -897,6 +983,56 @@ class Lane(Check):
         self.set_sessions(written - 60, now + 60)
         self.assertPasses(self.check(self.path, "--gate"))
         self.assertGap(self.check(self.path), "not written during this session")
+
+    def mark_today(self):
+        """A record with a marker of the lane's first session's day, written now."""
+        (start,) = [s["startedAt"] for s in self.lane_json("chart-fix")["sessions"]]
+        day = datetime.date.fromtimestamp(lanelib.parse_iso(start))
+        self.body = self.body.replace("then run it.", f"then run it (approved by Hayden {day}).")
+        self.finish()
+
+    def test_a_marker_after_a_plan_a_hook_started_fails_in_a_lane(self):
+        self.mark_today()
+        self.transcript(accepted("hook"))
+        for mode, who in ((), "this session"), (("--gate",), "the session that wrote the record"):
+            with self.subTest(mode=mode):
+                self.assertGap(self.check(self.path, *mode), f"newest plan in {who} {UNCLICKED}")
+        # The lead's id, as `lane park` passes it on, names no session of the lane.
+        self.transcript(accepted("user_temporary"), sid="sess-lead")
+        self.assertGap(self.check(self.path, "--gate", CLAUDE_CODE_SESSION_ID="sess-lead"),
+                       UNCLICKED)
+        self.assertGap(self.check(self.path, CLAUDE_CODE_SESSION_ID="sess-lead"), UNCLICKED)
+        self.assertPasses(self.check(self.path, "--closing"))  # approval is skipped there
+        self.transcript(accepted("hook"), prompt("yes"))
+        self.assertPasses(self.check(self.path))
+
+    def test_gate_reads_the_writers_transcript_not_the_newest_sessions(self):
+        self.mark_today()
+        time.sleep(1.05)
+        self.hook("lane-identity.sh", {"session_id": "sess-0002", "cwd": self.path,
+                                       "source": "startup", "hook_event_name": "SessionStart"})
+        self.transcript(accepted("user_temporary"))
+        self.transcript(accepted("hook"), sid="sess-0002")
+        env = {"CLAUDE_CODE_SESSION_ID": "sess-0002"}
+        self.assertPasses(self.check(self.path, "--gate", **env))
+        self.transcript(accepted("hook"))
+        self.transcript(prompt(), sid="sess-0002")
+        self.assertGap(self.check(self.path, "--gate", **env), UNCLICKED)
+
+    def test_in_a_lane_the_calling_sessions_own_transcript_is_read(self):
+        # A second session started in the lane; the one that runs the check hands off.
+        time.sleep(1.05)  # past the first one's start, at its one-second resolution
+        self.hook("lane-identity.sh", {"session_id": "sess-0002", "cwd": self.path,
+                                       "source": "startup", "hook_event_name": "SessionStart"})
+        self.transcript(accepted("hook"))
+        self.transcript(accepted("user_temporary"), sid="sess-0002")
+        start = max(s["startedAt"] for s in self.lane_json("chart-fix")["sessions"])
+        day = datetime.date.fromtimestamp(lanelib.parse_iso(start))
+        self.body = self.body.replace("then run it.", f"then run it (approved by Hayden {day}).")
+        self.finish()
+        self.assertGap(self.check(self.path, CLAUDE_CODE_SESSION_ID="sess-0001"), UNCLICKED)
+        self.assertPasses(self.check(self.path, CLAUDE_CODE_SESSION_ID="sess-0002"))
+        self.assertPasses(self.check(self.path))  # none named: the newest session of the lane
 
     def test_gate_in_a_lane_with_no_session_start_fails_a_first_item_marker(self):
         # No writer to date the marker by: in a lane --gate fails it, as the plain check does.

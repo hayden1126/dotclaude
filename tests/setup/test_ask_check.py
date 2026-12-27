@@ -20,7 +20,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 HOOK = os.path.join(REPO, "hooks", "ask-check.sh")
 SKILL = os.path.join(REPO, "skills", "lanes", "SKILL.md")
 sys.path.insert(0, os.path.join(REPO, "tests", "lanes"))
-from _fixture import LanesRepo  # noqa: E402  (on sys.path from the line above)
+from _fixture import LanesRepo, lanelib  # noqa: E402  (on sys.path from the line above)
 
 SID = "6f1d2c3b-8a9e-4f00-b1c2-d3e4f5a6b7c8"
 NOTICE = ("<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n"
@@ -72,6 +72,13 @@ def denied(tid, prefix="PreToolUse:AskUserQuestion hook error: ", blocks=False):
 def answered(tid):
     return result(tid, 'User has answered your questions: "Tea or coffee?"="Tea".',
                   tur={"questions": [], "answers": {"Tea or coffee?": "Tea"}})
+
+
+def plan_accepted(tid, source=None):
+    """An accepted plan's result: source is who decided, None for an older row without one."""
+    row = result(tid, "User has approved your plan. You can now start coding.",
+                 tur={"plan": "# Plan", "isAgent": False, "filePath": "/p.md"})
+    return dict(row, permissionDecision={"decision": "accept", "source": source}) if source else row
 
 
 def agent_done(tid):
@@ -203,6 +210,39 @@ class Check(Harness, unittest.TestCase):
         self.entries([typed(), *report_rows(), use("p", "ExitPlanMode"),
                       result("p", "User has approved your plan.")])
         self.assertIsNone(self.fire())
+
+    def test_a_plan_hayden_clicked_starts_a_new_window(self):
+        for source in (None, "user_temporary"):
+            with self.subTest(source=source):
+                self.entries([typed(), *report_rows(), use("p", "ExitPlanMode"),
+                              plan_accepted("p", source)])
+                self.assertIsNone(self.fire())
+
+    def test_a_plan_a_hook_started_keeps_the_window(self):
+        # Hayden saw nothing: the report before it is still unchecked, and a deny still counts.
+        started = [use("p", "ExitPlanMode"), plan_accepted("p", "hook")]
+        self.entries([typed(), *report_rows(), *started])
+        self.assertDenied(self.fire(), "report")
+        self.entries([typed(), *report_rows(), use("q1", "AskUserQuestion"), denied("q1"),
+                      *started])
+        self.assertIsNone(self.fire())
+
+    def test_a_plan_a_hook_started_keeps_the_window_without_lanelib(self):
+        mod = load_module()
+        mod.lanelib = None
+        self.entries([typed(), *report_rows(), use("p", "ExitPlanMode"),
+                      plan_accepted("p", "hook")])
+        self.assertTrue(mod.window(self.transcript)["report"])
+
+    def test_it_reads_who_accepted_a_plan_as_lanelib_does(self):
+        # ask_check keeps a copy of the rule, since it runs without lanelib too.
+        mod, row = load_module(), plan_accepted("p")
+        for decided in (None, {}, "user", {"source": None}, {"source": "user_temporary"},
+                        {"source": "user_permanent"}, {"source": "hook"}, {"source": "config"}):
+            with self.subTest(decided=decided):
+                rec = dict(row, permissionDecision=decided)
+                self.assertIs(mod.plan_was_haydens(rec), lanelib.plan_was_haydens(rec))
+        self.assertTrue(mod.plan_was_haydens(row))
 
     def test_a_rejected_plan_keeps_the_window(self):
         self.entries([typed(), *report_rows(), use("p", "ExitPlanMode"),
