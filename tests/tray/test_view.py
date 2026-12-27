@@ -116,7 +116,7 @@ class Looks(Drawn):
         text = self.draw(board(
             item(1, "Later", waits=False), item(2, LONG, copy="ls"), item(3, "A freeze", "note"),
             item(4, "Old", state="ticked"), closed=[item(5, state="closed", reason="done")]))
-        self.assertTrue(text.startswith(" Tray · x "), text)
+        self.assertTrue(text.startswith("   ⤢  Tray · x "), text)
         for row in ("╭─ For you  2  ───", "│ ☐ ▸ Run the order note migration in      copy  │",
                     "│     production, before deploying the…          │", "│ ☐ ▸ Later  ",
                     "│ ▸ 1 done, the session is checking           ↶  │", "╭─ Keep at hand ──",
