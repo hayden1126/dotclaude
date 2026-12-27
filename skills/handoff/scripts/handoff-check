@@ -6,6 +6,9 @@ in a plain repo (the root STATUS.md). Checks:
   clean      the repo's own config sets no filter clean or process command and no lfs.extension
              key (git status would run it; global and system ones pass), and the tree is clean, or each leftover's
              repo-relative path is named in the status file; agent worktrees (.claude/worktrees/) and sandbox /dev/null stubs never count
+             In a lane, so are the files git status doesn't show (lanelib.hidden_files: flagged
+             assume-unchanged or skip-worktree, or hidden by the shared info/exclude alone)
+  dated      the status file isn't dated in the future (more than lanelib.CLOCK_SLACK)
   fresh      the status file was written after HEAD's commit (or HEAD carries it) and after this
              session started: in a lane the latest lane.json sessions[].startedAt; elsewhere the
              session named by $CLAUDE_CODE_SESSION_ID, else the newest Claude session file whose
@@ -59,7 +62,8 @@ about to be archived). It adds:
              the lane has more PRs to come (lanelib.kept_flag; `lane done` checks it too, live
              session or not). Skipped with
              --abandon, which `lane done --abandon` passes on: it closes a kept lane anyway.
-             --abandon skips comments too, which `lane done` checks for the same reason
+             --abandon skips comments too, which `lane done` checks for the same reason, and
+             dated
 
 --gate is the check hooks/handoff_gate.py runs before `gh pr ready`, a merge or a non-draft
 create. A /pass starts a session after the handoff it carries, so "written during this session"
@@ -191,15 +195,6 @@ def plan_gap(sid: str | None, who: str) -> tuple[bool, str] | None:
 AGENT_WORKTREES = ".claude/worktrees/"
 
 
-def sandbox_stub(path: str) -> bool:
-    """A character device: the Bash sandbox's /dev/null mount over a protected path the repo
-    lacks (.claude/hooks, .bashrc). Never work, and gone outside the sandbox."""
-    try:
-        return stat.S_ISCHR(os.stat(path).st_mode)
-    except OSError:
-        return False
-
-
 def repo_filter(repo: lanelib.Repo) -> str | None:
     """Why `git status` can't run in the checkout, or None: a filter's clean or process command,
     or any lfs.extension key, set in the repo's own config (local, worktree or command scope),
@@ -238,17 +233,17 @@ def leftovers(repo: lanelib.Repo) -> list[str]:
     out = []
     for line in p.stdout.splitlines():
         path = line[3:].split(" -> ")[-1].strip('"')
-        if not path.startswith(AGENT_WORKTREES) and not sandbox_stub(
+        if not path.startswith(AGENT_WORKTREES) and not lanelib.sandbox_stub(
                 os.path.join(repo.toplevel, path)):
             out.append(path)
-    return out
+    return lanelib.work_paths(repo.toplevel, out)
 
 
 def named(path: str, text: str) -> bool:
     """Whether the status text names a leftover by its repo-relative path (a dir with or without
     its trailing slash), as a whole path, not a substring of a longer one."""
     forms = {path, path.rstrip("/")}
-    return any(re.search(r"(?<![\w./-])" + re.escape(f) + r"(?![\w-]|\.\w|/\w)", text)
+    return any(re.search(r"(?<![\w./-])" + re.escape(f) + r"(?![\w-]|\.\w|/\.?\w)", text)
                for f in forms)
 
 
@@ -257,16 +252,15 @@ def next_gaps(repo: lanelib.Repo, text: str) -> list[str]:
     name it and its branch, so the next session wouldn't know to adopt it. No git runs in it
     here: `lane park` and pass-respawn run this sandbox-off, and git in that tree would take
     its config from a git dir the lane writes (a repointed commondir, a config.worktree; review
-    rounds 1 and 2). Nothing needs its status here: `lane done` refuses while it stands at
-    all, and adopt and drop, sandboxed, refuse uncommitted work in it."""
+    rounds 1 and 2). Nothing needs its status here: `lane done` refuses while it holds a
+    file, and adopt and drop, sandboxed, refuse uncommitted work in it."""
     if lanelib.next_removing(repo.toplevel):
         return [f"a removal of {lanelib.NEXT_DIR} was cut short: `lane next drop` finishes it"]
     branch = lanelib.next_branch(repo.toplevel)
     if branch == "":
         return []
     if branch is None:
-        return [f"{lanelib.NEXT_DIR} names no branch: fix its git/HEAD, then adopt or drop it "
-                "(`lane next adopt`, `lane next drop`)"]
+        return [lanelib.next_no_branch(repo.toplevel)]
     # The branch and the dir both: a short branch name (`fix`) can sit in any record by chance.
     if named(branch, text) and lanelib.NEXT_DIR in text:
         return []
@@ -454,8 +448,23 @@ def check(cwd: str, closing: bool = False, abandon: bool = False,
         fails.append(why)
     elif dirty := [p for p in leftovers(repo) if not named(p, text)]:
         fails.append("uncommitted and not named in the status file: " + ", ".join(dirty))
+    if lane and not why:  # elsewhere no tool deletes the checkout, and an exclude line is yours
+        try:
+            hidden = lanelib.hidden_files(repo.toplevel, repo.main,
+                                          known=lambda name: named(name, text))
+        except OSError as e:
+            fails.append(f"can't tell whether git status hides files here: {e.strerror or e}")
+        else:
+            if hidden:
+                fails.append("not shown by git status and not named in the status file (`lane "
+                             f"done` would refuse): {lanelib.hidden_words(hidden)}. Commit "
+                             "each, or move or delete it")
 
     mtime = os.path.getmtime(status)
+    if lanelib.dated_ahead(mtime) and not (closing and abandon):
+        fails.append("the status file is dated in the future "
+                     f"({datetime.datetime.fromtimestamp(mtime):%Y-%m-%d %H:%M:%S}), so nothing "
+                     "can be newer than it: write it again")
     # --no-show-signature: log.showSignature would run gpg.program, which the repo's config names.
     head = git(["log", "-1", "--no-show-signature", "--format=%ct"], repo.toplevel)
     if head.returncode == 0 and head.stdout.strip():

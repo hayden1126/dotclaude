@@ -82,7 +82,7 @@ when that would write a path it can't write here; `drop` removes a clean one, ke
 installed link points into any lane, nothing holds install.lock and, where links read the main
 checkout, that checkout holds the queued PR's merge and (in dotclaude) setup.sh installed from
 it since; in any other repo it exits 0 at once; 1 at its timeout. `done` refuses a lane while
-.lane-next stands.
+.lane-next holds a file of it.
 
 The lead is the main-checkout session that last acted as lead: a bare `init`, `new`, `adopt`,
 `open` (not `--print`), `done`, `park` or `handover` that succeeds from an interactive session in the main checkout,
@@ -190,7 +190,6 @@ LOCK_BUSY = 75  # EX_TEMPFAIL: `lane lock --wait` gave up on a held lock
 HOLDER_CMD_MAX = 120  # chars of the wrapped command kept in a lock's holder line
 RECORD_READ = 1 << 20  # bytes of a lane's STATUS.md read by `ls` and `done`
 PR_LIMIT = 200  # PRs `ls` lists in its one gh call, newest first
-CLOCK_SLACK = 10  # secs: WSL2's wall clock steps, and GitHub keeps another clock
 # secs past mergedAt a record must land to count as after the merge: the clock's 0.5 s steps, and
 # mergedAt's whole seconds. Well under a turn's 10 s, or a prompt after-merge write reads as older.
 MERGE_SLACK = 3
@@ -907,7 +906,13 @@ def spend_tickets(repo: Repo, tickets: list[dict], command: list[str]) -> None:
 def mark_spent(repo: Repo, ticket: dict, command: list[str]) -> None:
     """The spent mark, O_EXCL: a run that marks a ticket another run marked first refuses."""
     path = spent_path(repo, ticket)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:  # never the lane's own folder: one with no record reads as a lane that lost it
+        os.mkdir(os.path.dirname(path))
+    except FileExistsError:
+        pass
+    except FileNotFoundError:
+        raise LaneError(f"lane {ticket['lane']} is closed, so its ticket for lock "
+                        f"{ticket['lock']} buys nothing")
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
@@ -1123,10 +1128,20 @@ def stopped_note(who: str, session: dict) -> str:
 
 
 def fetch(repo: Repo) -> bool:
-    p = git([*NO_AUTO_GC, "fetch", *FETCH_FLAGS, "origin"], repo.toplevel)
+    """Bring this device's copy of the config's base to what its remote has; False, with a
+    warning, when that fails. The base is named as a refspec: a plain fetch succeeds, and leaves
+    the old copy, when the remote no longer has the branch or its refspec doesn't cover it."""
+    cfg = repo.config()
+    try:
+        remote, branch = base_parts(repo, cfg)
+    except LaneError as e:
+        warn(f"no fetch: {e}")
+        return False
+    p = git([*NO_AUTO_GC, "fetch", *FETCH_FLAGS, remote,
+             f"+refs/heads/{branch}:{base_ref(cfg)}"], repo.toplevel)
     if p.returncode != 0:
         line = (p.stderr.strip().splitlines() or ["unknown error"])[-1]
-        warn(f"fetch skipped ({line}); using the local remote-tracking refs")
+        warn(shown(f"couldn't fetch {remote}/{branch} ({line})"))
         return False
     return True
 
@@ -2264,7 +2279,7 @@ def merges_of(repo: Repo, prs: PRs | None, lane: dict,
     # `created` is the local clock's, the horizon GitHub's: the slack covers their gap.
     if prs.horizon is None or not (lane.get("adopted") or lane.get("reused")
                                    or guess != lane["branch"] or created is None
-                                   or created - CLOCK_SLACK < prs.horizon):
+                                   or created - lanelib.CLOCK_SLACK < prs.horizon):
         return merges
     for b in branches:  # a merge both answers hold counts twice, which can only light the flag
         rows, _ = branch_prs(repo, b, "merged")
@@ -2772,6 +2787,8 @@ def handoff_why(repo: Repo, lane: dict, ref: str, merges: list[float | None] | N
         return NO_MERGE_LIST
     if mtime is None:
         return "the record can't be read"
+    if lanelib.dated_ahead(mtime):
+        return "the record is dated in the future: write it again"
     if None in merges:
         return "a merged PR's merge time can't be read"
     if merges and mtime <= (newest := max(merges)) + MERGE_SLACK:
@@ -2795,7 +2812,7 @@ def handoff_why(repo: Repo, lane: dict, ref: str, merges: list[float | None] | N
         if start is None or end is None:
             return "a session's start or end can't be read"
         # One local clock, but it steps by seconds: a start this close may follow the write.
-        if start > mtime - CLOCK_SLACK:
+        if start > mtime - lanelib.CLOCK_SLACK:
             return "a session that started after the record's last write has ended"
     return None
 
@@ -3217,7 +3234,9 @@ def cmd_asks(args) -> None:
                       f"(on the Tray, {item['kind']}{stops})"))
         return said
 
-    for lane in repo.lanes():
+    lanes = repo.lanes()
+    warn_left_out(repo)
+    for lane in lanes:
         text, _ = record_text(repo, lane)
         body = lanelib.section(text or "", "Asks for Hayden", "Asks")
         for line in (body or "").splitlines():
@@ -5532,6 +5551,7 @@ def trial_lanes(repo: Repo, me: dict, ids: list[str],
     """The live lanes to merge, sorted by id: every other one, or only those ids."""
     live = [x for x in repo.lanes() if x["id"] != me["id"]
             and os.path.realpath(x["path"]) in trees and os.path.isdir(x["path"])]
+    warn_left_out(repo)  # its work goes untried
     for lane_id in ids:
         check_id(lane_id)
         if lane_id == me["id"]:
@@ -6163,7 +6183,7 @@ def self_guard(lane_id: str, path: str, procs: dict[int, lanelib.Proc], hits: di
                         "above it, is one it would end): run it from the main checkout")
 
 
-def removable(lane_id: str, path: str, verb: str = "done") -> None:
+def removable(repo: Repo, lane_id: str, path: str, verb: str = "done") -> None:
     """Refuse unless the lane is one a plain `git worktree remove` would take: a clean tree by
     git's own test, not locked, and no submodules (a gitlink in the index, or a modules dir in
     its admin dir). Run before anything is ended, so nothing is ended only for the remove to
@@ -6177,20 +6197,36 @@ def removable(lane_id: str, path: str, verb: str = "done") -> None:
     race a lane that adds one after the check: the submodule refusal below stays the gate. And
     fsmonitor is off: a relative core.fsmonitor in the repo's config resolves in the lane.
 
-    A `lane next` checkout refuses first, by its presence alone (no git runs in it here): its
+    A `lane next` checkout refuses first, by its files alone (no git runs in it here; next_gone
+    says when it holds none): its
     .gitignore hides it from the status, so the remove would delete its uncommitted work. verb
     names the command (`done`, or `handover`, which removes the worktree too)."""
     if lanelib.next_removing(path):
         raise LaneError(f"lane {lane_id} has a removal of {lanelib.NEXT_DIR} cut short: its "
                         f"session finishes it (`lane next drop`), then rerun `lane {verb} {lane_id}`")
-    if os.path.lexists(os.path.join(path, lanelib.NEXT_DIR)):
-        branch = lanelib.next_branch(path)
+    if not lanelib.next_gone(path):
+        if (branch := lanelib.next_branch(path)) is None:
+            raise LaneError(shown(f"lane {lane_id} has a {lanelib.NEXT_DIR} which `{verb}` would "
+                                  f"delete with the worktree. {lanelib.next_no_branch(path)}, "
+                                  "all from the lane's own session. "
+                                  f"Then rerun `lane {verb} {lane_id}`"))
         raise LaneError(f"lane {lane_id} has a second checkout at {lanelib.NEXT_DIR} (branch "
-                        f"{branch or '?'}), which `{verb}` would delete with the worktree: its "
+                        f"{branch}), which `{verb}` would delete with the worktree: its "
                         "session adopts it after the merge (`lane next adopt`) or drops it "
                         f"(`lane next drop`, which keeps the branch), then rerun `lane {verb} "
                         f"{lane_id}`")
     clean_tree(lane_id, path, verb)
+    # A clean status isn't all of it: what git was told not to show goes with the tree too.
+    try:
+        hidden = lanelib.hidden_files(path, repo.main)  # where `new` copied from
+    except OSError as e:
+        raise LaneError(shown(f"can't tell whether git status hides files in lane {lane_id} "
+                              f"({e.strerror or e}), so `{verb}` won't remove it"))
+    if hidden:
+        raise LaneError(shown(
+            f"lane {lane_id} has files git status doesn't show, which `{verb}` never deletes: "
+            f"{lanelib.hidden_words(hidden)}. Commit each, or move or delete it, from the "
+            f"lane's own session, then rerun `lane {verb} {lane_id}`"))
     tree = None
     for line in git(["worktree", "list", "--porcelain"], path).stdout.splitlines():
         if line.startswith("worktree "):
@@ -6219,7 +6255,7 @@ def clean_tree(lane_id: str, path: str, verb: str = "done", rerun: str | None = 
             path)
     if p.returncode != 0:
         raise LaneError(shown(f"git status failed in {path}: {p.stderr.strip()}"))
-    if dirty := [line[3:] for line in p.stdout.splitlines()]:
+    if dirty := lanelib.work_paths(path, [line[3:] for line in p.stdout.splitlines()]):
         more = f" and {len(dirty) - 5} more" if len(dirty) > 5 else ""
         files = f"lane {lane_id} has uncommitted or untracked files ({', '.join(dirty[:5])}{more})"
         if verb in ("park", "handover"):
@@ -6748,7 +6784,9 @@ def closable(repo: Repo, lane: dict, fetched: bool, branch: str) -> tuple[str | 
     merged PR's head commit is the branch tip (a squash merge leaves the tip out of the base) or
     the tip is in the base; an old PR from a same-named branch at another commit proves nothing.
     A lane made by `new` with nothing past its base did no work, so it needs --abandon (state
-    `empty`). An adopted lane's base is a merge-base: with nothing past it the tip is already in
+    `empty`). The base is this device's copy of it, which only a fetch makes GitHub's, so with
+    fetched False the tip being in it proves nothing; a merged PR, which GitHub names, still does.
+    An adopted lane's base is a merge-base: with nothing past it the tip is already in
     the base, so nothing can be lost. It can't tell "no work" from "fast-forwarded in before
     adoption", so it closes with state `closed`, "closed (nothing past <base>)", unless a merged
     PR names that tip. `abandoned` is kept for --abandon."""
@@ -6768,10 +6806,13 @@ def closable(repo: Repo, lane: dict, fetched: bool, branch: str) -> tuple[str | 
             return f"PR #{row.get('number')} merged", "merged", ""
     in_base = git(["merge-base", "--is-ancestor", "--end-of-options", tip, ref],
                   repo.toplevel).returncode == 0
+    if in_base and not fetched:
+        return None, "", (f"only this device's copy of {base} holds its tip {tip[:12]}, and the "
+                          "fetch failed, so the merge can't be told. Rerun once it fetches")
     if in_base and no_work:
         return f"closed (nothing past {base})", "closed", ""
     if in_base:
-        return f"fully in {base}" + ("" if fetched else " (unfetched copy)"), "merged", ""
+        return f"fully in {base}", "merged", ""
     return None, "", f"no merged PR at its tip {tip[:12]}, and the tip is not in {base}"
 
 
@@ -6784,6 +6825,19 @@ def done_branches(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]]) -> 
     if lane["branch"] not in out and (not out or rev(repo, f"refs/heads/{lane['branch']}")):
         out.append(lane["branch"])
     return out
+
+
+def closing_tips(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]],
+                 branches: list[str]) -> dict[str, str]:
+    """{branch: its commit} for the archive, with a detached worktree's commit as HEAD. A branch
+    that names no commit is left out. What a close cut short after the removal noted in lane.json
+    (close_record) stays: with the worktree gone, nothing else says what it had checked out."""
+    old = lane.get("tips")
+    tips = {b: sha for b, sha in (old.items() if isinstance(old, dict) else ())
+            if lanelib.valid_branch(b) and isinstance(sha, str) and lanelib.SHA_RE.fullmatch(sha)}
+    tips.update((b, sha) for b in branches if (sha := rev(repo, f"refs/heads/{b}")))
+    branch, sha = lane_head(lane, heads)
+    return tips if branch or not sha else {**tips, "HEAD": sha}
 
 
 def closable_all(repo: Repo, lane: dict, heads: dict[str, tuple[str, str]], branches: list[str],
@@ -7407,6 +7461,7 @@ def close_record(repo: Repo,
     verb: str = "done",
     keep_branch: str | None = None,
     abandon: bool = False,
+    tips: dict[str, str] | None = None,
 ) -> str:
     """Archive the lane's record and remove its worktree, all under install.lock: (a) under the
     lanes lock, re-read lane.json (a SessionEnd hook may have stamped endedAt, which the archive
@@ -7424,7 +7479,8 @@ def close_record(repo: Repo,
     O_NOFOLLOW (lanelib.common_fd). Sandboxed Bash can write the common dir, so a process the
     lane left could swap any of them for a symlink meanwhile, and a path through it, run
     sandbox-off, would delete or write wherever the link leads. verb is the command that closes
-    (`done`, or `handover`), which every refusal names."""
+    (`done`, or `handover`), which every refusal names. tips (closing_tips) goes into the
+    archived lane.json, so a branch deleted or lost later can still be found by its commit."""
     lane_id = lane["id"]
     stamp = datetime.date.today().isoformat()
     closed = os.path.join(repo.lanes_dir, lanelib.CLOSED)
@@ -7458,7 +7514,8 @@ def close_record(repo: Repo,
                 try:
                     archive_record(repo, loaded, path, lanes_fd, tmp_fd)
                     lanelib.write_at(tmp_fd, "lane.json", json.dumps(
-                        dict(loaded, state=state, closed=now_iso(), outcome=how), indent=2) + "\n")
+                        dict(loaded, state=state, closed=now_iso(), outcome=how, tips=tips or {}),
+                        indent=2) + "\n")
                 finally:
                     os.close(tmp_fd)
             except OSError as e:
@@ -7507,18 +7564,19 @@ def close_record(repo: Repo,
                 # this, since a file written since the gates would go with the tree. A worktree
                 # deleted by hand (still registered) has only its admin dir left to remove.
                 if present:
-                    removable(lane_id, path, verb)
+                    removable(repo, lane_id, path, verb)
                 if wt_fd is None:
                     raise LaneError(f"git's worktrees dir is gone, so lane {lane_id}'s worktree "
                                     f"was not removed: {rerun}")
-                if keep_branch:
-                    # handover's judged branch, recorded once nothing is left to refuse before
-                    # the removal: a rerun after a failed close, the worktree gone, judges it
-                    # (handover_head), not lane.json's. Written any earlier, a close refused
-                    # above would leave it behind for a branch the lane may leave.
+                # handover's judged branch and the tips, recorded once nothing is left to refuse
+                # before the removal: a rerun after a failed close, the worktree gone, judges the
+                # one (handover_head), not lane.json's, and archives the other (closing_tips).
+                # Written any earlier, a close refused above would leave them behind for a branch
+                # the lane may leave.
+                noted = {k: v for k, v in (("handoverBranch", keep_branch), ("tips", tips)) if v}
+                if noted:
                     with lanes_lock(repo, f"lane {lane_id}'s worktree was not removed: {rerun}"):
-                        lanelib.update_lane(repo, lane_id,
-                                            lambda x: x.update(handoverBranch=keep_branch))
+                        lanelib.update_lane(repo, lane_id, lambda x: x.update(noted))
                 try:
                     # limit: remove_worktree can still refuse (a registration changed in this
                     # moment), and the items are the lead's then; the rerun closes the lane.
@@ -7526,12 +7584,12 @@ def close_record(repo: Repo,
                     remove_worktree(repo, lane_id, path, wt_fd, verb)
                 except BaseException:
                     # Refused with the tree still at its path (renamed aside only once nothing
-                    # refuses): the lane stays, so its judged branch goes again.
-                    if keep_branch and os.path.lexists(path):
+                    # refuses): the lane stays, so what was noted goes again.
+                    if noted and os.path.lexists(path):
                         with lanes_lock(repo, f"lane {lane_id}'s worktree was not removed: "
                                               f"{rerun}"):
                             lanelib.update_lane(repo, lane_id,
-                                                lambda x: x.pop("handoverBranch", None))
+                                                lambda x: [x.pop(k, None) for k in noted])
                     raise
             else:
                 if present:
@@ -7552,7 +7610,15 @@ def close_record(repo: Repo,
                                   f"gone: {rerun}"):
                 reread(repo, loaded, path, verb)
                 os.rename(tmp, name, src_dir_fd=closed_fd, dst_dir_fd=closed_fd)
-                shutil.rmtree(lane_id, dir_fd=lanes_fd)
+                # Out of the lanes' list in one step: emptied in place, it would show for a
+                # moment as a lane whose record is missing, and a merge would refuse.
+                gone = f"_gone-{lane_id}-{os.getpid()}"
+                os.rename(lane_id, gone, src_dir_fd=lanes_fd, dst_dir_fd=lanes_fd)
+                try:
+                    shutil.rmtree(gone, dir_fd=lanes_fd)
+                except OSError as e:  # closed all the same: every reader skips a `_` name
+                    warn(f"lane {lane_id}'s old data dir is kept at "
+                         f"{os.path.join(repo.lanes_dir, gone)} ({e.strerror or e}): harmless")
         except BaseException:
             shutil.rmtree(tmp, dir_fd=closed_fd, ignore_errors=True)
             raise
@@ -7752,7 +7818,7 @@ def close_lane(args) -> None:
     install_hold(repo, args.id, path, "nothing was signalled")
     hits = {}
     if present:  # every gate before any signal (lead_only refused a sandboxed run)
-        removable(args.id, path)
+        removable(repo, args.id, path)
         procs = lanelib.scan()
         # A rerun keeps what an earlier run proved: its signals may have ended the proof itself.
         hits, refused = survey(args.id, path, procs, load_proof(repo, lane, path, procs),
@@ -7803,7 +7869,7 @@ def close_lane(args) -> None:
         sweep_open_sessions(path)
     outside_serves(repo, args.id, path)  # again: one may have left the lane meanwhile
     archive = close_record(repo, lane, path, state, how, present, heads.get(path),
-                           abandon=args.abandon)
+                           abandon=args.abandon, tips=closing_tips(repo, lane, heads, branches))
     closed_cleanup(repo, args.id, path, finishing_fd is not None)
     say(f"lane {args.id} closed ({how}); archived to {archive}")
     delete_branches(repo, branches)
@@ -8696,7 +8762,7 @@ def hand_over(args) -> None:
         raise LaneError(f"git lists no worktree at lane {args.id}'s path, so nothing was "
                         "signalled: `git worktree list` shows what git has")
     if present:
-        removable(args.id, path, "handover")  # before any signal: the remove must not fail after
+        removable(repo, args.id, path, "handover")  # before any signal: the remove must not fail after
     park_gates(repo, lane, path, here, "handover", rerun, present)
     branch = handover_head(lane, heads)[0]
     if not present:  # nothing runs in a path that is gone, so nothing to end (as `done`)
@@ -8740,7 +8806,7 @@ def hand_over_close(repo: Repo, lane: dict, path: str, heads: dict[str, tuple[st
     take the branch, which is kept."""
     lane_id = lane["id"]
     archive = close_record(repo, lane, path, "handed-over", "handover", present, heads.get(path),
-                           "handover", branch)
+                           "handover", branch, tips=closing_tips(repo, lane, heads, [branch]))
     closed_cleanup(repo, lane_id, path, marked)
     say(f"lane {lane_id} handed over; archived to {archive}; branch {branch} kept")
     # --branch always: whether `new` defaults to lane/<id> is the receiving device's opt-in
@@ -10912,8 +10978,7 @@ def install_mode(repo: Repo) -> tuple[bool, str]:
         if repo.rejected:  # a left-out record's lane may hold the install, unseen
             return True, ("can't tell whether anything is installed from it: lane records left "
                           "out: " + ", ".join(shown(i) for i, _ in repo.rejected))
-        # Every worktree git lists and the lanes root too: `lanes` skips a record it can't
-        # read (a lane.json at mode 000) without a word.
+        # Every worktree git lists and the lanes root too, not the records' paths alone.
         roots = [repo.main, *(x["path"] for x in lanes), *state.registered(repo.common_dir),
                  state.lanes_root(repo.common_dir, state.places())]
         for root in dict.fromkeys(r for r in roots if r):
@@ -11521,6 +11586,48 @@ def next_dirty(repo: Repo, cwd: str) -> list[str]:
     return [line[3:].split(" -> ")[-1].strip('"') for line in p.stdout.splitlines()]
 
 
+def unquoted(name: str) -> str:
+    """A path as git prints it without -z: in double quotes, with C escapes, where it is odd."""
+    if not name.startswith('"'):
+        return name
+    return os.fsdecode(name[1:-1].encode().decode("unicode_escape").encode("latin-1"))
+
+
+def next_unseen(repo: Repo, tree: str) -> list[tuple[str, str]]:
+    """(path, why it is unseen) for what the removal of NEXT_DIR would delete and the tree's `git
+    status` says nothing of: lanelib.hidden_files in the tree, less what is the same in the lane,
+    where `start` copied from (a .lane/ there counts: `done` archives the lane's, nothing this
+    one); a submodule checked out there, whose commits may be nowhere else; and a file beside the
+    tree, which NEXT_DIR's own .gitignore hides."""
+    top = next_top(repo)
+    try:
+        hidden = lanelib.hidden_files(tree, repo.toplevel,
+                                      lanelib.TOOL_EXCLUDES - {lanelib.RECORD_EXCLUDE})
+        beside = [(f, "beside the tree") for name in sorted(set(os.listdir(top)) - NEXT_ENTRIES)
+                  if (f := lanelib.held_work(top, None, name, lambda _: False))]
+        # Not -z, whose raw names must be UTF-8 here (next_git): quoted, then unquoted.
+        staged = next_git(repo, ["-c", "core.fsmonitor=false", "-c", "core.quotePath=true",
+                                 "ls-files", "--stage"], tree).stdout.splitlines()
+        links = sorted(unquoted(x.split("\t", 1)[1]) for x in staged if x.startswith("160000 "))
+        subs = [x for x in links if os.path.isdir(d := os.path.join(tree, x)) and os.listdir(d)]
+        if not subs and lanelib.held_work(top, None, "git/modules", lambda _: False):
+            subs = ["git/modules"]
+        return beside + [(x, "a submodule's: once its work is pushed, empty its folder and delete "
+                             f"{lanelib.NEXT_DIR}/git/modules") for x in subs] + hidden
+    except OSError as e:
+        raise LaneError(shown(f"can't tell whether git status hides files in {tree} "
+                              f"({e.strerror or e}), so it stays"))
+
+
+def next_hidden(repo: Repo, tree: str) -> None:
+    """Refuse while the next checkout holds files its git status doesn't show: `drop` and
+    `adopt` delete it on a clean one."""
+    if hidden := next_unseen(repo, tree):
+        raise LaneError(shown(f"{lanelib.NEXT_DIR} has files git status doesn't show: "
+                              f"{lanelib.hidden_words(hidden)}. Commit each in its tree, or move "
+                              "it to .lane/artifacts/, or delete it, then rerun"))
+
+
 def next_names(repo: Repo, args: list[str], cwd: str) -> set[str]:
     """The NUL-separated names `git <args> -z` prints in cwd."""
     return {x for x in next_git(repo, [*args, "-z"], cwd).stdout.split("\0") if x}
@@ -11547,10 +11654,23 @@ def next_tree(repo: Repo, lane: dict) -> tuple[str, str]:
     if branch == "":
         raise LaneError(f"lane {lane['id']} has no second checkout (`lane next start <branch>` "
                         "makes one)")
-    if branch is None or os.path.islink(tree) or not os.path.isdir(tree):
-        raise LaneError(shown(f"{top} names no branch, or its tree is a link or missing: look at "
-                              "what it holds and fix its git/HEAD or tree, so `lane next drop` "
-                              "or `adopt` can take it"))
+    if branch is None:
+        raise LaneError(shown(f"lane {lane['id']}'s {lanelib.next_no_branch(repo.toplevel)}"))
+    if os.path.islink(tree) or not os.path.isdir(tree):
+        raise LaneError(shown(f"{tree} is a link or missing, so there is no checkout to take: move "
+                              f"what you want out of {lanelib.NEXT_DIR}, then delete that dir; branch "
+                              f"{branch} keeps its commits"))
+    # Any other .git there (none, or a `git init`'s) and git in the tree answers for another
+    # repository, which calls the work here ignored or clean.
+    dotgit, gitdir = os.path.join(tree, ".git"), os.path.join(top, "git")
+    named = (lanelib.read_head(dotgit, 4096) or b"").decode(errors="replace").strip()
+    if not named.startswith("gitdir: ") or os.path.realpath(
+            os.path.join(tree, named.removeprefix("gitdir: "))) != os.path.realpath(gitdir):
+        # A dir may hold commits; a file only points somewhere.
+        first = ("`unlink` it, " if os.path.islink(dotgit) else "move that dir to .lane/artifacts/, "
+                 if os.path.isdir(dotgit) else "")
+        raise LaneError(shown(f"{dotgit} doesn't name {gitdir}, so git there answers for another "
+                              f"repository: {first}write `gitdir: {gitdir}` to it, then rerun"))
     return tree, branch
 
 
@@ -11593,9 +11713,11 @@ def next_start(repo: Repo, lane: dict, branch: str) -> None:
     if lanelib.next_removing(repo.toplevel):
         raise LaneError(f"a removal of {top} was cut short: `lane next drop` finishes it, then "
                         "rerun")
-    if os.path.lexists(top):
-        have = lanelib.next_branch(repo.toplevel)
-        raise LaneError(f"lane {lane['id']} already has a second checkout (branch {have or '?'}) "
+    if not lanelib.next_gone(repo.toplevel):
+        if (have := lanelib.next_branch(repo.toplevel)) is None:
+            raise LaneError(shown(f"lane {lane['id']}'s {lanelib.next_no_branch(repo.toplevel)}. "
+                                  "Then rerun"))
+        raise LaneError(f"lane {lane['id']} already has a second checkout (branch {have}) "
                         f"at {top}: adopt it after the merge (`lane next adopt`) or drop it "
                         "(`lane next drop`) first")
     if not lanelib.valid_branch(branch):
@@ -11619,6 +11741,9 @@ def next_start(repo: Repo, lane: dict, branch: str) -> None:
         raise LaneError(f"the base {base} names no commit here: fetch it (a bare `git fetch "
                         f"{remote}`), then rerun")
     tree, gitdir = os.path.join(top, "tree"), os.path.join(top, "git")
+    if clear_gone(repo):
+        raise LaneError(f"this session's sandbox holds {top}, so nothing can be made there until "
+                        "the session ends: hand off, `/pass`, and run it from the new session")
     os.mkdir(top)
     made = False
     try:
@@ -11927,6 +12052,9 @@ def merge_ff(repo: Repo) -> str:
 
 
 ADOPTING = "adopting"  # in NEXT_DIR: a move or switch under way (move_marker)
+# What `lane next` itself puts in NEXT_DIR: anything else there is someone's (next_unseen).
+NEXT_ENTRIES = frozenset({"tree", "git", ".gitignore", ADOPTING, ADOPTING + ".part",
+                          lanelib.NEXT_REMOVING, lanelib.NEXT_REMOVED})
 
 
 class MoveMark(NamedTuple):
@@ -12093,14 +12221,23 @@ def finish_checks(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark
     switch's) end is safe to finish: .lane-next/tree holds nothing beyond its index (whose old
     tip the branch has left behind), the lane's index is its HEAD, no commit since put an old
     file back (reverted), and its files are HEAD's."""
-    if (next_git(repo, ["diff-files", "--quiet"], tree, ok=(0, 1)).returncode != 0
-            or next_names(repo, ["ls-files", "--others", "--exclude-standard"], tree)):
-        work = sorted(next_names(repo, ["diff-files", "--name-only"], tree)
-                      | next_names(repo, ["ls-files", "--others", "--exclude-standard"], tree))
-        raise LaneError(f"an adopt was cut short, and {lanelib.NEXT_DIR}/tree holds work: "
-                        f"{some_names(work)}. Copy it into lane {lane['id']}'s folder and delete "
-                        f"it in {lanelib.NEXT_DIR}/tree, never commit there (its index holds "
-                        f"{branch}'s old tip), then rerun")
+    work = []
+    if next_git(repo, ["diff-files", "--quiet"], tree, ok=(0, 1)).returncode != 0:
+        edits = some_names(next_names(repo, ["diff-files", "--name-only"], tree))
+        # Never a copy: the tree's file lacks what the merge brought to it.
+        work.append(f"redo each edit to a tracked file ({edits}) by hand in lane {lane['id']}'s "
+                    f"folder, and `git restore` that file in {lanelib.NEXT_DIR}/tree")
+    if new := next_names(repo, ["ls-files", "--others", "--exclude-standard"], tree):
+        work.append(f"copy each new file ({some_names(new)}) into lane {lane['id']}'s folder, and "
+                    f"delete the one in {lanelib.NEXT_DIR}/tree")
+    if hidden := next_unseen(repo, tree):
+        work.append(f"copy each file git status doesn't show to lane {lane['id']}'s "
+                    f".lane/artifacts/, and delete the one in {lanelib.NEXT_DIR}: "
+                    f"{lanelib.hidden_words(hidden)}")
+    if work:
+        raise LaneError(shown(
+            f"an adopt was cut short, and {lanelib.NEXT_DIR} holds work. Never commit there (its "
+            f"index holds {branch}'s old tip): {'; '.join(work)}. Then rerun"))
     if staged := next_names(repo, ["diff", "--cached", "--name-only", "--no-renames", "HEAD"],
                             repo.toplevel):
         raise LaneError(shown(
@@ -12238,17 +12375,20 @@ def resume_move(repo: Repo, lane: dict, branch: str, tree: str, mark: MoveMark) 
                     "Hayden to look before anything removes it")
 
 
+HELD = " but for what this session's sandbox holds there, which no check counts"
+
+
 def remove_next_reported(repo: Repo) -> str:
     """remove_next, for adopt: what became of .lane-next, with a warning when the removal was cut
     short."""
     try:
-        remove_next(repo)
+        held = remove_next(repo)
     except OSError as e:
         warn(shown(f"removing {next_top(repo)} stopped partway ({e.strerror or e}): `lane done` "
                    "and `lane next start` refuse while it stands; `lane next drop` finishes the "
                    "removal"))
         return f"{lanelib.NEXT_DIR}'s removal cut short"
-    return f"{lanelib.NEXT_DIR} removed"
+    return f"{lanelib.NEXT_DIR} removed" + (HELD if held else "")
 
 
 def adopt_merge(repo: Repo, lane: dict, branch: str, rebase: bool, sha: str) -> None:
@@ -12286,7 +12426,7 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     short = base.removeprefix("refs/remotes/")
     rebase = cfg.get("next_rebase") is True
     verb = "rebase" if rebase else "merge --no-edit"
-    if not os.path.lexists(next_top(repo)):
+    if lanelib.next_gone(repo.toplevel):
         raise LaneError(f"lane {lane['id']} has no second checkout to adopt (`lane next start "
                         f"<branch>` makes one). If an adopt stopped between its switch and its "
                         f"{verb.split()[0]}, the lane is on the new branch without the base: "
@@ -12312,6 +12452,7 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     if dirty := next_dirty(repo, tree):
         raise LaneError(f"uncommitted in {lanelib.NEXT_DIR}/tree: {some_names(dirty)}: commit "
                         "them there (adopt takes the branch, not the files), then rerun")
+    next_hidden(repo, tree)
     if dirty := next_dirty(repo, repo.toplevel):
         raise LaneError(f"lane {lane['id']} has uncommitted or untracked files "
                         f"({some_names(dirty)}): commit or clear them, then rerun")
@@ -12457,58 +12598,139 @@ def next_adopt(repo: Repo, lane: dict, merged: bool = False) -> None:
     say(f"lane next: lane {lane['id']} on branch {branch}, {how}; {removed}")
 
 
-def rmtree_writable(path: str) -> None:
+def rmtree_writable(path: str) -> list[str]:
     """shutil.rmtree, first giving its owner rwx on each dir in it that lacks it (a Go module
-    cache is 0555, and a delete in it fails). Neither the walk nor rmtree follows a link."""
-    st = os.lstat(path)
-    if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
-        os.chmod(path, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+    cache is 0555, and a delete in it fails). Neither the walk nor rmtree follows a link. Returns
+    the paths the Bash sandbox holds (sandbox_holds), with everything else deleted."""
+    held = []
+
+    def writable(p: str) -> None:
+        st = os.lstat(p)
+        if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
+            try:
+                os.chmod(p, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
+            except OSError as e:
+                if not sandbox_holds(e):
+                    raise
+
+    def failed(_, p: str, e: OSError) -> None:
+        if sandbox_holds(e):
+            held.append(p)
+        elif not (e.errno == errno.ENOTEMPTY and any(h.startswith(p + "/") for h in held)):
+            raise e
+
+    writable(path)
     for root, dirs, _ in os.walk(path):  # top-down: a dir is opened before the walk lists it
         for d in dirs:
-            sub = os.path.join(root, d)
-            st = os.lstat(sub)
-            if stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_IRWXU != stat.S_IRWXU:
-                os.chmod(sub, stat.S_IMODE(st.st_mode) | stat.S_IRWXU)
-    shutil.rmtree(path)
+            writable(os.path.join(root, d))
+    shutil.rmtree(path, onexc=failed)
+    return held
 
 
-def remove_next(repo: Repo) -> None:
+def sandbox_holds(e: OSError) -> bool:
+    """Whether a delete failed because the Bash sandbox mounts the path: a mount point is busy,
+    and what a read-only one holds is on a read-only file system."""
+    return e.errno in (errno.EBUSY, errno.EROFS)
+
+
+def remove_next(repo: Repo) -> bool:
     """Remove NEXT_DIR once its clean check passed. The mark goes in first and comes out last,
     just after the .gitignore that hides the dir from the lane's status, so a removal cut short
-    leaves a marked dir (lanelib.next_removing) that `lane next drop` finishes."""
+    leaves a marked dir (lanelib.next_removing) that `lane next drop` finishes. Returns whether
+    the sandbox holds some of it: NEXT_REMOVED then names those files, and .gitignore stays to
+    hide them, so every reader counts the checkout as gone (lanelib.next_gone)."""
     top = next_top(repo)
-    mark = os.path.join(top, lanelib.NEXT_REMOVING)
+    mark, ignore = os.path.join(top, lanelib.NEXT_REMOVING), os.path.join(top, ".gitignore")
     if os.path.lexists(mark) and not regular_file(mark):  # a dir or link there takes no mark
         delete_entry(mark)
     if not os.path.lexists(mark):
         os.close(os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o644))
-    for name in sorted(os.listdir(top)):
-        path = os.path.join(top, name)
-        if name == lanelib.NEXT_REMOVING or (name == ".gitignore" and regular_file(path)):
-            continue
-        delete_entry(path)
-    for name in (".gitignore", lanelib.NEXT_REMOVING):
-        if os.path.lexists(path := os.path.join(top, name)):
+    keep = {lanelib.NEXT_REMOVING} | (
+        {".gitignore"} if os.path.lexists(ignore) and regular_file(ignore) else set())
+    held = []
+    for name in sorted(set(os.listdir(top)) - keep):
+        held += delete_entry(os.path.join(top, name))
+    if held:
+        names = b"".join(os.fsencode(os.path.relpath(p, top)) + b"\0" for p in held)
+        with open(os.path.join(top, lanelib.NEXT_REMOVED), "wb") as f:
+            f.write(names)
+        os.unlink(mark)
+        return True
+    for path in (ignore, mark):
+        if os.path.lexists(path):
             os.unlink(path)
-    os.rmdir(top)
+    return not gone_dir(top)
+
+
+def gone_dir(path: str) -> bool:
+    """rmdir path; False when the sandbox holds it."""
+    try:
+        os.rmdir(path)
+    except OSError as e:
+        if not sandbox_holds(e):
+            raise
+        return False
+    return True
+
+
+def clear_gone(repo: Repo) -> bool:
+    """Remove what stands of a NEXT_DIR that next_gone counts as none, by the same rule and one
+    entry at a time: a file another `lane next start` puts there meanwhile stops it, never goes.
+    Returns whether the sandbox holds some of it still."""
+    top = next_top(repo)
+    if not os.path.lexists(top):
+        return False
+    left, held = lanelib.next_left(top), False
+    marks = {lanelib.NEXT_REMOVED, ".gitignore"} & left  # last, so they stay with what is held
+    for root, dirs, files in os.walk(top, topdown=False):
+        for name in files:
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, top)
+            if rel in marks:
+                continue
+            if rel not in left and not lanelib.mount_stub(path):
+                raise LaneError(shown(f"{path} was made just now, by another `lane next`? Look at "
+                                      f"{top}, then rerun"))
+            held |= bool(delete_entry(path))
+        if root != top and not os.listdir(root):
+            held |= not gone_dir(root)
+    if held:
+        return True
+    for name in sorted(marks):  # the .gitignore, then the list that lets it count as none
+        if os.path.lexists(os.path.join(top, name)):
+            os.unlink(os.path.join(top, name))
+    return not gone_dir(top)
 
 
 def regular_file(path: str) -> bool:
     return stat.S_ISREG(os.lstat(path).st_mode)
 
 
-def delete_entry(path: str) -> None:
-    """Delete one entry of NEXT_DIR: a dir (not a link to one) whole, anything else unlinked."""
+def delete_entry(path: str) -> list[str]:
+    """Delete one entry of NEXT_DIR: a dir (not a link to one) whole, anything else unlinked.
+    Returns the paths the sandbox holds."""
     if stat.S_ISDIR(os.lstat(path).st_mode):
-        rmtree_writable(path)
-    else:
+        return rmtree_writable(path)
+    try:
         os.unlink(path)
+    except OSError as e:
+        if not sandbox_holds(e):
+            raise
+        return [path]
+    return []
 
 
 def next_drop(repo: Repo, lane: dict) -> None:
     if lanelib.next_removing(repo.toplevel):
-        remove_next(repo)
-        say(f"lane next: a cut-short removal of {lanelib.NEXT_DIR} finished")
+        held = remove_next(repo)
+        say(f"lane next: a cut-short removal of {lanelib.NEXT_DIR} finished"
+            + (HELD if held else ""))
+        return
+    if os.path.lexists(next_top(repo)) and lanelib.next_gone(repo.toplevel):
+        held = clear_gone(repo)
+        say(f"lane next: no second checkout here; the empty {lanelib.NEXT_DIR} "
+            + ("is this session's sandbox's, and harmless" if held
+               else "is removed"))
         return
     tree, branch = next_tree(repo, lane)
     if move_marker(repo):  # its tree's index may hold the branch's old tip: never "commit"
@@ -12517,9 +12739,10 @@ def next_drop(repo: Repo, lane: dict) -> None:
     if dirty := next_dirty(repo, tree):
         raise LaneError(f"uncommitted in {lanelib.NEXT_DIR}/tree: {some_names(dirty)}: commit "
                         "or clear them there, then rerun")
-    remove_next(repo)
-    say(f"lane next: {lanelib.NEXT_DIR} removed; branch {branch} kept (`git branch -D {branch}` "
-        "deletes it)")
+    next_hidden(repo, tree)
+    held = remove_next(repo)
+    say(f"lane next: {lanelib.NEXT_DIR} removed{HELD if held else ''}; branch {branch} kept (`git "
+        f"branch -D {branch}` deletes it)")
 
 
 def synced_at(repo: Repo, head: str) -> float | None:
