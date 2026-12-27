@@ -44,6 +44,8 @@ async function useTool($: EngineInterface, e: Record<string, unknown>) {
     return { result: `Not done: action must be one of ${words.ACTIONS.join(', ')}` }
   if (input.action === 'add' && !words.KINDS.includes(input.kind as string))
     return { result: `Not done: kind must be one of ${words.KINDS.join(', ')}` }
+  const beside = words.DETAILS.find(name => name in e)
+  if (beside) return { result: `Not done: ${beside} goes inside body` }
   try {
     const answer = await call($, input)
     if (answer.error) return { result: `Not done: ${answer.error}` }

@@ -53,7 +53,8 @@ BREAKAGES = {
         'd.execute("update item set opened=0 where id=?", (guide,))',
         'd.execute("update item set state=\'open\' where parent=? and state=\'ticked\'", (guide,))'),
     "an edit unticks the parts": ("gone = {*old} if again else {*old} - {*new}", "gone = {*old}"),
-    "a needed item he took off doesn't wake": (' or need and "remove" in acts:', ":"),
+    "a needed item he took off doesn't wake": ('if "remove" in acts and (need or', 'if "remove" in acts and ('),
+    "a guide he took off with a step it stops for doesn't wake": ("(need or gone_with(d, row))", "need"),
     "an item he took off stays open": ('"remove": "closed"}', '"remove": "open"}'),
     "an answer doesn't wake": ('acts & {"answer", "value",', 'acts & {"value",'),
     "an undo drops the tick before it": (

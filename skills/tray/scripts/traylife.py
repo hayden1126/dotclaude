@@ -114,8 +114,8 @@ class Program:
 
     def read_store(self, is_due: bool) -> None:
         """is_due: also when nobody wrote to it, since times pass."""
-        for item, text in self.view.unsaved().items() if is_due else ():
-            self.do_draft(item, text)  # before the store is read, or the older text would count again
+        for words in self.view.unsaved() if is_due else ():
+            self.do_draft(*words)  # before the store is read, or the older text would count again
         with self.trouble():
             stamp = self.d.execute("PRAGMA data_version").fetchone()[0]
             if stamp != self.stamp or is_due:
@@ -200,17 +200,18 @@ class Program:
             traystore.opened(self.d, self.at.key, item, rev)
         self.stamp = None
 
-    def do_draft(self, item: int, text: str) -> None:
-        """What he typed so far. Until the store has it, the view does."""
+    def do_draft(self, item: int, text: str, act: str = "") -> None:
+        """What he typed so far, and what for (trayview.slot). Until the store has it, the view does."""
+        at = trayview.slot(item, act)
         try:
-            traystore.keep_draft(self.d, item, text, self.view.draft_is_for(item))
+            traystore.keep_draft(self.d, item, text, act)
         except traystore.Refused as e:
-            self.view.drafts[item], self.view.at = "", 0
+            self.view.drafts[at], self.view.at = "", 0
             self.view.said(item, f"Not taken: {e}")
         except sqlite3.Error:
-            self.view.missed.add(item)
+            self.view.missed.add(at)
         else:
-            self.view.missed.discard(item)
+            self.view.missed.discard(at)
         self.stamp = None
 
     def do_copy(self, number: int, block: int | None = None) -> None:
@@ -280,8 +281,8 @@ class Program:
         """Until there is a reason to close, which it returns, with nothing of his left undone: words that
         the store couldn't take before, and a copy whose turn hasn't come (trayterm.COPY_GAP)."""
         why = self.until_closed()
-        for item, text in self.view.unsaved().items():
-            self.do_draft(item, text)
+        for words in self.view.unsaved():
+            self.do_draft(*words)
         if self.to_copy:
             time.sleep(max(0.0, self.to_copy[0] - time.monotonic()))
             with contextlib.suppress(OSError):  # the terminal is gone

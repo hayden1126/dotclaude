@@ -12,9 +12,10 @@ import traystore
 import trayterm
 import traywindow
 from traylife import PANE_ID, Program, TmuxFailed, TmuxSlow, settings, tmux
-from traypane import AGAIN, NO_TMUX, UP, Layers
+from traypane import AGAIN, DOING, NO_TMUX, UP, Layers
 
 BEHIND = 2.0  # seconds between pictures of the tab behind it
+READING = 1.0  # seconds it takes him at least to see that closing would lose words
 PANES = "#{pane_id} #{pane_left} #{pane_top} #{pane_width} #{pane_height} #{pane_active} #{window_zoomed_flag}"
 
 
@@ -53,11 +54,11 @@ class Window(Program):
             view.steps[layers.guide] = layers.step
         super().__init__(d, at, me, screen, view)
         self.claude, self.client = claude, client
-        self.resumes = layers.field, layers.rev
+        self.resumes = layers.field, DOING[layers.doing], layers.at, layers.rev
         self.picture: trayback.Picture | None = None
         self.read_at = self.pictured = float("-inf")
         self.closed_by: str | None = None  # what he closed it with: "ctrl-c", or anything else
-        self.is_warned = False  # that it would lose words
+        self.warned = float("-inf")  # when it last said that closing would lose words
 
     def look_now(self) -> str | None:
         if self.closed_by:
@@ -68,6 +69,8 @@ class Window(Program):
         self.read_store(is_due)
         if is_due:
             self.read_at = traystore.now()
+        if not self.view.unsaved():
+            self.warned = float("-inf")
         if self.is_tray_gone():
             return "its Tray is gone"
         self.look_at_files(time.monotonic())
@@ -98,7 +101,8 @@ class Window(Program):
         """Asks the Tray for a new window, at the same place in it."""
         view, guide = self.view, self.view.guide or 0
         field = view.typing_on() or 0
-        layers = Layers(int(view.is_whole), guide, view.steps.get(guide, 0), field, view.rev if field else 0)
+        writing = (field, DOING.index(view.doing), view.at, view.rev) if field else ()
+        layers = Layers(int(view.is_whole), guide, view.steps.get(guide, 0), *writing)
         tmux("set-option", "-p", "-t", self.me, AGAIN, " ".join(map(str, layers)))
 
     def resized(self) -> None:
@@ -111,15 +115,18 @@ class Window(Program):
             if self.resumes[0]:
                 self.view.board = self.board
                 self.view.resume(*self.resumes)
-                self.resumes = 0, 0
+                self.resumes = (0,)
             self.screen.draw(self.view.draw(self.board, self.picture or trayback.Picture(*size, [], []), *size))
 
     def do_shut(self, by: str) -> None:
-        for item, text in self.view.unsaved().items():
-            self.do_draft(item, text)
-        if self.view.unsaved() and not self.is_warned:
-            self.is_warned = True
-            return self.view.say("The store doesn't answer, so your last words aren't saved. Close again to lose them.")
+        """Closing it a second time loses what the store didn't take, but not before he can have read that: a
+        double click, or Ctrl-C pressed three times, only says it again."""
+        for words in self.view.unsaved():
+            self.do_draft(*words)
+        if self.view.unsaved():
+            before, self.warned = self.warned, time.monotonic()
+            if self.warned - before < READING or before == float("-inf"):
+                return self.view.say("The store doesn't answer, so your last words aren't saved. Close again to lose them.")
         self.closed_by = by
 
     def give_focus(self) -> None:

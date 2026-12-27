@@ -1034,7 +1034,7 @@ class Typing(Drawn):
                 self.view.on(Key("blur"))
                 self.draw(board(item(1, draft="abc")))
                 text = self.draw(board(item(1, state=state, draft=more, rev=2)))
-                self.assertEqual(self.view.unsaved(), {})
+                self.assertEqual(self.view.unsaved(), [])
                 self.assertEqual("closed while you wrote" in text, message)
                 self.assertNotIn("Your words are kept", " ".join(text.split()))
                 self.view.on(Key("focus"))
@@ -1233,7 +1233,7 @@ class Says(Drawn):
         self.view.keep(1, "missed")
         self.view.missed.add(1)
         self.view.keep(2, "other")
-        self.assertEqual(self.view.unsaved(), {1: "missed"})
+        self.assertEqual(self.view.unsaved(), [(1, "missed", "")])
 
     def test_the_lines_of_an_answer_are_not_glued_together(self):
         self.view.opened.add(("checked", ""))

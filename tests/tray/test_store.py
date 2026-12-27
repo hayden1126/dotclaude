@@ -437,14 +437,31 @@ class Guides(Store):
             self.him("value", a, value)
             self.him("untick", a)
 
-    def test_a_draft_keeps_what_it_is_for(self):
-        guide, (a,) = self.guide("A")
-        traystore.keep_draft(self.d, a, "why do", "question")
-        self.assertEqual((self.drawn()[a]["draft"], self.drawn()[a]["purpose"]), ("why do", "question"))
-        self.d.execute("insert or replace into draft values(?,?)", (a, "why do I"))  # an older pane
-        self.assertEqual((self.drawn()[a]["draft"], self.drawn()[a]["purpose"]), ("why do I", "question"))
-        self.him("question", a, "why do I")
-        self.assertEqual((self.drawn()[a]["draft"], self.drawn()[a]["purpose"]), ("", ""))
+    def test_words_for_each_purpose_are_kept_apart(self):
+        guide, (a, b) = self.guide({"ask": "?"}, "B")
+        words = lambda s: (self.drawn()[s]["draft"], self.drawn()[s]["asides"])
+        for text, act in (("dom", ""), ("why do", "question"), ("odd", "problem"), ("why do I", "question")):
+            traystore.keep_draft(self.d, a, text, act)
+        self.assertEqual(words(a), ("dom", {"question": "why do I", "problem": "odd"}))
+        self.him("question", a, "why do I?")
+        self.assertEqual(words(a), ("dom", {"problem": "odd"}))
+        traystore.keep_draft(self.d, a, "", "problem")
+        self.him("value", a, "dom_1")
+        self.assertEqual(words(a), ("", {}))
+
+    def test_what_he_typed_as_a_value_is_a_question_once_none_is_asked_for(self):
+        guide, (a, b) = self.guide({"ask": "?"}, "B")
+        words = lambda: (self.drawn()[a]["draft"], self.drawn()[a]["asides"])
+        traystore.keep_draft(self.d, a, "dom_1")
+        traystore.keep_draft(self.d, a, "why", "question")
+        self.op("edit", id=a, rev=1, body={"text": "x"})
+        self.assertEqual(words(), ("", {"question": "why dom_1"}))
+        traystore.keep_draft(self.d, a, "why dom_1?", "question")
+        self.assertEqual(words(), ("", {"question": "why dom_1?"}))
+        self.him("question", a, "why dom_1?")
+        self.assertEqual(words(), ("", {}))
+        traystore.keep_draft(self.d, a, "late")  # typed before the Tray had seen the edit
+        self.assertEqual(words(), ("", {"question": "late"}))
 
     def test_a_finished_step_stays_until_its_guide_goes(self):
         guide, (a, b, c) = self.guide("A", "B", {"ask": "?"})
@@ -600,9 +617,9 @@ class Guides(Store):
             self.him("value", a, "dom_1")
             traystore.keep_draft(self.d, a, "is this", "question")
             undo()
-            self.assertEqual(draft(), "is this")
+            self.assertEqual((draft(), self.drawn()[a]["asides"]), ("dom_1", {"question": "is this"}))
             self.him("question", a, "is this right?")
-            self.assertEqual(draft(), "dom_1")
+            self.assertEqual((draft(), self.drawn()[a]["asides"]), ("dom_1", {}))
 
     def test_a_key_is_no_answer_on_a_loose_item_either(self):
         item, key = self.file("The project's id", kind="waiting"), "gh" + "p_" + "A1" * 18
@@ -755,6 +772,42 @@ class Guides(Store):
         self.op("edit", id=a, rev=self.rev(a), body={"ask": "and now?"})
         self.assertEqual(self.drawn()[a]["draft"], "dom_2")
 
+    def test_taking_a_guide_off_wakes_a_session_that_stops_for_a_step_of_it(self):
+        guide, (a, b, c) = self.guide("A", "B", "C")
+        self.him("tick", a)
+        self.op("edit", id=b, rev=1, waits=True)
+        self.op("edit", id=a, rev=self.rev(a), waits=True)  # done, so nothing waits for it any more
+        self.confirm()
+        self.him("remove", guide)
+        told = self.pending()
+        self.assertEqual(told["how"], "wake")
+        self.assertIn(f"T{b}, which you stop for, went with T{guide}.", told["text"])
+        self.assertNotIn(f"T{a}, ", told["text"])
+        self.him("untick", guide)
+        self.op("edit", id=b, rev=self.rev(b), waits=False)
+        self.confirm()
+        self.him("remove", guide)
+        self.assertEqual(self.pending()["how"], "soon")
+
+    def test_the_lead_hears_of_a_question_on_a_guide_that_was_opened_again(self):
+        guide, (a, b) = self.guide("A", "B")
+        self.him("question", b, "why?")
+        self.him("remove", guide)
+        self.op("finished", seqs=self.confirm()["seqs"])
+        self.op("edit", id=guide, rev=self.rev(guide), title="Again")
+        self.clock += traystore.GONE + 1
+        self.assertIn('"why?"', self.op("turn", "main", lead=True)["alone"])
+
+    def test_an_edit_that_leaves_an_item_closed_says_so(self):
+        guide, (a,) = self.guide("A")
+        loose = self.file()
+        for item in (guide, loose):
+            self.op("withdraw", id=item, rev=1, reason="done")
+            for same in ({"title": self.d.execute("select title from item where id=?", (item,)).fetchone()[0]}, {"waits": True}):
+                self.assertIn("still closed", self.op("edit", id=item, rev=2, **same)["error"])
+        self.assertEqual(self.op("edit", id=guide, rev=2, title="Again")["rev"], 3)
+        self.assertEqual(self.drawn()[a]["state"], "open")
+
     def test_a_value_goes_only_where_one_is_asked_for(self):
         """One he was typing when the session took the question away is no sign that he did the step."""
         guide, (a, b) = self.guide({"ask": "?"}, {"needs": [1]})
@@ -763,6 +816,13 @@ class Guides(Store):
             self.refused("asks for no value", do, a, "dom_1")
         self.assertEqual(self.drawn()[a]["state"], "open")
         self.him("tick", a)
+
+    def test_the_plugin_knows_every_detail_by_name(self):
+        """It refuses one that is given beside body, which the store would never hear of."""
+        with open(os.path.join(REPO, "skills", "tray", "hooks", "words.ts"), encoding="utf-8") as f:
+            named = re.search(r"DETAILS = \[(.*?)\]", f.read(), re.DOTALL)[1]
+        self.assertEqual({*re.findall(r"'(\w+)'", named)},
+                         {*traystore.BODY_KEYS, *traystore.STEP_KEYS, *traystore.GUIDE_KEYS} - {"text"})
 
     def test_no_field_is_dropped_without_a_word(self):
         guide, (a, b) = self.guide("A", "B")
@@ -1566,6 +1626,7 @@ class TheFile(Store):
         """A store as that schema's dotclaude left it, with a ticked item and, from 2 on, a draft."""
         path = os.path.join(self.tmp, name)
         with contextlib.closing(sqlite3.connect(path)) as old:
+            old.execute("PRAGMA journal_mode=WAL")
             for statement in SCHEMA_1 + SCHEMA_2 * (schema == 2):
                 old.execute(statement)
             old.execute("insert into item(id,scope,kind,title,body,state,author,rev) "

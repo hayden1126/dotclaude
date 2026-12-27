@@ -257,23 +257,39 @@ class TheGuide(OnAStore):
         self.assertEqual(self.states(), "." * 12)
 
     def test_he_goes_on_writing_in_a_window_that_opened_again(self):
-        self.does("a", Text("why ", True))
-        was = self.view.field, self.view.rev
-        self.start()
-        self.view.resume(*was)
-        self.look()
-        self.does("d", "enter")
+        """In the same field, at the same place, also with nothing typed yet."""
+        def again():
+            was = self.view.field, self.view.doing, self.view.at, self.view.rev
+            self.start()
+            self.view.resume(*was)
+            self.look()
+        self.does("a", Text("wy ", True), "left", "left")
+        again()
+        self.does("h", "end", "d", "enter")
         self.assertEqual(self.states(), "." * 12)
         self.assertEqual(self.d.execute("select data from event where what='question'").fetchone()[0], "why d")
-        self.does("a")  # nothing typed yet, so there is no telling what the field was for
-        was = self.view.field, self.view.rev
-        self.start()
-        self.view.resume(*was)
+        self.does("l")
+        again()
+        self.does("d", "enter")
+        self.assertEqual(self.d.execute("select data from event where what='problem'").fetchone()[0], "d")
+        self.op("withdraw", id=self.steps[1], rev=1, reason="replaced")
+        self.view.resume(self.steps[1], "", 0, 1)  # gone meanwhile: what he goes on with is no key
         self.look()
         self.does("d")
-        self.assertEqual(self.states(), "." * 12)
-        self.does("down", "up", "d")
-        self.assertEqual(self.states(), "x" + "." * 11)
+        self.assertEqual({self.item(step)["state"] for step in self.steps[2:]}, {"open"})
+
+    def test_words_for_one_thing_are_not_sent_as_another(self):
+        said = lambda what: [row[0] for row in self.d.execute("select data from event where what=?", (what,))]
+        self.does(*["down"] * 3, "a", Text("Which ", True), "esc", "d", Text("sk-" + "ant-" + "a1" * 20, True))
+        self.assertNotIn("a1a1", "\n".join(self.d.iterdump()))
+        self.does(Text("dom_7f2c", True), "enter")
+        self.assertEqual((said("question"), said("value")), ([], ["dom_7f2c"]))
+        self.does("up", "down")
+        self.does("u")
+        self.does("l", "enter")
+        self.assertEqual(said("problem"), [""])
+        self.assertIn("Which", self.text)  # the question he began is still there, and so is his value
+        self.assertIn("dom_7f2c", self.text)
 
     def test_a_key_is_never_for_a_step_that_has_just_come_in_anothers_place(self):
         self.clock.now += 1
@@ -459,6 +475,25 @@ class TheGuide(OnAStore):
         self.assertEqual(self.item(self.steps[3])["state"], "open")
         self.assertEqual(self.d.execute("select data from event where what='question'").fetchone()[0], "dom_1")
 
+    def test_a_letter_on_a_step_below_the_edge_brings_it_into_sight(self):
+        for n in range(8):
+            self.op("add", kind="step", title=f"Loose {n}", waits=True)
+        for key in "dpla ":
+            with self.subTest(key=key):
+                pane = traywindow.View(traylife.Settings())
+                pane.clock = self.clock
+                draw = lambda: "\n".join(map(plain, pane.rows(traystore.board(self.d, self.at), 52, 20)))
+                draw()
+                for _ in range(9):
+                    self.clock.now += 1
+                    pane.on(Key("down"))
+                    text = draw()
+                self.assertEqual(pane.selected, ("open", self.guide))
+                self.assertNotIn("Open the account", text)
+                self.clock.now += 1
+                self.assertEqual((pane.on(Text(key)), pane.field), ([], None))
+                self.assertIn("Open the account", draw())
+
     def test_a_key_on_a_paused_step_sends_nothing(self):
         """The pause may have ended since the last look, and then the store would take a tick."""
         self.does("d", "l", "enter", "down")
@@ -519,7 +554,7 @@ class TheGuide(OnAStore):
         self.look()
         self.assertIn("this guide was closed", self.text)
         self.assertIn("Look at the page", self.text)
-        self.assertEqual(self.d.execute("select text from draft").fetchone()[0], "why")
+        self.assertEqual(self.d.execute("select text from aside").fetchone()[0], "why")
 
     def test_an_edit_shows_at_once_and_keeps_the_others(self):
         self.does("d", "d")
@@ -586,6 +621,23 @@ class TheWhole(OnAStore):
         self.look()
         self.does("d")
         self.assertEqual(self.states(), "x" + "." * 11)
+
+    def test_u_on_the_row_of_a_finished_step(self):
+        for n in (self.steps[0], self.loose):
+            traystore.hayden(self.d, KEY, {"do": "tick", "id": n, "rev": 1, "text": None})
+        self.look()
+        self.does("down", "down")
+        self.assertEqual(self.view.selected, ("step", self.steps[0]))
+        self.does("u")
+        self.assertEqual((self.item(self.steps[0])["state"], self.item(self.loose)["state"]), ("open", "ticked"))
+
+    def test_a_guide_with_no_steps_is_not_called_closed(self):
+        new = self.op("add", kind="guide", title="Later")["id"]
+        self.look()
+        self.view.act(("window", new))
+        self.look()
+        self.assertIn("no steps yet", self.text)
+        self.assertNotIn("was closed", self.text)
 
     def test_u_after_h_ticks_nothing(self):
         self.op("withdraw", id=self.loose, rev=1, reason="done")
@@ -683,17 +735,17 @@ class ItsLife(unittest.TestCase):
 
     def program(self, kind=traylife.Program):
         out = kind.__new__(kind)
-        out.view, out.screen, out.to_copy, out.window = mock.Mock(unsaved=lambda: {}), mock.Mock(), None, None
+        out.view, out.screen, out.to_copy, out.window = mock.Mock(unsaved=lambda: []), mock.Mock(), None, None
         return out
 
     def test_nothing_is_left_undone_when_it_closes(self):
         program = self.program()
-        program.view.unsaved = lambda: {4: "why"}
+        program.view.unsaved = lambda: [(4, "why", "question")]
         program.do_draft, program.look = mock.Mock(), lambda: "closed"
         program.to_copy = time.monotonic() + 0.05, "ls"
         with mock.patch.object(traylife, "wake_on"):
             self.assertEqual(program.run(), "closed")
-        program.do_draft.assert_called_once_with(4, "why")
+        program.do_draft.assert_called_once_with(4, "why", "question")
         program.screen.copy.assert_called_once_with("ls")
 
     def test_what_reaches_the_tray_beside_an_open_window(self):
@@ -716,12 +768,17 @@ class ItsLife(unittest.TestCase):
 
     def test_it_keeps_words_the_store_does_not_take(self):
         window = self.program(traypopup.Window)
-        window.closed_by, window.is_warned = None, False
-        window.do_draft, window.view.unsaved = mock.Mock(), lambda: {4: "why"}
-        window.do_shut("esc")
-        self.assertIsNone(window.closed_by)
-        self.assertIn("aren't saved", window.view.say.call_args[0][0])
-        window.do_shut("esc")
+        window.closed_by, window.warned = None, float("-inf")
+        window.do_draft, window.view.unsaved = mock.Mock(), lambda: [(4, "why", "")]
+        now = [100.0]
+        with mock.patch.object(traypopup.time, "monotonic", lambda: now[0]):
+            for _ in range(4):  # Ctrl-C pressed fast, or a double click
+                window.do_shut("esc")
+                self.assertIsNone(window.closed_by)
+                self.assertIn("aren't saved", window.view.say.call_args[0][0])
+                now[0] += 0.5
+            now[0] += 1
+            window.do_shut("esc")
         self.assertEqual(window.closed_by, "esc")
 
     def test_a_tray_that_says_nothing_for_a_while_is_still_there(self):

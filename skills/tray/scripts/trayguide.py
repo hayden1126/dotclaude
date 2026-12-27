@@ -181,15 +181,19 @@ def file_rows(view, step: dict, steps: list[dict], columns: int, indent: int) ->
 def fields(view, step: dict, steps: list[dict], columns: int, indent: int) -> list[Line]:
     """Where he types: the value the step asks for, or what he says of it once he has begun."""
     indent = max(indent, 1)  # the pencil's box starts in the cell before
-    says, pad = view.purpose(step), " " * indent
-    if says in SAYS:
-        if view.field == step["id"] or view.draft(step):
-            return [Line([Seg(pad + SAYS[says][1], DIM)]), *view.typing_rows(step, columns, indent)]
-    if step["body"].get("ask") and not traysteps.is_done(step) and not traysteps.is_paused(step, steps):
-        return view.typing_rows(step, columns, indent)
+    pad, out = " " * indent, []
+    writes = view.doing if view.field == step["id"] else None
+    for act, (_, hint) in SAYS.items():
+        if act == writes or writes is None and view.draft(step, act):
+            out += [Line([Seg(pad + hint, DIM)]), *view.typing_rows(step, columns, indent, act)]
+    if writes:  # that field alone, and the others are back once he is done with it
+        return out
+    if step["body"].get("ask") and not traysteps.is_done(step) and (
+            writes == "" or view.draft(step) or not traysteps.is_paused(step, steps)):
+        return [*out, *view.typing_rows(step, columns, indent)]
     if step["body"].get("ask") and step["answer"]:
-        return [Line([Seg(f"{pad}{view.icons.done} ", GREEN), Seg(in_a_row(step["answer"]), WHITE)])]
-    return []
+        out.append(Line([Seg(f"{pad}{view.icons.done} ", GREEN), Seg(in_a_row(step["answer"]), WHITE)]))
+    return out
 
 
 def buttons(view, step: dict, steps: list[dict], columns: int, indent: int = 0) -> list[Line]:

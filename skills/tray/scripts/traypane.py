@@ -144,14 +144,19 @@ def look_around(me: str, claude: str) -> Place | None:
                  active == "1", zoomed == "1", star, title, folder)
 
 
+DOING = ("", *traystore.ASIDES)  # trayview.View.doing
+
+
 class Layers(NamedTuple):
     """What the big window shows (traypopup.py), as its last arguments and the option AGAIN say it: a guide at
-    one of its steps, over the whole Tray or alone, and the item he is typing on, with its rev as he began.
-    0: none."""
+    one of its steps, over the whole Tray or alone, and the item he is typing on: what for (its number in DOING),
+    where in the text, and the item's rev as he began. 0: none."""
     is_whole: int
     guide: int
     step: int
     field: int = 0
+    doing: int = 0
+    at: int = 0
     rev: int = 0
 
     @classmethod

@@ -163,6 +163,8 @@ test('the tool refuses what is not Claude\'s to do, and never forwards a made-up
     expect((await useTool($, { action })).result).toMatch(/^Not done: action must be one of/)
   expect((await useTool($, { action: 'add', kind: 'question', title: 'x' })).result)
     .toMatch(/^Not done: kind must be one of step, waiting, note, guide/)
+  expect((await useTool($, { action: 'add', kind: 'step', title: 'x', copy: 'ls' })).result)
+    .toBe('Not done: copy goes inside body')
   expect(seen.asked).toEqual([])
   const r = await useTool($, { action: 'add', kind: 'step', title: 'Run it', lane: 'b', author: 'Hayden' })
   expect(r.result).toBe('{"id":"T7","rev":1}')

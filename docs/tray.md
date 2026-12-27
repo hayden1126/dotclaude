@@ -57,8 +57,9 @@ The guide itself can say what the session does after the last step (`then`).
 
 **What he can do on a step:** tick it or paste its value, say that it didn't work, say that it looks
 wrong, and ask about it. He can take a tick, a value or "looks wrong" back. A value he took back goes
-back into his field, to change and send again, unless he was writing something else there: then once he
-has sent that. The step says how long ago a session last wrote it.
+back into his field, to change and send again. What he begins to write as a question, as "didn't work",
+as "looks wrong" and as the value are four texts, each kept until he sends or clears it. The step says
+how long ago a session last wrote it.
 
 **"Looks wrong" pauses the step,** and every step that needs it, at any depth. A withdrawn step no
 longer counts there. The store refuses a tick or value on a paused step. The pause ends when the session
@@ -221,22 +222,22 @@ with nothing to select first, and Space ticks a step only when it has no parts. 
 | Esc, Ctrl-C | Close what is on top: the guide first when he opened it from the whole Tray. While he types, both only stop that |
 | Ctrl-F | Close all of it |
 
-A click on "close" or beside the window does what Esc does. The window also closes when its Tray is gone or
-the switch goes off.
+A click on "close" or beside the window closes what is on top, also while he types: the text is kept.
+The window also closes when its Tray is gone or the switch goes off.
 
 **The focus is on the Tray's pane while the window is open,** from the moment Ctrl-F is pressed. A key pressed too
 early or too late then reaches the Tray, which ignores it, and not Claude, where three quick Ctrl-C quit
 the session. Closing it gives the focus to Claude, except with Ctrl-C, which leaves it on the Tray and ends a
 zoom.
 
-**When the terminal grows,** the window opens again by itself at the same step and with the text he is
-writing, since a tmux popup can't get bigger than it was when it opened.
+**When the terminal grows,** the window opens again by itself at the same step and place in the text he
+is writing, since a tmux popup can't get bigger than it was when it opened.
 
 **With two terminals on one tmux session,** the window is on the one where he pressed Ctrl-F. The other shows
 the Tray, which takes keys and clicks as ever, and Ctrl-F there moves the window over.
 
-**When the store doesn't answer,** closing the window once says that his last words aren't saved, and closing it
-again loses them.
+**When the store doesn't answer,** closing the window says that his last words aren't saved. Closing it again
+loses them, but not within a second, so a double click or three quick Ctrl-C only say it once more.
 
 ## Settings of a device
 

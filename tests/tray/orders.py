@@ -312,8 +312,10 @@ class Story:
     def need(self, _, i, n):
         item = self.items[i]
         if item.lane not in self.away and not self.is_shut(item):
-            item.need = not item.need
-            self.op(item.lane, action="edit", id=i, rev=self.rev(i), waits=item.need)
+            got = self.op(item.lane, action="edit", id=i, rev=self.rev(i), waits=not item.need)
+            rule(("error" in got) == (item.state == "closed"), "a wait for a closed item", i, got)
+            if item.state != "closed":
+                item.need = not item.need
 
     def steal(self, lane, i, n):
         if self.items[i].lane != lane:
@@ -477,7 +479,8 @@ class Story:
                 rule(wakes, "the end of a guide doesn't wake", i, act, waiting)
             if act.kind == "remove" and not any(  # one he took back isn't why it is closed
                     a.kind == "untick" and a.number > act.number for a in item.acts):
-                rule(wakes or not item.need or item.state != "closed",
+                needed = item.need or any(step.need and step.was == "open" for step in self.steps(i))
+                rule(wakes or not needed or item.state != "closed",
                      "it stops for an item he took off", i, act, waiting)
             if act.kind == "untick":
                 undone = [a for a in item.acts if a.number < act.number

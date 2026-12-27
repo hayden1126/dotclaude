@@ -118,6 +118,9 @@ class WindowView(View):
     def selected_row(self) -> dict | None:
         return self.shown_guide() or super().selected_row()
 
+    def in_sight(self, step: dict) -> bool:
+        return bool(self.shown_guide()) or super().in_sight(step)
+
     def letter(self, text: str) -> list[tuple]:
         guide = self.shown_guide()
         if text in ("m", "w") or guide and text in ("h", "x"):
@@ -144,7 +147,8 @@ class WindowView(View):
         if guide := self.shown_guide():
             return self.guide_window(guide, picture, columns, lines)
         if self.guide:
-            self.said(self.guide, "this guide was closed.")
+            is_open = (item := self.item(self.guide)) and item["state"] == "open"
+            self.said(self.guide, "this guide has no steps yet." if is_open else "this guide was closed.")
             self.cut_off()
             self.guide, self.is_whole = None, True
         return self.whole(board, picture, columns, lines)

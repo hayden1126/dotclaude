@@ -34,6 +34,11 @@ class Box(NamedTuple):
     right: str = ""
 
 
+def slot(number: int, act: str = "") -> int | tuple[int, str]:
+    """Where words of his are kept: an item's own, or on a step those for one act of trayguide.SAYS."""
+    return (number, act) if act else number
+
+
 class Stop(NamedTuple):
     """Rows first to last of what scrolls together, which the arrow keys go to in one step. box: what Tab
     goes on from, which in the window is a part of that."""
@@ -106,13 +111,13 @@ class View:
         self.files: dict = {}  # item -> trayfile.Seen, of each open item with a file
         self.opened: set = set()  # targets that are unfolded
         self.steps: dict[int, int] = {}  # the step each guide is open at, where he chose one
-        self.purposes: dict[int, str] = {}  # what a draft is for, on a step: an act of trayguide.SAYS
-        self.drafts: dict[int, str] = {}  # what he typed, before the store's word for it
+        self.drafts: dict = {}  # slot -> what he typed, before the store's word for it
         self.field: int | None = None  # the item he is typing on
+        self.doing = ""  # and what for: an act of trayguide.SAYS, or "" for the item's own
         self.is_clicked = False  # whether he began with a click
         self.cut: int | None = None  # the item he was typing on when the field went away under him
         self.at = self.rev = 0  # where in his text, and the item's rev as he began
-        self.missed: set[int] = set()  # items whose draft the store couldn't take
+        self.missed: set = set()  # the slots whose words the store couldn't take
         self.acted = float("-inf")  # when a letter last came, or the store's answer to one
         self.letter_was = ""  # which one
         self.was_key = False  # whether it counted as a key
@@ -164,13 +169,12 @@ class View:
         if do in UNDONE or do == "untick":
             self.did = [n for n in self.did if n != number] + [number] * (do != "untick")
         if do in ("answer", "note", "value", *trayguide.SAYS):
-            self.drafts[number] = ""
-            self.purposes.pop(number, None)
+            self.drafts[slot(number, do if do in trayguide.SAYS else "")] = ""
         item = self.item(number)
         if item and item.get("parent"):
             self.step_saved(do, item)
         if do == "untick" and item and item["answer"] and not self.draft(item):
-            return self.keep(number, item["answer"])
+            return self.keep(number, item["answer"], "")
         return []
 
     def step_saved(self, do: str, step: dict) -> None:
@@ -202,7 +206,7 @@ class View:
         day, and each would move Claude's text. The strip counts them."""
         if not board:
             return False
-        return bool(board["items"] or any(map(self.draft, board["closed"]))
+        return bool(board["items"] or any(map(self.unsent, board["closed"]))
                     or any(needs_him(lane["items"]) for lane in board["lanes"]))
 
     def is_open(self, target: tuple) -> bool:
@@ -226,11 +230,6 @@ class View:
         steps = guide["steps"]
         return next((s for s in steps if s["id"] == self.steps.get(guide["id"])), None) \
             or traysteps.current(steps) or (steps[-1] if steps else None)
-
-    def purpose(self, step: dict) -> str:
-        """What his words on a step are for: "" is the value it asks for. When a session took that question away
-        while he wrote, they are a question of his, so that he still sees them."""
-        return self.purposes.get(step["id"], step["purpose"]) or ("" if "ask" in step["body"] else "question")
 
     def shown_step(self, item: dict | None) -> dict | None:
         """What his keys act on when a row of this item is selected: of an open guide, the step it shows."""
@@ -270,13 +269,18 @@ class View:
     def item(self, number: int) -> dict | None:
         return next((i for i in self.all_items(self.board) if i["id"] == number), None)
 
-    def draft(self, item: dict) -> str:
-        return self.drafts.get(item["id"], item["draft"])
+    def draft(self, item: dict, act: str = "") -> str:
+        kept = item.get("asides", {}).get(act, "") if act else item["draft"]
+        return self.drafts.get(slot(item["id"], act), kept)
+
+    def unsent(self, item: dict) -> list[str]:
+        """What his unsent words on it are for, each by its act."""
+        return [act for act in ("", *trayguide.SAYS) if self.draft(item, act)]
 
     def words(self, number: int) -> str:
-        """draft, also of an item that is no longer on the board."""
+        """What he is typing there, also on an item that is no longer on the board."""
         item = self.item(number)
-        return self.draft(item) if item else self.drafts.get(number, "")
+        return self.draft(item, self.doing) if item else self.drafts.get(slot(number, self.doing), "")
 
     # ---- an item
     def item_rows(self, item: dict, columns: int, indent: int = 0) -> list[Line]:
@@ -342,10 +346,11 @@ class View:
         return out
 
     # ---- what he types
-    def typing_rows(self, item: dict, columns: int, start: int) -> list[Line]:
-        number, draft = item["id"], self.draft(item)
+    def typing_rows(self, item: dict, columns: int, start: int, act: str = "") -> list[Line]:
+        """act: what the words are for, on a step."""
+        number, draft, more = item["id"], self.draft(item, act), (act,) if act else ()
         room = columns - start
-        if self.field == number:
+        if self.field == number and self.doing == act:
             before = tail(in_a_row(draft[:self.at]), room - 2)
             under = in_a_row(draft[self.at:self.at + 1]) or " "
             after = head(in_a_row(draft[self.at + 1:]), room - 1 - width(before) - width(under))
@@ -355,14 +360,14 @@ class View:
             here = ("typing", number)
             return [Line([*segs, fill], here, indent=start),
                     Line([Seg(" " * start + "Enter sends · Esc keeps it for later", DIM)])]
-        target = ("type", number)
+        target = ("type", number, *more)
         if not draft:
             hint = clean(body_text(item, "ask")) if item.get("parent") else "Answer" if item["kind"] == "waiting" \
                 else "Write the session a note"
             text = cut(f"{self.icons.pencil} {hint}", room)
             field = [Seg(text + " " * (room - width(text)), ON_FIELD, target=target, back=FIELD)]
             return [Line([*self.before_pencil(start, target), *field], target)]
-        clear = chip("clear", "clear", number)
+        clear = chip("clear", "clear", number, *more)
         room -= width(FIELD_END) + cells([clear])
         draft = in_a_row(draft)
         text = f"{self.icons.pencil} " + (
@@ -388,12 +393,13 @@ class View:
 
     def unsent_rows(self, item: dict, columns: int, indent: int) -> list[Line]:
         """What he typed on an item that is folded away by now."""
-        if not (draft := in_a_row(self.draft(item))):
-            return []
-        number = item["id"]
-        return [Line(spread([Seg(" " * indent + "not sent: ", YELLOW), Seg(draft, TEXT)],
-                            [chip("copy", "copy draft", number), chip("clear", "clear", number)],
-                            columns), ("at", number))]
+        out = []
+        for act in self.unsent(item):
+            here = (item["id"], *((act,) if act else ()))
+            out.append(Line(spread([Seg(" " * indent + "not sent: ", YELLOW), Seg(in_a_row(self.draft(item, act)), TEXT)],
+                                   [chip("copy", "copy draft", *here), chip("clear", "clear", *here)],
+                                   columns), ("at", item["id"])))
+        return out
 
     # ---- the boxes
     def for_him(self, items: list[dict], columns: int, indent: int = 0) -> list[Line]:
@@ -445,7 +451,7 @@ class View:
         return self.icons.open if is_open else self.icons.shut
 
     def unsent_mark(self, items: list[dict]) -> list[Seg]:
-        count = sum(bool(self.draft(i)) for i in items)
+        count = sum(bool(self.unsent(i)) for i in items)
         return [Seg(f" · {count} not sent", YELLOW)] if count else []
 
     def lanes_shown(self, board: dict) -> list[dict]:
@@ -717,7 +723,7 @@ class View:
             parts = ["Enter send", "Esc keep for later"]
         elif self.is_talking:
             parts = ["This isn't Claude's pane", "Esc goes there"]
-        elif item and item.get("parent"):
+        elif item and item.get("parent") and self.in_sight(item):
             steps = self.item(item["parent"])["steps"]
             parts = [*(["space tick"] if kind == "part" else []), *trayguide.keys(item, steps)]
             while len(parts) > 1 and width(" · ".join(parts)) > columns:
@@ -846,55 +852,51 @@ class View:
             case "fine":
                 return [("item", "fine", number, rev)]
             case "say":
-                acts = self.act(("type", number))
-                self.purposes[number] = rest[0]
-                return acts
+                return self.act(("type", number, rest[0]))
             case "copy draft":
-                return [("text", self.draft(item), target)]
+                return [("text", self.draft(item, *rest[1:]), target)]
             case "clear":
-                return self.keep(number, "")
+                return self.keep(number, "", *rest[1:] or ("",))
             case "type":
+                self.doing = rest[1] if rest[1:] else ""
                 if item.get("parent"):
                     self.steps[item["parent"]] = number  # so that no other takes its place while he writes
-                    if not self.draft(item):
-                        self.purposes[number] = ""
                 elif not self.is_open(("open", number)):
                     self.opened ^= {("open", number)}
-                self.field, self.at, self.rev = number, len(self.draft(item)), rev
-                self.drafts[number] = self.draft(item)  # also if the item goes before he types
+                draft = self.draft(item, self.doing)
+                self.field, self.at, self.rev = number, len(draft), rev
+                self.drafts[slot(number, self.doing)] = draft  # also if the item goes before he types
                 self.is_clicked = False
                 self.selected, self.reveal = None, ("typing", number)
                 return self.seen(item)
         return []
 
-    def resume(self, number: int, rev: int) -> None:
-        """Goes on where he was typing in a window that had to open again. rev: the item's as he began. With
-        nothing typed the store doesn't know what the field was for, so what comes next is no key either."""
+    def resume(self, number: int, act: str, at: int, rev: int) -> None:
+        """Goes on where he was typing in a window that had to open again. at: where in the text. rev: the item's
+        as he began."""
         item = self.item(number)
-        if item and item["state"] != "closed" and self.draft(item):
-            self.act(("type", number))
-            self.rev = rev
+        if item and item["state"] != "closed":
+            self.act(("say", act, number) if act else ("type", number))
+            self.at, self.rev = min(at, self.at), rev
         else:
             self.talk()
 
-    def unsaved(self) -> dict[int, str]:
-        """What he typed that the store couldn't take, as when it was locked. Not all that differs from
-        the store: he may have gone on with the same text in a different Tray."""
-        return {n: self.drafts[n] for n in sorted(self.missed) if n in self.drafts}
-
-    def draft_is_for(self, number: int) -> str:
-        """The act that what he typed there is for, where that isn't the item's own."""
-        item = self.item(number)
-        return self.purposes.get(number, item["purpose"] if item else "")
+    def unsaved(self) -> list[tuple[int, str, str]]:
+        """What he typed that the store couldn't take, as when it was locked: item, text, what for. Not all that
+        differs from the store: he may have gone on with the same text in a different Tray."""
+        return [(at[0], text, at[1]) if type(at) is tuple else (at, text, "")
+                for at, text in self.drafts.items() if at in self.missed]
 
     @staticmethod
     def row_of(item: dict) -> tuple:
         return "at" if item.get("parent") else "open", item["id"]
 
-    def keep(self, item: int, text: str) -> list[tuple]:
+    def keep(self, item: int, text: str, act: str | None = None) -> list[tuple]:
+        """act: what the words are for, when it isn't what he is typing."""
+        act = self.doing if act is None else act
         self.reveal = ("typing", item)
-        self.drafts[item] = text
-        return [("draft", item, text)]
+        self.drafts[slot(item, act)] = text
+        return [("draft", item, text, *((act,) if act else ()))]
 
     # ---- the field
     def typing_on(self) -> int | None:
@@ -909,8 +911,13 @@ class View:
     def forget(self, board: dict, is_news: bool) -> None:
         """The store's word counts again for what he typed, unless it couldn't take that or hasn't been
         read since. The item he is typing on may have gone meanwhile."""
-        there = {i["id"]: i["draft"] for i in self.all_items(board)}
-        kept, number = {}, self.typing_on()
+        there = {slot(i["id"], act): text for i in self.all_items(board) for act, text in (
+            ("", i["draft"]), *((act, i.get("asides", {}).get(act, "")) for act in trayguide.SAYS))}
+        item = self.item(self.typing_on()) if self.typing_on() is not None else None
+        if item and item.get("parent") and not self.doing and "ask" not in item["body"]:
+            self.doing = "question"  # the store has made his words one, so that he still sees them
+            self.drafts[slot(item["id"], "question")] = self.drafts.pop(item["id"], "")
+        kept, number = {}, None if self.typing_on() is None else slot(self.typing_on(), self.doing)
         for n, text in self.drafts.items():
             if n not in there:
                 if n == number:
@@ -922,14 +929,13 @@ class View:
                 if there[n] != text:  # he went on with it in a different Tray
                     self.at = len(there[n])
         self.drafts, self.missed = kept, self.missed & kept.keys()
-        self.purposes = {n: act for n, act in self.purposes.items() if n == number or n in self.missed or not is_news}
         if self.field is None:
             return
         item = self.item(self.field)
-        is_about = item and item.get("parent") and self.purpose(item) and item["state"] != "closed"
+        is_about = item and item.get("parent") and self.doing and item["state"] != "closed"
         if item is None or item["state"] != "open" and not is_about:  # he can ask about a finished step too
             self.said(self.field, "it is gone" if item is None else "it was closed while you wrote."
-                      + (" Your words are kept with it, not sent." if self.draft(item) else ""))
+                      + (" Your words are kept with it, not sent." if self.draft(item, self.doing) else ""))
             self.cut_off()
 
     def field_key(self, name: str) -> list[tuple]:
@@ -978,7 +984,7 @@ class View:
         self.selected = None if self.is_clicked else self.row_of(item)
         leave = [("leave",)] if self.is_clicked else []
         if item.get("parent"):
-            act = self.purpose(item) or "value"
+            act = self.doing or "value"
         else:
             act = "answer" if item["kind"] == "waiting" else "note"
         if not text and act not in ("problem", "failed"):  # which say enough without a word
@@ -1001,7 +1007,7 @@ class View:
             case "enter" if self.selected:
                 self.entered = self.clock()
                 item = self.item(self.selected[1]) if self.selected[0] == "type" else None
-                return self.begin(item, "") if item else [] if self.selected[0] in PLACES else self.act(self.selected)
+                return self.begin(item, "", *self.selected[2:]) if item else [] if self.selected[0] in PLACES else self.act(self.selected)
             case ("left" | "right") if self.selected and self.selected[0] in (
                     "open", "checked", "closed", "lane", "fold"):
                 if self.is_open(self.selected) == (name == "left"):
@@ -1040,6 +1046,10 @@ class View:
         elif step and self.clock() - self.moved.get(step["parent"], float("-inf")) < STILL:
             if text[0] == "a":  # he meant the step that was there, and so do the words he goes on with
                 self.talk()
+        elif step and not self.in_sight(step):  # its guide's row is selected, and that ends at the edge
+            self.reveal = "at", step["id"]
+            if text[0] == "a":
+                self.talk()
         elif text[0] == "a" and (kind or item):
             if item and not is_word:
                 return self.begin(item, text[1:], "question" if step else "")
@@ -1058,7 +1068,7 @@ class View:
             pass
         elif text == "u" and (kind or item) and not self.is_from_h:
             number = self.undone_by_u(kind, step)
-            if step and not number:
+            if (step or kind == "step") and not number:
                 self.say("There is nothing to take back in this guide.")
                 return []
             return self.undo_last(number)
@@ -1071,6 +1081,10 @@ class View:
         elif text == " " and item and item["kind"] != "note":
             return self.ask("tick", item["id"])
         return []
+
+    def in_sight(self, step: dict) -> bool:
+        """Whether he sees the step that a letter would be for."""
+        return self.selected[0] != "open" or self.is_shown(("at", step["id"]))
 
     def selected_row(self) -> dict | None:
         """The item his letters are about. A finished or closed one has a place and no more, but for a
@@ -1105,6 +1119,8 @@ class View:
 
     def undone_by_u(self, kind: str, step: dict | None) -> int | None:
         """What `u` takes back where he is, or None: then it is what he did last."""
+        if not step and kind == "step":  # the row of one that isn't open
+            step = self.item(self.selected[1])
         if step:
             done = step if traysteps.is_done(step) else trayguide.last_done(self.item(step["parent"])["steps"])
             return done and done["id"]

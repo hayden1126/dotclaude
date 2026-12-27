@@ -93,6 +93,7 @@ SAID = {"tick": "Hayden ticked it",
         "question": "Hayden asks",
         "value": "Hayden gave the value"}
 GIVES = ("tick", "answer", "value")  # what finishes a step
+ASIDES = ("failed", "problem", "question")  # what he says of a step, with words that wait beside its value
 ON_STEPS = (*GIVES, "problem", "fine", "failed")  # what he does on a guide's steps, not on the guide
 # Strongest first. soon enters a running turn but starts none; quiet waits for his next message.
 HOWS = ("wake", "soon", "quiet")
@@ -120,19 +121,18 @@ TABLES = (
          shown text not null, beat real not null) without rowid""",
     # what he typed on an item and hasn't sent
     "create table draft(item integer primary key, text text not null)",
-    # the act of his that a draft is for, where that isn't the item's own. Apart from draft, since a pane
-    # from before this schema still writes that one
-    "create table purpose(item integer primary key, act text not null)",
+    # and the same for what he says of a step (ASIDES), each apart from the others and from the value it asks for
+    "create table aside(item int, act text, text text not null, primary key(item, act)) without rowid",
     # the parts he ticked of a step he hasn't finished, by their text, so an edit keeps the others
     "create table part(item int, text text, primary key(item, text)) without rowid",
     "create index item_parent on item(parent)")
 # From the schema before, by its number. What each one added is written out or named: a list cut from the
 # end of TABLES would change with the next table.
-PANE_TABLE, DRAFT_TABLE, PURPOSE_TABLE, PART_TABLE, PARENT_INDEX = TABLES[-5:]
+PANE_TABLE, DRAFT_TABLE, ASIDE_TABLE, PART_TABLE, PARENT_INDEX = TABLES[-5:]
 UPGRADES = {
     1: ("alter table item add column opened int not null default 0",  # the words he last opened
         "alter table reader add column stopped text not null default 'no'", PANE_TABLE, DRAFT_TABLE),
-    2: ("alter table item add column place int", PURPOSE_TABLE, PART_TABLE, PARENT_INDEX)}
+    2: ("alter table item add column place int", ASIDE_TABLE, PART_TABLE, PARENT_INDEX)}
 
 
 class Refused(Exception):
@@ -446,7 +446,9 @@ def how_to_tell(d: sqlite3.Connection, row: sqlite3.Row, need: int, news: list[s
     acts = {e["what"] for e in (without_slips(without_alarms(d, news)) if unheard else news)}
     if acts & {"answer", "value", "problem", "fine", "failed", "question", "untick"}:
         return "wake"
-    if row["state"] == "answered" and "handed over" in acts or need and "remove" in acts:
+    if row["state"] == "answered" and "handed over" in acts:
+        return "wake"
+    if "remove" in acts and (need or gone_with(d, row)):
         return "wake"
     guide = row["parent"]
     if row["state"] == "ticked" and acts & {"tick", "handed over"}:
@@ -455,6 +457,14 @@ def how_to_tell(d: sqlite3.Connection, row: sqlite3.Row, need: int, news: list[s
     if acts & {"note", "remove", "handed over"} or "tick" in acts and not guide:
         return "soon"
     return "quiet"
+
+
+def gone_with(d: sqlite3.Connection, guide: sqlite3.Row) -> list[int]:
+    """The steps its lane stops for that closed with this guide before he had done them."""
+    return [row["id"] for row in d.execute(
+        "select id from item join follow on item=id and follow.scope=item.scope where parent=? and need "
+        "and state='closed' and reason=? order by id", (guide["id"], WITH_ITS_GUIDE)).fetchall()
+        if state_before(d, row["id"]) == "open"]
 
 
 def item_of(mark: str) -> int:
@@ -501,6 +511,8 @@ def bundle(d: sqlite3.Connection, waiting: list[Waiting]) -> dict | None:
             lines += [(e["seq"], event_line(w.row, e, more)) for e in now]
     ends = {w.row["parent"] for w in parts if w.row["parent"] and w.row["state"] in ("ticked", "answered")}
     done = [f"Every step of T{guide} is done." for guide in sorted(ends) if guide_finished(d, guide)]
+    done += [f"T{step}, which you stop for, went with T{w.item}." for w in parts
+             if any(e["what"] == "remove" for e in w.news) for step in gone_with(d, w.row)]
     return {"seqs": [w.mark for w in parts], "how": strongest(waiting),
             "text": "\n".join([*(text for _, text in sorted(lines)), *done])}
 
@@ -564,7 +576,8 @@ def left_alone(d: sqlite3.Connection, at: At) -> str:
                          "done<(select max(seq) from event where event.item=id))) "
                          "order by scope, id",
                          (f"{at.key}/%", at.scope, NOT_FOR_THE_TRAY)).fetchall():
-        handled = d.execute("select coalesce(max(seq),0) from event where item=? "
+        # A guide that a session opens again opens its steps, which says nothing on what he did there.
+        handled = d.execute("select coalesce(max(seq),0) from event where item=? and what<>'guide opened' "
                             "and actor<>'Hayden' and actor<>?", (row["id"], GUIDE)).fetchone()[0]
         facts = facts_of(d, row["id"]) if row["parent"] and row["state"] == "open" else {"wrong": 0, "asked": 0}
         is_unanswered = facts["wrong"] or facts["asked"]  # then a turn that ended on it finished nothing
@@ -1070,6 +1083,8 @@ def edit(d: sqlite3.Connection, at: At, request: dict) -> dict:
     old = row["title"], json.loads(row["body"])
     name, body = new = request.get("title", old[0]), request.get("body", old[1])
     if new == old and not again:
+        if row["state"] == "closed":
+            raise Refused(f"T{row['id']} is still closed: only new words, in its title or body, open it again")
         return {"id": row["id"], "rev": row["rev"]}
     check_details(body, row["kind"], bool(guide))
     if guide:
@@ -1206,13 +1221,13 @@ def hayden(d: sqlite3.Connection, scope_key: str, act: dict) -> dict:
                   (state, answer, reason, row["id"]))
         d.execute("update item set opened=words where id=?", (row["parent"],))
         if text is not None:  # he has sent what he was typing
-            drop_draft(d, row["id"])
+            drop_draft(d, row["id"], do if do in ASIDES else "")
         if row["kind"] == "guide" and do == "remove":
             close_steps(d, row["id"], GUIDE)
         elif row["kind"] == "guide" and do == "untick":
             open_steps(d, row["id"], GUIDE)
         add_event(d, row, "Hayden", do, text)
-        if state == "open" and (do == "untick" or text is not None):
+        if state == "open" and do == "untick":
             offer_value(d, row["id"])
         if row["parent"] and row["state"] == "closed" and flaw_of(d, row["parent"]):
             raise Refused("the session has changed its guide since, and it fits there no more")
@@ -1278,26 +1293,25 @@ def tick_part(d: sqlite3.Connection, scope_key: str, item: int, rev: int, text: 
 
 
 def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "") -> None:
-    """What he has typed on an item so far, and the act it is for where that isn't the item's own, such as
-    a question about a step. It is his alone: no session is told. Raises Refused for a key where an item
-    asks for a value, and keeps nothing then."""
-    row = d.execute("select kind, body from item where id=?", (item,)).fetchone()
-    is_value = not act and row and (row["kind"] == "waiting" or "ask" in json.loads(row["body"]))
-    is_secret = is_value and traysteps.SECRET.search(text)
+    """What he has typed on an item so far: as one of ASIDES, or for the item itself. It is his alone: no session
+    is told. Raises Refused for a key where an item asks for a value, and keeps nothing then."""
+    row = d.execute("select kind, parent, body from item where id=?", (item,)).fetchone()
+    is_asked = row and (row["kind"] == "waiting" or "ask" in json.loads(row["body"]))
+    if row and row["parent"] and not is_asked:
+        act = act or "question"  # as aside_of has it
+    is_secret = not act and is_asked and traysteps.SECRET.search(text)
     with transaction(d):
-        drop_draft(d, item)
+        drop_draft(d, item, act)
         if text and not is_secret:
-            d.execute("insert into draft values(?,?)", (item, text))
-        if text and act:
-            d.execute("insert into purpose values(?,?)", (item, act))
+            d.execute("insert into aside values(?,?,?)" if act else "insert into draft values(?,?)",
+                      (item, act, text) if act else (item, text))
     if is_secret:
         check_secret(text)
 
 
 def offer_value(d: sqlite3.Connection, item: int) -> None:
-    """Puts an answer or value that no longer stands back where he typed it, as words he hasn't sent. What he
-    is writing there now goes first, such as a question: then it comes back once he has sent that. Not on a
-    step that asks for no value any more: he would never see it there."""
+    """Puts an answer or value that no longer stands back where he typed it, as words he hasn't sent, unless he
+    has begun a new one there. Not on a step that asks for no value any more: he would never see it there."""
     row = d.execute("select parent, body from item where id=?", (item,)).fetchone()
     if row["parent"] and "ask" not in json.loads(row["body"]):
         return
@@ -1306,9 +1320,21 @@ def offer_value(d: sqlite3.Connection, item: int) -> None:
               "and later.what='tick' and later.seq>event.seq) order by seq desc limit 1", (item,))
 
 
-def drop_draft(d: sqlite3.Connection, item: int) -> None:
-    d.execute("delete from draft where item=?", (item,))
-    d.execute("delete from purpose where item=?", (item,))
+def drop_draft(d: sqlite3.Connection, item: int, act: str = "") -> None:
+    if act:
+        d.execute("delete from aside where item=? and act=?", (item, act))
+    row = d.execute("select parent, body from item where id=?", (item,)).fetchone()
+    if not act or act == "question" and row and row["parent"] and "ask" not in json.loads(row["body"]):
+        d.execute("delete from draft where item=?", (item,))  # aside_of shows that one as his question
+
+
+def aside_of(item: dict, asides: dict[str, str]) -> dict:
+    """An item with his words beside it. On a step that asks for no value now, what he typed as one is shown
+    as a question, since nothing else there would show it."""
+    if item["parent"] and "ask" not in item["body"] and item["draft"]:
+        words = [asides.get("question", ""), item["draft"]]
+        item, asides = {**item, "draft": ""}, {**asides, "question": " ".join(filter(None, words))}
+    return {**item, "asides": asides}
 
 
 def opened(d: sqlite3.Connection, key: str, item: int, rev: int) -> None:
@@ -1317,15 +1343,22 @@ def opened(d: sqlite3.Connection, key: str, item: int, rev: int) -> None:
               (item, rev, f"{key}/%"))
 
 
+# Whether there are words on the item that he hasn't sent, of a query with draft joined to it.
+UNSENT = "(text is not null or exists(select 1 from aside where aside.item=id))"
+
+
 def shown_items(d: sqlite3.Connection, where: str, *args) -> list[dict]:
     rows = d.execute("select id, item.scope, parent, kind, title, body, state, answer, author, rev, reason, "
-                     "opened<words as new, need as waits, coalesce(text,'') as draft, coalesce(act,'') as purpose, "
+                     "opened<words as new, need as waits, coalesce(text,'') as draft, "
                      "(select max(seq) from event where event.item=id) as seq from item "
                      "join follow on follow.item=id and follow.scope=item.scope "
-                     "left join draft on draft.item=id left join purpose on purpose.item=id "
+                     "left join draft on draft.item=id "
                      f"where {where}", args)
-    return [{**dict(row), "scope": row["scope"], "body": json.loads(row["body"]),
-             "new": bool(row["new"]), "waits": bool(row["waits"])} for row in rows.fetchall()]
+    asides: dict[int, dict[str, str]] = {}
+    for item, act, text in d.execute("select * from aside"):
+        asides.setdefault(item, {})[act] = text
+    return [aside_of({**dict(row), "body": json.loads(row["body"]), "new": bool(row["new"]),
+                      "waits": bool(row["waits"])}, asides.get(row["id"], {})) for row in rows.fetchall()]
 
 
 STEP_FACTS = ("parts", "wrong", "asked", "again", "talk", "was", "seq")
@@ -1353,11 +1386,11 @@ def board(d: sqlite3.Connection, at: At) -> dict:
         items = with_steps(d, shown_items(d, "state<>'closed' and item.scope=? order by id", at.scope))
         whose = "item.scope=?"
         if at.is_lead:
-            whose = (f"({whose} or item.scope like '{at.key}/%' and (text is not null or exists("
+            whose = (f"({whose} or item.scope like '{at.key}/%' and ({UNSENT} or exists("
                      "select 1 from event where event.item=id and actor='Hayden')))")
         # A guide's steps don't show beside it, but for one he typed on: his words must be found.
-        closed = shown_items(d, f"state='closed' and {whose} and (text is not null or reason<>? and (select max(t) "
-                             "from event where event.item=id)>?) order by text is null, seq desc limit ?",
+        closed = shown_items(d, f"state='closed' and {whose} and ({UNSENT} or reason<>? and (select max(t) "
+                             f"from event where event.item=id)>?) order by not {UNSENT}, seq desc limit ?",
                              at.scope, WITH_ITS_GUIDE, time.time() - RECENT, CLOSED_SHOWN)
         for item in closed:
             item["steps"] = []
