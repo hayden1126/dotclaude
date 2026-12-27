@@ -186,7 +186,8 @@ an arrow or Tab came between them (`w` and `m` may follow each other, and `a` a 
 letter that is no key, or a paste, he is taken to be typing to Claude: the selected row is given up, no
 letter counts at any pace, and the last row says so, until an arrow, Tab, Enter, Esc or a click, or
 until he leaves the Tray. An arrow goes back to that row, and Esc to Claude. Nor does a letter count
-within 0.4 seconds after a session's change brought a guide to a different step, or took away what the letter was for. A guide stays at the
+within 0.4 seconds after a session's change brought a guide to a different step, or after what the letter was for went
+away or lost its selection. A guide stays at the
 step he has begun to write on. Only what is on the screen can be selected. A click counts for nothing
 where the rows moved less than 0.4 seconds ago, and a click or key does on an item that came or changed
 that recently. A key held down or pressed twice ticks, removes or takes back one item, not the next one
@@ -232,8 +233,9 @@ sent included.
 **Keys** are those of the pane, but `m` and `w` do nothing. On a guide the letters are for the step that shows,
 with nothing to select first, and Space ticks a step only when it has no parts. In the whole Tray, `d`, `p`, `l`,
 `a`, `c` and `u` are for the step that shows too while nothing is selected, as after a click: that of the one
-guide that is unfolded, or of several the one he last used. The last row lists them. They do nothing while a
-different item is lit under the pointer, since that looks selected. After a letter that is no key, or a paste, letters are
+guide that is unfolded, or of several the one he last used. The last row lists them. They do nothing while
+something else is lit under the pointer, a different step in the list included, since that looks selected. A letter that
+does something puts that light out until the pointer moves. After a letter that is no key, or a paste, letters are
 keys again once he has pressed nothing for a second, and Enter and Backspace count as words until then. These differ too:
 
 | Key | What it does |

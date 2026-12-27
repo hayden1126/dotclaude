@@ -131,7 +131,7 @@ class View:
         self.led: int | None = None  # the guide he has just gone to a step of
         self.left: tuple | None = None  # the row that words took the selection from
         self.aimed: int | None = None  # the item or step his letters are for, as drawn
-        self.turned = float("-inf")  # when a different one took its place, and not by his doing
+        self.turned = float("-inf")  # when a different one took its place, and not by a key of his
         self.is_from_h = False  # whether `h` selected the row he is on, and no arrow
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
         self.entered = float("-inf")  # when Enter last did something else than sending
@@ -215,7 +215,7 @@ class View:
         if not board:
             return False
         return bool(board["items"] or any(map(self.unsent, board["closed"]))
-                    or any(needs_him(lane["items"]) for lane in board["lanes"]))
+                    or any(needs_him(lane["items"]) or self.unsent_mark(lane["items"]) for lane in board["lanes"]))
 
     def is_open(self, target: tuple) -> bool:
         """Whether it is unfolded. `opened` holds what he changed: a guide of the lane's own starts open."""
@@ -255,6 +255,8 @@ class View:
         if not self.is_open(("open", guide["id"])):
             self.opened ^= {("open", guide["id"])}
         self.reveal = ("at", step["id"])
+        if self.selected:  # the row he pressed Enter on may go
+            self.selected = self.reveal
         return self.seen(step)
 
     def seen(self, item: dict | None) -> list[tuple]:
@@ -465,7 +467,7 @@ class View:
         return self.icons.open if is_open else self.icons.shut
 
     def unsent_mark(self, items: list[dict]) -> list[Seg]:
-        count = sum(bool(self.unsent(i)) for i in items)
+        count = sum(bool(self.unsent(i)) for item in items for i in (item, *(item.get("steps") or ())))
         return [Seg(f" · {count} not sent", YELLOW)] if count else []
 
     def lanes_shown(self, board: dict) -> list[dict]:
@@ -476,7 +478,7 @@ class View:
 
     def lane_rows(self, lanes: list[dict], columns: int) -> list[Line]:
         shown = [lane for lane in lanes if needs_him(lane["items"]) or lane["lane"] in self.dialogs
-                 or self.is_open(("lane", lane["lane"]))]
+                 or self.unsent_mark(lane["items"]) or self.is_open(("lane", lane["lane"]))]
         if not shown:
             return []
         size = min(18, max(12, *(width(lane["lane"]) + 2 for lane in shown)))
@@ -489,7 +491,7 @@ class View:
                 else Seg(clean(need[0]["title"]), DIM) if need else Seg("")
             out.append(Line(spread(
                 [Seg(f"{self.fold(is_open)} ", DIM), Seg(name + " " * (size - width(name)), WHITE, True),
-                 first], [Seg(f" {len(need) + bool(dialog)} ", PAGE, True, back=YELLOW)], columns), target))
+                 first], [*([] if is_open else self.unsent_mark(lane["items"])), Seg(" "), Seg(f" {len(need) + bool(dialog)} ", PAGE, True, back=YELLOW)], columns), target))
             if is_open and dialog:
                 out.append(Line([Seg("    "), Seg(dialog.long, YELLOW)]))
             if is_open:
@@ -646,8 +648,7 @@ class View:
         self.scroll()
         if not self.stop_of(("typing", self.field)):
             self.cut_off()
-        if self.selected and not self.is_shown(self.selected):
-            self.selected = None
+        self.deselect_hidden()
         for box, size in zip(boxes, sizes):
             self.box(out, box, size, columns, lines)
         while len(out) < lines - 1:
@@ -692,6 +693,10 @@ class View:
             offset = self.offsets[stop.scrolled]
             last = min(stop.last, stop.first + size - 1)
             self.offsets[stop.scrolled] = min(stop.first, max(offset, last - size + 1))
+
+    def deselect_hidden(self) -> None:
+        if self.selected and not self.is_shown(self.selected):
+            self.selected, self.turned = None, self.clock()
 
     def is_shown(self, target: tuple) -> bool:
         """Whether any row of it is on the screen."""
@@ -773,6 +778,7 @@ class View:
     def on(self, event) -> list[tuple]:
         match event:
             case Mouse("move", x, y):
+                self.turned = self.clock() if self.selected else self.turned  # what he had selected is no longer
                 self.hover, self.selected, self.is_from_h = self.hit(self.hits, x, y), None, False
             case Mouse("press", x, y):
                 return self.press(self.hit(self.hits, x, y), x, y)

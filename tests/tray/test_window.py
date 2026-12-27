@@ -638,6 +638,29 @@ class TheGuide(OnAStore):
         pane.clock = self.clock
         return pane, lambda: pane.rows(traystore.board(self.d, self.at), 52, 44)
 
+    def test_enter_on_a_step_keeps_a_row_selected(self):
+        traystore.keep_draft(self.d, self.steps[0], "why", "question")
+        self.does("d")
+        pane, draw = self.pane()
+        draw()
+        pane.selected = "step", self.steps[0]
+        self.assertIn("not sent on step 1", "\n".join(map(plain, draw())))
+        self.clock.now += 1
+        pane.on(Key("enter"))
+        draw()
+        self.assertEqual(pane.selected, ("at", self.steps[0]))
+
+    def test_words_on_a_lane_show_on_the_leads_tray(self):
+        for item in (self.guide, self.loose):
+            self.op("withdraw", id=item, rev=1, reason="done")
+        a, b = self.op("add", kind="guide", title="G", steps=[{"title": "A"}, {"title": "B", "body": {"needs": [1]}}])["steps"]
+        traystore.keep_draft(self.d, b, "why", "question")
+        traystore.hayden(self.d, KEY, {"do": "problem", "id": a, "rev": 1, "text": "x"})
+        pane, _ = self.pane()
+        board = traystore.board(self.d, self.at._replace(scope=f"{KEY}/main"))
+        self.assertRegex("\n".join(map(plain, pane.rows(board, 52, 40))), r"lane-a .* 1 not sent")
+        self.assertTrue(pane.has_items(board))
+
     def test_x_and_h_are_no_keys_of_a_step(self):
         pane, draw = self.pane()
         for step in (0, 3):  # one asks for a value
@@ -901,6 +924,44 @@ class TheWhole(OnAStore):
         self.assertIn("d done", self.text)
         self.does("d")
         self.assertEqual(self.states()[0], "x")
+
+    def test_nor_while_a_different_step_is_lit(self):
+        self.does("d", "d")
+        self.click("step 3 of 12")
+        self.does(Mouse("move", *self.place("Open the account")), "u")
+        self.assertEqual(self.states()[:3], "xx.")
+        self.click("Give me the ID")  # there the pointer is on the step that shows, and stays as he goes on
+        self.does(Mouse("move", *self.place("Save the key")))
+        self.click("Save the key")
+        self.does("d", "d")
+        self.assertEqual(self.states(), "xxx.x.......")  # and on to the first that is left
+
+    def test_nor_while_a_folded_row_is_lit(self):
+        self.does("d")
+        self.click(self.view.icons.box)
+        self.does(Mouse("move", *self.place("1 done, the session")), "u")
+        self.assertEqual((self.states()[0], self.item(self.loose)["state"]), ("x", "ticked"))
+
+    def test_a_pointer_on_nothing_that_is_lit_changes_nothing(self):
+        self.does("d")
+        self.view.act(("checked", ""))
+        self.look()
+        at = self.place(self.view.icons.box)
+        self.does(Mouse("move", *at), Mouse("press", *at))
+        self.assertIn("p didn't work", self.text)
+        self.does(Mouse("move", 0, 0), "d")  # beside the window
+        self.assertEqual(self.states()[:3], "xx.")
+
+    def test_a_nudge_of_the_pointer_hands_no_letter_on_at_once(self):
+        self.view.act(("step", self.steps[4]))
+        self.look()
+        self.view.selected = "open", self.loose
+        self.look()
+        self.does(Mouse("move", 0, 0))
+        self.clock.now += 0.1
+        self.assertEqual(self.view.on(Text("c")), [])
+        self.clock.now += 1
+        self.assertEqual(self.view.on(Text("c")), [("copy", self.steps[4], 0)])
 
     def test_what_a_session_takes_away_leaves_its_letters_to_nobody(self):
         """He meant the item or guide that was there a moment ago."""

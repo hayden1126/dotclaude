@@ -21,7 +21,8 @@ BREAKAGES = {
         "trayview.py", "        if text not in STEP_LETTERS:\n            return []\n", ""),
     "a guide with no steps ends the program": ("trayview.py", "(steps[-1] if steps else None)", "steps[-1]"),
     "a letter counts for a step that has just come": (
-        "trayview.py", 'elif step and self.clock() - self.moved.get(step["parent"], float("-inf")) < STILL:', "elif False:"),
+        "trayview.py", 'elif step and self.clock() - self.moved.get(step["parent"], float("-inf")) < STILL \\\n'
+        '                or self.clock() - self.turned < STILL and', "elif False and"),
     "a session's answer takes the field away": (
         "trayview.py", '                    self.steps[item["parent"]] = number  # so', "                    pass  # so"),
     "every letter of a word counts": (
@@ -30,10 +31,10 @@ BREAKAGES = {
         "trayview.py", "is_word = is_paste or bool(set(text) - LETTERS) or len(set(text)) > 1 and text[0] != \"a\"", "is_word = False"),
     "any letter counts with nothing selected": ("traywindow.py", 'ALONE = set("dplacu")', 'ALONE = set("dplacu x")'),
     "a letter is for the first of several guides": ("traywindow.py", "guides[0] if len(guides) == 1 else None", "guides[0] if guides else None"),
-    "a letter with nothing selected is for a step he doesn't see": (
-        "traywindow.py", "if not guide or not self.in_sight(self.step_of(guide)):", "if not guide:"),
+    "a letter is for the step while a different one of its guide is lit": (
+        "traywindow.py", 'not in (guide["id"], self.step_of(guide)["id"])', 'not in (guide["id"], *(s["id"] for s in guide["steps"]))'),
     "a letter is for the guide while a different item is lit": (
-        "traywindow.py", 'return guide if not (guide and lit) or', "return guide if True or"),
+        "traywindow.py", "return None if own else guide", "return guide"),
     "a letter is for the guide he used first": ("traywindow.py", 'self.used = item.get("parent") or item["id"]',
                                                 'self.used = self.used or item.get("parent") or item["id"]'),
     "what a session takes away hands its letters on": ("trayview.py", "self.clock() - self.turned < STILL and", "False and"),

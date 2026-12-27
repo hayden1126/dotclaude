@@ -1,7 +1,7 @@
 """The big window: the whole Tray, or one guide, in the middle of the tab. It is a tmux popup as big as the
 tab, with the dimmed tab drawn behind it (trayback.py), so that a click beside it can close it."""
 import trayguide
-from traydraw import DIM, PURPLE, RED, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix, number_of
+from traydraw import DIM, PLACES, PURPLE, RED, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix, number_of
 from trayterm import Key, Text, width
 from trayview import SMALL, STILL, Box, View, needs_him
 
@@ -144,9 +144,14 @@ class WindowView(View):
             return None
         guides = [i for i in self.all_items(self.board) if i["kind"] == "guide" and i["state"] == "open" and self.shown_step(i)]
         guide = next((g for g in guides if g["id"] == self.used), guides[0] if len(guides) == 1 else None)
-        number = number_of(self.hover)
-        lit = self.item(number) if number and any(number_of(s.target) == number and self.is_shown(s.target) for s in self.stops) else None
-        return guide if not (guide and lit) or guide["id"] in (lit["id"], lit.get("parent")) else None
+        own = guide and self.is_lit() and number_of(self.hover) not in (guide["id"], self.step_of(guide)["id"])
+        return None if own else guide
+
+    def is_lit(self) -> bool:
+        """Whether something is lit under his pointer, now or in the rows drawn so far, but for what is only the
+        window's."""
+        return bool(self.hover) and self.hover[0] not in (*PLACES, "shut", "window") \
+            and any(target == self.hover for row in self.hits for *_, target in row)
 
     def aim(self) -> int | None:
         guide = self.only_guide()
@@ -163,6 +168,7 @@ class WindowView(View):
         if not guide or not self.in_sight(self.step_of(guide)):
             return self.any_letter(text)
         self.selected = "open", guide["id"]
+        self.hover = None  # that light goes out until the pointer moves, or it would be on a step he has left
         acts = self.any_letter(text)
         if self.selected == ("open", guide["id"]):
             self.selected = None
@@ -194,7 +200,7 @@ class WindowView(View):
             return [picture.cut(y, 0, columns) for y in range(lines)]
         if not board:  # the store couldn't be read yet, and the news says why
             size = self.width_in(columns, WIDEST)
-            return self.framed(picture, columns, lines, size, "Tray", RED, [], self.news(size - 6, lines - 4), "Esc close",
+            return self.framed(picture, columns, lines, size, "Tray", RED, [], self.news(size - 6, lines - 4), lambda: "Esc close",
                                picture.bar_rows + 1)
         if guide := self.shown_guide():
             return self.guide_window(guide, picture, columns, lines)
@@ -206,9 +212,10 @@ class WindowView(View):
         return self.whole(board, picture, columns, lines)
 
     def framed(self, picture, columns: int, lines: int, size: int, title: str, colour: str, right: list[Seg],
-        body: list, hints: str, top: int,
+        body: list, hints, top: int,
     ) -> list[str]:
-        """body: a function for each row, which paints `size` less 6 columns and may return areas."""
+        """body: a function for each row, which paints `size` less 6 columns and may return areas. hints: gives the
+        last row, once it is known what the others hold."""
         left, out = (columns - size) // 2, []
         title = cut(title, size - 6 - cells(right) - len(" close  "))
         self.hits, self.areas = [], []
@@ -228,7 +235,7 @@ class WindowView(View):
             return whole_row
         rows = [rule("╭", [Seg("─ ", colour), Seg(title + " ", colour, True)],
                      [*right, Seg(" "), chip("close", "shut")], "╮"), inside(None), *map(inside, body), inside(None),
-                rule("╰", [Seg("─ ", colour), Seg(hints + " ", DIM)], [], "╯")]
+                lambda row: rule("╰", [Seg("─ ", colour), Seg(("Esc close" if self.is_hidden else hints()) + " ", DIM)], [], "╯")(row)]
         for y in range(lines):
             if not top <= y < top + len(rows):
                 out.append(picture.cut(y, 0, columns))
@@ -309,7 +316,7 @@ class WindowView(View):
             return row_of
         name = clean(board["lane"])
         return self.framed(picture, columns, lines, size, "Lead" if name == "lead" else name, "#DCDFE4", self.more(),
-                           [*news, *(paint(n) for n in range(shown))], self.hints(size - 6), top)
+                           [*news, *(paint(n) for n in range(shown))], lambda: self.hints(size - 6), top)
 
     def hints(self, columns: int) -> str:
         if self.is_talking:
@@ -330,8 +337,7 @@ class WindowView(View):
         self.scroll()
         if not self.stop_of(("typing", self.field)):
             self.cut_off()
-        if self.selected and not self.is_shown(self.selected):
-            self.selected = None
+        self.deselect_hidden()
 
     # ---- a guide
     def guide_window(self, guide: dict, picture, columns: int, lines: int) -> list[str]:
@@ -377,7 +383,7 @@ class WindowView(View):
         title = f"{clean(self.author(guide))}: {clean(guide['title'])}"
         count = [] if listed else [Seg(f"{trayguide.progress(steps)} ", DIM)]
         return self.framed(picture, columns, lines, size, title, YELLOW, [*count, *self.more()],
-                           [*news, *(paint(n) for n in range(shown))], self.guide_hints(here, steps, size - 6), top)
+                           [*news, *(paint(n) for n in range(shown))], lambda: self.guide_hints(here, steps, size - 6), top)
 
     def guide_hints(self, step: dict, steps: list[dict], columns: int) -> str:
         if self.cut is not None:

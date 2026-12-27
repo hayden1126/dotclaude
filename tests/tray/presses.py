@@ -46,6 +46,7 @@ WORDS = ("a plan", "add it", "did it", "have a look", "x", "xargs", "help", "cd 
 FOR = {" ": {"tick", "part"}, "c": {"copy"}, "d": {"tick"}, "u": {"untick"}, "x": {"remove"}, "l": {"fine"}}
 OPENS = {"a": "question", "p": "failed", "l": "problem", "d": "", " ": ""}  # what a letter's field on a step is for
 SENT = {"answer", "value", "note", "question", "failed", "problem"}
+LETTERS = set("dplacu")
 ENDS_TALK = {"up", "down", "tab", "back tab", "enter", "esc", "ctrl-c", "blur"}
 PLACES = {"part": {"part"}, "copy": {"copy"}, "tick": {"tick"}, "undo": {"untick"}, "remove": {"remove"}, "fine": {"fine"}}
 
@@ -130,6 +131,11 @@ class Story:
         """Whether he has more than one text there that he hasn't sent."""
         return sum(item == step for item, _ in self.had) > 1
 
+    def has_missed_beside(self):
+        """Whether he writes on an item with words for something else on it that the store doesn't have yet."""
+        own = trayview.slot(self.view.field, self.view.doing) if self.view.field else None
+        return bool(own) and any(at != own and self.view.field in (at if type(at) is tuple else (at,)) for at in self.view.missed)
+
     def body(self):
         some = {"text": "Do this.", "copy": ["ls -l", "echo <domain>"], "parts": ["one", "two"], "see": "green", "stop": "red",
                 "ask": "the domain", "file": "/etc/hostname"}
@@ -184,10 +190,14 @@ class Story:
         kind = self.random.random()
         if self.view.selected and self.view.selected[0] == "step" and kind < .4:
             return [Text("u")]
+        if kind < .7 and self.has_missed_beside():
+            return [Key("enter")]
         if self.view.field and kind < .25:
             return [Key(self.random.choice(("enter", "enter", "esc", *NAMES)))]
         if self.is_window and not (self.view.selected or self.view.field or self.view.shown_guide()) and kind > .9:
-            return [Key("page down"), Text(self.random.choice("dplacu"))]  # with the step out of sight, as it may be
+            rows = [(first, y) for y, row in enumerate(self.view.hits) for first, _, target in row if target and target[0] in ("step", "undo", "open")]
+            first = Mouse("move", *self.random.choice(rows)) if rows and kind > .94 else Key("page down")
+            return [first, Text(self.random.choice("dplacu"))]  # with something else lit, or the step out of sight
         if self.view.field and self.random.random() < (.6 if self.view.missed else .3) and (beside := [
                 (first, y) for y, row in enumerate(self.view.hits) for first, _, target in row
                 if target and target[0] in ("say", "type") and target[1] == self.view.field]):
@@ -205,6 +215,9 @@ class Story:
             return [Text(c) for c in self.random.choice(WORDS)]
         if kind < .7:
             return [Text(self.random.choice(WORDS), self.random.random() < .5)]
+        folds = [(first, y) for y, row in enumerate(self.view.hits) for first, _, target in row if target and target[-1] == "steps"]
+        if folds and kind > .97:
+            return [Mouse("press", *self.random.choice(folds))]
         spots = [(first, y) for y, row in enumerate(self.view.hits) for first, end, target in row if target and target != ("shut",)]
         if kind < .95 and spots:
             x, y = self.random.choice(spots)
@@ -280,7 +293,12 @@ class Story:
         items = {i["id"]: dict(i) for i in view.all_items(view.board)}
         shown, text, is_hidden = self.shown, self.text, self.columns < trayview.SMALL
         there = {trayview.number_of(stop.target) for stop in view.stops if stop.target[0] != "step" and view.is_shown(stop.target)}
-        lit = {trayview.number_of(target) for row in view.hits for *_, target in row if target == view.hover}
+        lit = {target for row in view.hits for *_, target in row if target == view.hover and target[0] not in (
+            "at", "typing", "shut", "window")}
+        last = [row for row in text.split("\n") if "╰─ " in row or not self.is_window][-1:] or [""]  # the keys that act
+        listed = self.is_quiet and not is_talking and isinstance(event, Text) and field is None and event.text in LETTERS \
+            and re.search(f"[·─ ] {event.text} [a-z]", last[0])
+        said = view.message
         if field is not None and (isinstance(event, Text) or event in (Key("backspace"), Key("delete"))):
             self.but.add((field, doing))
         if place and place[0] == "clear":
@@ -288,10 +306,11 @@ class Story:
         for target in (was, place if isinstance(event, Mouse) and event.what == "press" else None):
             if target and (number := next((n for n in target[1:] if type(n) is int), None)) in items:
                 self.last.add(items[number].get("parent") or number)
-        self.program.on(event)
+        did = self.program.on(event)
+        self.rule(not listed or did or view.field is not None or view.message != said or self.is_down, "a listed letter is dead", event, was, view.hover)
         if isinstance(event, Text) and field is None and not was:
             for number in {item for _, item, _ in self.acts} | ({view.field} if view.field is not None else set()):
-                self.alone(event, items, number, text, there, lit)
+                self.alone(event, items, number, text, there, lit, shown.get(items[number].get("parent"), (None,))[0])
         opened = isinstance(event, Text) and field is None and view.field
         self.rule(not opened or not is_talking and (not is_in_a_word or event.text[0] == "a"), "a word opened a field", event)
         for number in {item for _, item, _ in self.acts} | ({view.field} if opened else set()):
@@ -342,7 +361,7 @@ class Story:
         if isinstance(event, Text) and field is not None:
             self.typed, self.was_typed = (field, before[:at] + event.text + before[at:]), before
 
-    def alone(self, event, items, number, text, there, lit):
+    def alone(self, event, items, number, text, there, lit, step):
         """A letter did something with nothing selected: only in the window, on the step that shows, and with more than
         one guide unfolded only in one he has used."""
         it, view = items[number], self.view
@@ -353,8 +372,7 @@ class Story:
             others = [i for i in items.values() if i["kind"] == "guide" and i["state"] == "open" and i["steps"]
                       and i["id"] != it["parent"] and view.is_open(("open", i["id"]))]
             self.rule(not others or it["parent"] in self.last, "a letter for one of several guides", event, number)
-            self.rule(not {n for n in lit if n in items} - {number, it["parent"]} - {
-                n for n in lit if n in items and items[n].get("parent") == it["parent"]}, "a letter while something else is lit", event, lit)
+            self.rule({trayview.number_of(target) for target in lit} <= {step, it["parent"]}, "a letter while something else is lit", event, lit)
             self.rule(event.text == "u" or self.columns < 40 or it["title"] in text or number in there,
                       "a letter for a step that isn't on the screen", event, number)
 
@@ -373,8 +391,10 @@ class Story:
 
     def turns(self):
         for _ in range(STEPS):
-            self.is_down = self.random.random() < (.7 if self.is_down else .3 if self.view.field and not self.view.doing else .04)
-            is_changed = self.random.random() < (.8 if self.view.missed else .3) and not self.is_down
+            waits = self.has_missed_beside()
+            self.is_down = self.random.random() < (.3 if waits else .7 if self.is_down else .3 if self.view.field and not self.view.doing else
+                                                   .15 if self.view.field else .04)
+            is_changed = self.random.random() < (.2 if waits else .8 if self.view.missed else .3) and not self.is_down
             if is_changed:
                 self.log.append("session")
                 field, was = self.view.field, self.view.item(self.view.field) if self.view.field else None
@@ -397,6 +417,7 @@ class Story:
             if self.is_window and not self.is_down and not self.view.missed and self.random.random() < (.1 if self.view.field else .01):
                 self.open_again()
             pause = self.random.choice((.05, .2, .5, 1))
+            self.is_quiet = pause >= .5 and not is_changed  # so that no guard of a moment keeps a letter from acting
             events = self.event(is_changed)
             for n, event in enumerate(events):
                 self.now += pause
