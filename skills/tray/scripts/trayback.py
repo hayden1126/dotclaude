@@ -1,5 +1,5 @@
-"""The picture behind the window: the tab as it was when the window opened, dimmed, with the tab bar above
-it as it is. tmux's popup hides what is under it, and only one as big as the tab hears a click beside
+"""The picture behind the window: the tab as it was a moment ago (traypopup.BEHIND), dimmed, with the tab
+bar above it as it is. tmux's popup hides what is under it, and only one as big as the tab hears a click beside
 the window, so the window has to draw this itself.
 
 The text of a pane is whatever a program wrote there. Only its characters and colours are taken, through

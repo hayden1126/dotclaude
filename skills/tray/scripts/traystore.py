@@ -507,8 +507,9 @@ def bundle(d: sqlite3.Connection, waiting: list[Waiting]) -> dict | None:
 def take(d: sqlite3.Connection, scope: str, session: str, is_bell: bool = False) -> bool:
     """Whether session reads for the lane, taking the place if it is free. One at a time: with
     two, each would hear half. A new one is told again what the last one heard and didn't end its
-    turn on, and any item still ticked or answered, a guide's steps once all of them are. Only the bell renews a place that was given up
-    or has lapsed, so a call that ends after its session left can't hold up the next one."""
+    turn on, and any item still ticked or answered, a guide's steps once all of them are. Only the
+    bell renews a place that was given up or has lapsed, so a call that ends after its session left
+    can't hold up the next one."""
     # From before the machine started again. Gone at the first look of any session, or the lane
     # would seem to be attended once the clock gets back to there.
     d.execute("delete from reader where beat>?", (now(),))
