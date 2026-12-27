@@ -506,8 +506,8 @@ inherits the lead from it.
       line the lead removed since its last carry.
    3. Where the repo installs from its checkout: first note any `install: held by lane <id>` line
       on `lane ls`. Copy settings.json and `~/.tmux.conf` aside with `cat src > dest` (Claude
-      Code before 2.1.358 refuses a `cp` from a path under an Edit deny rule), run `./setup.sh` (dotclaude:
-      then `./setup-tmux.sh`) from the main checkout under `lane lock install`, sandbox off,
+      Code 2.1.318 refused a `cp` from a path under an Edit deny rule, 2.1.358 doesn't), run
+      `./setup.sh` (dotclaude: then `./setup-tmux.sh`) from the main checkout under `lane lock install`, sandbox off,
       and diff both copies after. That releases the merged lane's install hold, which `done`
       refuses while it stands, and also a hold by a lane whose PR hasn't merged (a PR merged
       ahead of it). Step 6 tells that lane. A chain that stops before step 6 still sends step 6's
