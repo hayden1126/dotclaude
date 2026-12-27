@@ -1,1 +1,12 @@
-{ "modules": ["./register.ts"] }
+{
+  "modules": ["./register.ts"],
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/tray-hook\"", "timeout": 5 }] }
+    ],
+    "SessionStart": [
+      { "matcher": "compact",
+        "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/tray-hook\"", "timeout": 5 }] }
+    ]
+  }
+}

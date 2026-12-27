@@ -18,7 +18,9 @@ ticks says so.
 | `skills/tray/scripts/tray-store` | The one program that writes the store for a session. The plugin runs it: `who` (is the Tray on here, and which lane is this), `op` (one request) and `follow` (the bell) |
 | `skills/tray/scripts/tray` | Lists the open items, read-only: this lane's, or in the main checkout the whole repo's. `--json` for scripts. Works in the Bash sandbox |
 | `skills/tray/scripts/tray-pane` | The pane. `open` puts it beside Claude in tmux, `draw` runs in it. `traypane.py` is its life, `trayview.py` what it looks like and what a key or click means, `trayterm.py` its terminal, `trayfile.py` the files it may show |
-| `skills/tray/hooks/` | The plugin (a Claude Code mod). It gives the session the `tray` tool, brings it what Hayden did, opens the pane, and checks the "Waiting on you" list of each reply |
+| `skills/tray/hooks/` | The plugin (a Claude Code mod). It gives the session the `tray` tool, brings it what Hayden did, and opens the pane. `hooks.json` also names two command hooks |
+| `skills/tray/scripts/tray-hook` | Those command hooks. `trayhooks.py` checks the "Waiting on you" list as a reply ends, and gives the session its open items again after a compaction |
+| `skills/tray/scripts/traydialogs.py` | Which lanes have stopped on a dialog, for the lead's pane |
 
 ## Items
 
@@ -39,8 +41,10 @@ session that changes the words opens the item again, because his tick was about 
 Two texts tell it: the rule in `CLAUDE.md` (Voice), which every session loads and which applies where the
 `tray` tool exists, and the tool's own description, which is in each request. By both, a step only Hayden
 can do, and what he will need again, go on the Tray before the reply is written, while progress, results,
-explanations and requests for an approval stay in the chat. The rule adds that a question goes in the
-question dialog, and how a reply ends.
+explanations and requests for an approval stay in the chat. A session files only what is for itself or
+outside any lane. What another lane asks of him stays on that lane's Tray, which the lead's shows, so nobody
+files or lists it a second time. The rule adds that a question goes in the question dialog, and how a reply
+ends.
 
 A session that stops for an item marks it `waits` and ends its reply with `Waiting on you: T7`, ids only.
 An approval it needs too is an entry of its own on that same list, since only a reply's last list is read.
@@ -66,13 +70,17 @@ Tray is switched off, and when no session has read for the lane for 30 seconds. 
   new. What he ticked or answered folds into one row until the session closes it, with an arrow that
   takes back the latest.
 - **Keep at hand:** notes, with nothing to tick.
-- **Lanes,** on the lead's Tray only: each lane that needs him, with its first item and a count.
+- **Lanes,** on the lead's Tray only: each lane that needs him, with its first item and a count. A lane that
+  has stopped on a question, a plan or a permission prompt says which, with the number of its tab, and counts
+  too. It shows once the dialog has been open for 5 seconds and goes within 2 of his answer. He answers it in
+  that tab, never here, and none of its text is shown. It doesn't open a strip, only raises its count.
 - What was closed in the last 3 days, 10 at most, each with its reason and an arrow. The lead's Tray also has
   the closed items of its lanes that he did something on.
 
 **Its size.** 52 columns, or 60 or 44 with `w`. With nothing on it, and where the Tray and the pane
-directly to its left have fewer than 100 columns together, it is a strip of 3 columns with the count. `m`,
-or a click on the strip, opens and shrinks it. In those two cases it stays open until their columns cross
+directly to its left have fewer than 100 columns together, it is a strip of 3 columns with the count. `m`
+opens and shrinks it, and so does the mouse: a click on the strip opens it, and a click anywhere on its left
+edge (the first 2 columns, with a `›` halfway down) shrinks it. In those two cases it stays open until their columns cross
 100 or the last item goes. Its columns come from that pane, which is Claude's unless he split it, and go
 back there. A pane to the right of the Tray, or beyond Claude, keeps its own. When the
 Tray closes, tmux decides who gets its columns: up to 3.7 the pane to its left, from 3.8 the one to its
@@ -171,12 +179,30 @@ start again. The lead can read those items and message the lane, but can't chang
 
 ## The end of a reply
 
-When a reply ends with a "Waiting on you" list, the plugin compares the list with the Tray and may send
-the reply back, at most once per reason in a turn: an entry is on no item, an item it waits for
-isn't marked `waits`, an item is already ticked or answered, or an item is closed or belongs to a different lane. A
-request for an approval belongs in the chat and isn't sent back. The check knows one by its wording, so one
-worded differently can go back once, with a text that says approvals stay in the chat. `hooks/stop_check.py` reads the
-list, so this check and the stop check agree on what a list is.
+When a reply ends with a "Waiting on you" list, a Stop hook compares the list with the Tray, once a turn.
+It goes by wording, so where it is unsure it lets the reply through:
+
+| An entry of the list | What happens |
+|---|---|
+| Points at another lane or tab, or, in the lead's reply, names a lane's item | Nothing. It is never filed here |
+| A question, or a request for an approval | Nothing. Those belong in the dialog and the chat |
+| Names an open item that isn't marked `waits` | The hook marks it, with no second reply, unless the entry says that it holds nothing up |
+| A step or a value that is on no item | The reply goes back, to drop the entry or else file it |
+| Names an item that is ticked, answered or closed, or, in a lane, one of a different lane | The reply goes back, unless what he did is on its way to wake the session |
+
+`hooks/stop_check.py` reads the list, so this check and the stop check agree on what a list is.
+
+## After a compaction
+
+A summary can drop the open items, and what the session heard of him but hadn't dealt with. A SessionStart
+hook (`compact`) gives it both again, for `/compact` and for the automatic ones: what he acted on first, and
+what he took off the Tray until a turn has ended on that. It keeps under 9,500 characters, since Claude Code
+shows Claude only the start of a longer text, and names `list` for the rest, which has what he took off too.
+When the store can't be read, it says so and asks for `list`.
+
+This and the check of a reply are command hooks because a computer with a managed settings file makes Claude
+Code skip a personal plugin's own handlers for `classic.*`, `session.compact` and a few more events. None of
+the plugin's handlers is on that list (`OutOfReach` in `tests/tray/test_hooks.py`).
 
 ## On and off
 
@@ -184,14 +210,17 @@ list, so this check and the stop check agree on what a list is.
 off. `--tray` asks for permission first. The switch is the key `tray` in the repo's lanes config, in the
 state dir, which sandboxed Bash can't write.
 
-- **Off:** the plugin runs one check as a session starts, and then adds no tool, hook, text or process.
+- **Off:** the plugin runs one check as a session starts, and then adds no tool, text or process. The two
+  command hooks end at once where there is no store, for a reply with no such list, or in a repo with it off.
 - **On** takes effect when a session starts. **Off** takes effect at once: the store reads the switch on
   every call, and the bell stops within a second. A session that is running may still list the tool, and
   a call to it is refused.
 - Headless and background sessions have nobody watching, so they get no Tray and skip the check.
+- **An install** loads the plugin again in every running session. The bell starts anew, the pane stays, and a
+  call of the tool at that moment waits until the plugin is ready. A start that fails is tried once more.
 - When the store fails, the tool says the Tray isn't working and the session lists what waits in its
   reply, as it would without the Tray. A store that hangs or stays locked holds a session up for 3
-  seconds at most, and then no call is made for 30.
+  seconds at most (6 as it starts), and then no call is made for 30.
 
 ## When a lane closes
 
@@ -206,15 +235,18 @@ made. With no store file, nothing happens.
 
 ## What runs outside the sandbox
 
-The plugin, `tray-store`, `tray-pane` and the modules beside them, and the `lanelib.py` and
+The plugin, `tray-store`, `tray-pane`, `tray-hook` and the modules beside them, and the `lanelib.py` and
 `stop_check.py` they import run outside the Bash sandbox, as the hooks do. Sandboxed Bash can write neither those files, nor the store, nor the
 switch: the skills link and the state dir are under Edit deny rules and the sandbox's `denyWrite`
 (`tests/delegation/test_settings.py`, `test_the_tray_needs_no_deny_rule_of_its_own`). An install from a
-lane is protected by the install hold (`docs/lanes.md`, S3).
+lane adds the same rules for that lane's copies while it is live (`docs/lanes.md`, S3).
 
 `tray-store` has no command that ticks or answers. The function that does is `hayden()` in
 `traystore.py`, for the pane. A command that runs outside the sandbox could call it, or send keys to the
 pane, and so forge a tick. That is one reason why a tick approves nothing.
+
+The lead's pane also reads the session files of Claude Code (`~/.claude/sessions/`) for the lanes that wait.
+Sandboxed Bash can't write those. A session says itself, in the store, that what it waits for is a plan.
 
 The pane runs nothing it finds in an item or a file. It draws their text without the characters a terminal
 acts on. An item names any path it likes, and sandboxed Bash can write a lane's record, so the pane checks
@@ -231,7 +263,7 @@ can't write before Homebrew's Python takes over, and the tests that expect no su
 
 | Command | What it covers |
 |---|---|
-| `python3 -m unittest discover -s tests/tray -t tests/tray` | The store and its commands; what the pane draws and what each key and click means; the pane in a tmux server of the test's own (skipped inside the sandbox); the delivery rules in random orders, checked against separate books (`orders.py`); and deliberate breakages of the store that the checker must catch |
+| `python3 -m unittest discover -s tests/tray -t tests/tray` | The store and its commands; the check of a reply and the compaction hook (`test_hooks.py`); which lanes have stopped on a dialog (`test_dialogs.py`); what the pane draws and what each key and click means; the pane in a tmux server of the test's own (skipped inside the sandbox); the delivery rules in random orders, checked against separate books (`orders.py`); and deliberate breakages of the store that the checker must catch |
 | `python3 tests/tray/orders.py SECONDS [FIRST_SEED]` | The random-order check for longer |
 | `claude plugin test skills/tray` | The plugin alone, with a stand-in for `tray-store` |
 | `python3 tests/tray/live.py [CASE ...]` | The plugin in real Claude Code sessions with scripted replies, so no usage. Needs tmux and the sandbox off |

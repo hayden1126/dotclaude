@@ -85,7 +85,9 @@ an unregistered worktree: `lane whoami` tells you which.
    `tray` tool, a step only Hayden can do or a value you need from him is an item on the Tray:
    end with `Waiting on you: T7`, and don't copy the item into Asks for Hayden. An approval stays
    an entry of that list, a question goes in the question dialog, and Asks for Hayden still names
-   both. Put evidence
+   both. File only what is for this session or outside any lane. What a different lane asks him he
+   sees on that lane's Tray and in its tab, and the lead's Tray shows it under Lanes, so never file,
+   list or repeat it, the lead included. Put evidence
    under `.lane/artifacts/` and cite it in Decisions. Copy it in, don't link it: the mirror and the archive keep a symlink as a link, never what
    it points at, so a linked shot is gone once its target is. When `lane ls` flags your lane
    `overlap`, the lines under the board name the other lane and the files you both change:
@@ -127,6 +129,10 @@ an unregistered worktree: `lane whoami` tells you which.
    setup.sh refuses to run from any other lane or clone until the lead's `./setup.sh` in the
    main checkout relinks everything after the next merge, whichever lane's it is (The lead,
    step 7.6 tells a lane whose install that released).
+   While it holds, your Edit tool and sandboxed Bash are refused on your own hooks, skills,
+   scripts, tests, settings.json and CLAUDE.md, as they always are in the main checkout. To fix a
+   bug in them, ask the lead to reinstall from main, then edit, test, commit, and install again at
+   your turn. Never write them with sandbox-off Bash instead.
    `lane ls` shows `install: held by lane <id>`, and adds `overdue` once a PR of that lane has
    merged after the install: the lead's reinstall (The lead, step 7.3) never ran. setup.sh also refuses a lane with no commit
    past `origin/main` (merged, or nothing committed yet): after the merge, install from the
@@ -479,10 +485,10 @@ inherits the lead from it.
 6. **Watch and order.** Watch `lane ls`. Keep the merge order in the project STATUS. Tell a lane
    when its turn comes (step 7.6 has the message), also when the order changes or a lane ahead
    of it drops out with no merge: a lane that hears nothing sits idle. A lane
-   whose install is live can't merge main sandboxed: its own hooks, skills and tests are
-   write-protected then (`docs/lanes.md` S3). It asks the lead to reinstall from main, which
-   releases its install; it then merges origin/main sandboxed, resolves, and reinstalls from its
-   worktree before ready. A lane never runs `lane sync-main`: only the lead does, with a merged
+   whose install is live can't merge main sandboxed or fix its own guard code: its hooks, skills
+   and tests are write-protected then (`docs/lanes.md` S3). It asks the lead to reinstall from
+   main, which releases its install; it then makes the fix or merges origin/main sandboxed,
+   resolves, and reinstalls from its worktree before ready. A lane never runs `lane sync-main`: only the lead does, with a merged
    PR's number (step 7.1). A lane's message before an act past its worktree
    (Lifecycle, step 3) gets a reply: ask Hayden first when the act needs his ok, and say so
    when another lane's install or the merge order stands in its way.
@@ -505,9 +511,9 @@ inherits the lead from it.
       commit. PLAN.md takes the clean merge (the lead's copy on a conflict): delete again any
       line the lead removed since its last carry.
    3. Where the repo installs from its checkout: first note any `install: held by lane <id>` line
-      on `lane ls`. Copy settings.json and `~/.tmux.conf` aside with `cat src > dest` (a `cp` from
-      a path under an Edit deny rule is refused), run `./setup.sh` (dotclaude:
-      then `./setup-tmux.sh`) from the main checkout under `lane lock install`, sandbox off,
+      on `lane ls`. Copy settings.json and `~/.tmux.conf` aside with `cat src > dest` (Claude
+      Code 2.1.318 refused a `cp` from a path under an Edit deny rule, 2.1.358 doesn't), run
+      `./setup.sh` (dotclaude: then `./setup-tmux.sh`) from the main checkout under `lane lock install`, sandbox off,
       and diff both copies after. That releases the merged lane's install hold, which `done`
       refuses while it stands, and also a hold by a lane whose PR hasn't merged (a PR merged
       ahead of it). Step 6 tells that lane. A chain that stops before step 6 still sends step 6's
@@ -824,7 +830,7 @@ they run inherit their sandbox.
 
 `ls`, `port`, `new`, `adopt`, `open`, `done`, `park`, `handover`, `go`, `sync`, `sync-main`, `addr` and `lead` have allow rules, so auto mode's classifier never refuses
 them. Each call meets the excluded-command guard first (docs/delegation.md), and the asks on
-`init --setup`, `init --root`, `init --push-ok`, `init --plan-start`, `init --coord-repo`, `init --status-limit` and `done --abandon` still win over
+`init --setup`, `init --root`, `init --push-ok`, `init --tray`, `init --plan-start`, `init --coord-repo`, `init --status-limit` and `done --abandon` still win over
 the allow rules.
 
 ## What to write where

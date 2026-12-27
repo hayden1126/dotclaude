@@ -24,10 +24,12 @@ values, an object or list by name) plus every live hook command that is dropped,
 never silent. Move a value into the overlay to keep it. Only top-level keys are kept, so a key
 the baseline drops on purpose must be removed from live machines by hand.
 
-DIR is the checkout setup.sh installs from. Code that runs outside the sandbox must not be
-sandbox-writable, and sandbox.filesystem.denyWrite names it as ~/dotclaude/<path>. setup.sh links
-the hooks, skills, agents and bin it installs into DIR, so when DIR is another checkout (a lane's
-worktree, which that lane's sandboxed Bash can write) each such entry gets DIR/<path> beside it.
+DIR is the checkout setup.sh installs from. Code that runs outside the sandbox must not change
+before it is reviewed, so the baseline names it as ~/dotclaude/<path> in sandbox.filesystem.denyWrite
+(which binds sandboxed Bash) and in an Edit deny rule (which binds the Edit and Write tools too).
+setup.sh links the hooks, skills, agents and bin it installs into DIR, so when DIR is another
+checkout (a lane's worktree) each such entry and rule gets one for DIR/<path> beside it. The next
+install drops them again. A DIR no rule can name (a glob character in its path) exits 1.
 The subagent policy adds the live denyWrite to its own list, so delegated agents get it too.
 
 On macOS two of the baseline's deny rules become ask rules (ASK_ON_MACOS), and stderr says so.
@@ -51,6 +53,7 @@ if sys.platform == "darwin" and sys.version_info < (3, 12):
 
 import json
 import os
+import re
 import sys
 
 
@@ -85,36 +88,96 @@ def for_macos(settings):
 
 
 DOTCLAUDE = "~/dotclaude/"
+EDIT_DOTCLAUDE = f"Edit({DOTCLAUDE}"
+# The lists that name a checkout's paths: denyWrite binds sandboxed Bash, an Edit deny rule the
+# Edit and Write tools too.
+PROTECTED = (("sandbox", "filesystem", "denyWrite"), ("permissions", "deny"))
+# What a rule can't spell: Claude Code reads its path as a gitignore pattern, and documents no escape.
+PATTERN = re.compile(r"[*?\[\]\\\x00-\x1f\x7f]")
+
+
+def copy_for(entry, root):
+    """What protects the checkout at root as entry does ~/dotclaude, or None for an entry that
+    names no path in ~/dotclaude."""
+    if not isinstance(entry, str):
+        return None
+    if entry.startswith(DOTCLAUDE):
+        return f"{root}/{entry[len(DOTCLAUDE):]}"
+    if entry.startswith(EDIT_DOTCLAUDE):
+        return f"Edit(/{root}/{entry[len(EDIT_DOTCLAUDE):]}"  # // is the filesystem's root
+    return None
+
+
+def rule_root(root):
+    """root as an Edit rule spells it. ValueError when none can. A Windows C:\\x is /c/x there."""
+    drive = re.fullmatch(r"([A-Za-z]):(\\.*)", root, re.S)
+    path = f"/{drive[1].lower()}{drive[2].replace(chr(92), '/')}" if drive else root
+    if PATTERN.search(path):
+        raise ValueError(f"an Edit deny rule can't name the checkout {root!r}: rename the "
+                         "directory so its path holds no * ? [ ] \\ or control character")
+    return path
+
+
+def list_at(settings, keys):
+    """The list at keys in settings, or [] when there is none."""
+    for k in keys:
+        settings = settings.get(k) if isinstance(settings, dict) else None
+    return settings if isinstance(settings, list) else []
+
+
+def nested(keys, value):
+    for k in reversed(keys):
+        value = {k: value}
+    return value
 
 
 def protect_checkout(settings, checkout, home=None):
-    """settings with DIR/<path> added to denyWrite for each ~/dotclaude/<path> it names, or None
-    when the checkout is ~/dotclaude itself or nothing names it."""
+    """settings with the checkout's copy of each ~/dotclaude path in PROTECTED's lists added, or
+    None when the checkout is ~/dotclaude itself or nothing names it. ValueError for a checkout
+    path no Edit rule can name. A ~/dotclaude that is a link needs no copies: Claude Code (2.1.268
+    and later) applies a deny rule written through a linked dir at the dir's real place too."""
     home = home or os.path.expanduser("~")
     root = os.path.realpath(checkout)
     if root == os.path.realpath(os.path.join(home, "dotclaude")):
         return None
-    deny = ((settings.get("sandbox") or {}).get("filesystem") or {}).get("denyWrite") or []
-    extra = [os.path.join(root, p[len(DOTCLAUDE):]) for p in deny
-             if isinstance(p, str) and p.startswith(DOTCLAUDE)]
-    return merge(settings, {"sandbox": {"filesystem": {"denyWrite": extra}}}) if extra else None
+    out = settings
+    for keys in PROTECTED:
+        named = [e for e in list_at(settings, keys) if copy_for(e, "")]
+        if named:
+            at = rule_root(root) if keys[0] == "permissions" else root
+            out = merge(out, nested(keys, [copy_for(e, at) for e in named]))
+    return out if out is not settings else None
 
 
-def without_checkout_copies(settings):
-    """settings minus the denyWrite entries an earlier install from another checkout added
-    (a root holding a copy of every ~/dotclaude path the list names), so a change of checkout
-    isn't reported as a reset."""
-    deny = ((settings.get("sandbox") or {}).get("filesystem") or {}).get("denyWrite")
-    if not isinstance(deny, list):
-        return settings
-    tails = ["/" + p[len(DOTCLAUDE):] for p in deny if isinstance(p, str) and p.startswith(DOTCLAUDE)]
-    roots = {p[:-len(tails[0])] for p in deny
-             if tails and isinstance(p, str) and os.path.isabs(p) and p.endswith(tails[0])}
-    copies = {r + t for r in roots if all(r + t in deny for t in tails) for t in tails}
-    if not copies:
-        return settings
-    fs = dict(settings["sandbox"]["filesystem"], denyWrite=[p for p in deny if p not in copies])
-    return dict(settings, sandbox=dict(settings["sandbox"], filesystem=fs))
+def without_checkout_copies(settings, new):
+    """settings minus the entries an earlier install from another checkout added (a root holding
+    a copy of every ~/dotclaude path a list names), so a change of checkout isn't reported as a
+    reset. One that new names too (the overlay may) stays."""
+    out = settings
+    for keys in PROTECTED:
+        entries = list_at(settings, keys)
+        names = [e for e in entries if copy_for(e, "")]
+        if not names:
+            continue
+        before, after = copy_for(names[0], "\0").split("\0")
+        copies = []
+        for e in entries:
+            if isinstance(e, str) and e.startswith(before) and e.endswith(after):
+                root = e[len(before):-len(after)]
+                own = [copy_for(n, root) for n in names]
+                if not root.startswith("~") and all(c in entries for c in own):
+                    copies += own
+        if copies:
+            out = replace_at(out, keys, [e for e in entries
+                                         if e not in copies or e in list_at(new, keys)])
+    return out
+
+
+def replace_at(settings, keys, value):
+    """settings with the value at keys replaced; the original is left as it is."""
+    if not keys:
+        return value
+    return dict(settings, **{keys[0]: replace_at(settings[keys[0]], keys[1:], value)})
 
 
 def commands(hooks):
@@ -172,13 +235,22 @@ def main(argv):
         sys.stderr.write(f"merge-settings: kept the live-only keys {', '.join(sorted(keep))}\n")
     # On the verbatim path too, so a reset is never silent. A checkout's copies, added before or
     # now, are named on their own line instead.
-    report_resets(without_checkout_copies(live), out)
-    protected = protect_checkout(out, checkout) if checkout else None
+    report_resets(without_checkout_copies(live, out), out)
+    try:
+        protected = protect_checkout(out, checkout) if checkout else None
+    except ValueError as e:
+        sys.stderr.write(f"merge-settings: {e}\n")
+        return 1
     if protected:
         out = protected
         sys.stderr.write(f"merge-settings: installing from {os.path.realpath(checkout)}, so its "
-                         "copies of the ~/dotclaude paths join denyWrite\n")
-    verbatim = not keep and not protected and not adapted and not (overlay_path and os.path.exists(overlay_path))
+                         "copies of the ~/dotclaude paths join denyWrite and the Edit deny rules. "
+                         "While this install is live, no Claude session can edit them. To fix one "
+                         "from a lane, ask the lead to reinstall from the main checkout, then "
+                         "edit, commit and install again. When this is your only checkout, edit "
+                         "in another git worktree and merge\n")
+    verbatim = (not keep and not protected and not adapted
+                and not (overlay_path and os.path.exists(overlay_path)))
     if verbatim:
         sys.stdout.write(text)  # verbatim, so a machine without an overlay installs the file as is
         return 0

@@ -431,7 +431,7 @@ def read_items():
 
 
 MONTHLY_NUDGE = ("the monthly audit is due: run `delegation-ledger audit --monthly` as a bare "
-                 "command, then retune policy.toml [deadline] and liveness.toml where it has "
+                 "command, then, in a dotclaude lane, retune policy.toml [deadline] and liveness.toml where it has "
                  "the samples (it marks the rest too few to retune).")
 
 

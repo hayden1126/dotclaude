@@ -30,7 +30,8 @@ function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store =
   }
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.root', () => ({ value: ROOT }))
-  on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ATTENDED: attended ? '1' : '0' } }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ATTENDED: attended ? '1' : '0',
+    CLAUDE_PID: '77' } }))
   on('tool.register', ($, e) => {
     seen.tools.push(e as ToolSpec)
     return { value: { tool: `mcp__tray__${e.name}` } } as any
@@ -40,7 +41,10 @@ function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store =
     const exits = (exitCode: number, stdout = '') => ({ value: { exitCode, stdout, stderr: '',
       isStdoutTruncated: false, isStderrTruncated: false } })
     const ok = (o: object) => exits(0, JSON.stringify(o))
-    if (e.argv[1] === 'who') return ok(who)
+    if (e.argv[1] === 'who') {
+      const at = typeof who === 'function' ? (who as any)() : who
+      return at ? ok(at) : { deny: 'timed out' }
+    }
     if (e.argv[1] === 'open') {
       seen.opened++
       const code = await open()
@@ -73,7 +77,6 @@ function engine(on: On, { attended = true, who = { on: true, at: 'AT' }, store =
       usage: null } as any
   })
   on('turn.complete', () => ({ text: '' }))
-  on('session.compact', ($, e) => ({ messages: e.messages }) as any)
   return seen
 }
 
@@ -127,6 +130,30 @@ test('on: the program runs by its own path, and the tool is there from turn one'
   expect(action.enum).toEqual(['add', 'edit', 'withdraw', 'list', 'show'])
   expect(kind.enum).toEqual(['step', 'waiting', 'note'])
   expect(seen.bells).toBe(1)
+})
+
+test('loaded again in a running session: a call that comes before its start waits for it', async ($, on) => {
+  engine(on, { store: { list: { items: [] } } })
+  const early = useTool($, { action: 'list' })
+  await start($)
+  expect(await early).toEqual({ result: '{"items":[]}' })
+})
+
+test('a start that fails once is tried again', async ($, on) => {
+  let asked = 0
+  const seen = engine(on, { who: () => asked++ ? { on: true, at: 'AT' } : null, store: { list: { items: [] } } })
+  const early = useTool($, { action: 'list' })
+  await start($)
+  expect(seen.tools.length).toBe(1)
+  expect(await early).toEqual({ result: '{"items":[]}' })
+})
+
+test('one that fails twice: the tool says that the Tray is not working', async ($, on) => {
+  const seen = engine(on, { who: () => null })
+  const early = useTool($, { action: 'list' })
+  await start($)
+  expect(seen.tools).toEqual([])
+  expect((await early).deny).toMatch(/not working/)
 })
 
 test('the tool refuses what is not Claude\'s to do, and never forwards a made-up field', async ($, on) => {
@@ -550,52 +577,6 @@ test('a prompt that seemed taken back and got in after all: its word on the pane
   expect(seen.entered[2]!.context[0]).toMatch(AGAIN)
 })
 
-test('a summary took it out of the conversation: it is said again', async ($, on) => {
-  const seen = engine(on)
-  await start($)
-  await says(seen, { holder: true }, { pane: 'strip' })
-  await $.prompt.submit({ text: 'one', ...TYPED })
-  await request($, seen, seen.entered[0]!.context[0]!)
-  await ($ as any).session.compact({ trigger: 'manual',
-    messages: [{ role: 'user', text: 'a summary', toolUses: [] }] })
-  await $.prompt.submit({ text: 'two', ...TYPED })
-  expect(seen.entered[1]!.context[0]).toMatch(HIDDEN)
-})
-
-for (const [what, isHeard] of [['heard', true], ['still on its way', false]] as const)
-  test(`a summary, with an older word on the pane ${what}: that one doesn't count again`, async ($, on) => {
-    const seen = engine(on)
-    await start($)
-    await says(seen, { holder: true }, { pane: 'strip' })
-    await $.prompt.submit({ text: 'one', ...TYPED })
-    await request($, seen, seen.entered[0]!.context[0]!)
-    await complete($, 'answer')
-    await says(seen, { pane: 'open' })
-    await $.prompt.submit({ text: 'two', ...TYPED })
-    expect(seen.entered[1]!.context[0]).toMatch(AGAIN)
-    if (isHeard) await request($, seen, seen.entered[1]!.context[0]!)
-    await ($ as any).session.compact({ trigger: 'auto',
-      messages: [{ role: 'user', text: 'a summary', toolUses: [] }] })
-    await complete($, 'aborted')
-    seen.request = ''
-    await says(seen, { pane: 'strip' })
-    await $.prompt.submit({ text: 'three', ...TYPED })
-    expect(seen.entered[2]!.context[0]).toMatch(HIDDEN)
-  })
-
-test('a text that gets in after a summary: its word on the pane counts', async ($, on) => {
-  const seen = engine(on)
-  await start($)
-  await says(seen, { holder: true }, { pane: 'strip' })
-  await $.prompt.submit({ text: 'one', ...TYPED })
-  await ($ as any).session.compact({ trigger: 'auto',
-    messages: [{ role: 'user', text: 'a summary', toolUses: [] }] })
-  await request($, seen, seen.entered[0]!.context[0]!)
-  await says(seen, { pane: 'open' })
-  await $.prompt.submit({ text: 'two', ...TYPED })
-  expect(seen.entered[1]!.context[0]).toMatch(AGAIN)
-})
-
 test('what a prompt he took back said about the pane is said again', async ($, on) => {
   const seen = engine(on)
   await start($)
@@ -647,22 +628,28 @@ test('from his phone: every prompt brings the open items and asks to list them',
   expect(seen.entered.at(-1)!.context[0]).not.toContain('T7')
 })
 
-test('a reply that goes back asks for the items in words while he can\'t see the Tray', async ($, on) => {
-  const verdict = { reader: true, unfiled: ['run it'], deaf: [], stale: [], foreign: [] }
-  const seen = engine(on, { store: { reply: verdict } })
-  on('classic.Stop', () => ({}))
+test('after an Esc, what a summary took out about the pane is said again', async ($, on) => {
+  const seen = engine(on)
   await start($)
-  const stop = async () => (await ($ as any).classic.Stop({ stop_hook_active: false,
-    last_assistant_message: 'Waiting on you:\n- run it' })).block
-  await says(seen, { holder: true }, { pane: 'open' })
-  const back = await stop()
-  expect(back).toMatch(/ids only: Waiting on you: T7, T9\./)
-  expect(back).toMatch(/question in the question dialog/)
-  expect(back).toMatch(/asks for an approval, end with that list again/)
-  expect(back).toMatch(/push, merge, deploy, delete or spend stays in the chat/)
+  await says(seen, { holder: true }, { pane: 'strip' })
+  await $.prompt.submit({ text: 'one', ...TYPED })
+  await request($, seen, seen.entered[0]!.context[0]!)
   await complete($, 'answer')
+  await says(seen, { pane: 'open' })
+  await $.prompt.submit({ text: 'two', ...TYPED })
+  await request($, seen, seen.entered[1]!.context[0]!)
+  seen.request = 'a summary'
+  await complete($, 'aborted')
   await says(seen, { pane: 'strip' })
-  expect(await stop()).toMatch(/what each asks/)
+  await $.prompt.submit({ text: 'three', ...TYPED })
+  expect(seen.entered[2]!.context[0]).toMatch(HIDDEN)
+})
+
+test('the store knows the session by Claude\'s process, as the Stop hook does', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  expect(seen.ran.find(argv => argv[1] === 'op')![3]).toMatch(/^77\.\d+-\w+$/)
 })
 
 // ---- a session that stopped
@@ -688,6 +675,35 @@ test('an Esc is told to the pane, and the next turn takes it back', async ($, on
   await turn($)
   await seen.clock.settle()
   expect(stops(seen)).toEqual(['esc', 'no'])
+})
+
+test('a plan he is asked about is told as its call starts, and taken back unless an Esc has said its own', async ($, on) => {
+  const seen = engine(on)
+  let answer = () => {}
+  on('tool.call', { tool: 'ExitPlanMode' }, () => new Promise<any>(done => { answer = () => done({ result: 'yes' }) }))
+  let ran = () => {}
+  on('tool.call', { tool: 'Bash' }, () => new Promise<any>(done => { ran = () => done({ result: 'ran' }) }))
+  await start($)
+  const ask = (tool: string) => ($ as any).tool.call({ tool, plan: 'x', command: 'x' })
+  await turn($)
+  const beside = ask('Bash')
+  const first = ask('ExitPlanMode')
+  await seen.clock.settle()
+  ran()
+  await beside
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['plan'])
+  answer()
+  await first
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['plan', 'no'])
+  const second = ask('ExitPlanMode')
+  await seen.clock.settle()
+  await complete($, 'aborted')
+  answer()
+  await second
+  await seen.clock.settle()
+  expect(stops(seen)).toEqual(['plan', 'no', 'plan', 'esc'])
 })
 
 test('a call that broke off may have been taken: the next turn takes it back too', async ($, on) => {

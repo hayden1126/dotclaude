@@ -271,7 +271,8 @@ copy_managed() {
 # copy is the baseline with that overlay merged in (merge-settings.py has the rule).
 # Top-level keys only the live copy sets (autoMode, model and the other /config choices) are
 # kept; a live value the baseline overrides is named on stderr. Installed from a checkout other
-# than ~/dotclaude (a lane), that checkout's copies of the write-protected paths join denyWrite.
+# than ~/dotclaude (a lane), that checkout's copies of the write-protected paths join denyWrite
+# and the Edit deny rules, so no session edits code that is live.
 # Without an overlay, such a key or another checkout, the baseline is copied byte for byte (on a
 # Mac, with two deny rules made ask rules).
 # Before the copy replaces it: did the installed settings let the sandbox write the package
@@ -314,7 +315,7 @@ MERGED_SETTINGS="$(mktemp "${TMPDIR:-/tmp}/dotclaude-settings.XXXXXX")"
 chmod 644 "$MERGED_SETTINGS"  # mktemp's 0600 would carry over to the installed copy
 python3 -I "$REPO_DIR/merge-settings.py" --checkout "$REPO_DIR" "$REPO_DIR/settings.json" \
   "$CLAUDE_DIR/settings.machine.json" "$CLAUDE_DIR/settings.json" > "$MERGED_SETTINGS" \
-  || { warn "settings.machine.json or the live settings.json is not valid JSON; settings.json left unchanged"; exit 1; }
+  || { warn "merging the settings failed (see above); settings.json left unchanged"; exit 1; }
 copy_managed "$MERGED_SETTINGS" "$CLAUDE_DIR/settings.json"
 if [[ $verified_window -eq 1 || -e $verified_dir/.demote-pending || -L $verified_dir/.demote-pending ]]; then
   demoted=0

@@ -75,7 +75,15 @@ BREAKAGES = {
     "a lead hears of a different repo's lanes": (
         '(f"{at.key}/%", at.scope, NOT_FOR_THE_TRAY)', '("%", at.scope, NOT_FOR_THE_TRAY)'),
     "a lead lists a different repo's items": (
-        '(at.scope, whole_repo, f"{at.key}/%", at.scope)', '(at.scope, whole_repo, "%", at.scope)'),
+        'at.scope, whole_repo, f"{at.key}/%", at.scope)', 'at.scope, whole_repo, "%", at.scope)'),
+    "a lead lists what he took off in a different repo": (
+        'NOT_FOR_THE_TRAY, at.scope, at.is_lead and not own, f"{at.key}/%", at.scope)',
+        'NOT_FOR_THE_TRAY, at.scope, at.is_lead and not own, "%", at.scope)'),
+    "the list leaves out what he took off": (
+        "[*open_items(d, at, own=False), *taken_off(d, at, own=False)]", "open_items(d, at, own=False)"),
+    "the list keeps what he took off for ever": (
+        '"done<(select max(seq) from event where event.item=id) "\n                         "order by',
+        '"1 "\n                         "order by'),
     "an id from a different repo is found": (
         '(item, f"{key}/%")).fetchone()', '(item, "%")).fetchone()'),
 }

@@ -71,6 +71,7 @@ class Item:
     lane: str
     need: bool
     state: str = "open"
+    is_off: bool = False  # closed, and it was he who took it off the Tray
     acts: list = field(default_factory=list)
     since: list = field(default_factory=list)   # his acts since a session last changed it
     told: list = field(default_factory=list)    # every line handed over about it
@@ -150,6 +151,7 @@ class Story:
             return
         item.state = {"tick": "ticked", "answer": "answered", "untick": "open",
                       "remove": "closed"}.get(do, item.state)
+        item.is_off = item.state == "closed"
         self.acts += 1
         event = self.d.execute("select max(seq) from event").fetchone()[0]
         made = Act(self.acts, do, act["text"] or WORDLESS[do], event)
@@ -161,7 +163,7 @@ class Story:
 
     def changed(self, item, state):
         """Its lane changed the item, so it acted on what it had heard."""
-        item.state, item.since = state, []
+        item.state, item.is_off, item.since = state, False, []
         item.ended |= item.heard
 
     def edit(self, _, i, n):
@@ -342,10 +344,14 @@ class Story:
                      "still waits and doesn't wake", i, state, waiting)
 
     def check_list(self, lane):
-        """Rule 2: a lane lists its own open items, a lead its repo's."""
+        """Rule 2: a lane lists its own open items, a lead its repo's, and with them each that he took off
+        until a session has ended its turn on that. Where the store will tell it once more, it stays."""
         listed = {item["id"]: item["state"] for item in self.op(lane, action="list")["items"]}
         lead = lane.endswith("/main")
-        want = {i: item.state for i, item in self.items.items() if item.state != "closed"
+        want = {i: item.state for i, item in self.items.items()
+                if (item.state != "closed" or item.is_off and (
+                    item.acts[-1].number not in item.ended
+                    or i in {w.item for w in self.store.waits_for(self.d, item.lane)}))
                 and (item.lane == lane or lead and key_of(item.lane) == key_of(lane))}
         rule(listed == want, "the list", lane, want, listed)
 

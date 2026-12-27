@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# The Tray plugin's command hooks (hooks/hooks.json): Stop, and SessionStart after a compaction.
+# trayhooks.py, beside it, has the rules. They run in every session, so this ends where nobody is
+# watching, where the Tray was never used, and for a reply with no list, before any Python starts.
+# Fail-open: always exits 0. Python's errors go to $XDG_STATE_HOME/dotclaude/tray/hook.err.
+[ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = 1 ] || exit 0
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/dotclaude/tray"
+[ -e "$dir/tray.db" ] || exit 0
+input=$(cat)
+case "$input" in
+  *'"SessionStart"'*) ;;
+  *) grep -qi 'waiting on' <<<"$input" || exit 0 ;;
+esac
+"${BASH_SOURCE[0]%/*}/tray-store" hook <<<"$input" 2>>"$dir/hook.err"
+exit 0

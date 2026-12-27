@@ -2,25 +2,24 @@
 //
 // Off is the default, and then this module does one thing: as a session starts it asks
 // scripts/tray-store whether the repo has the Tray on (`lane init --tray`). When it hasn't, no
-// other hook, tool, helper or text exists. A session that could never hear an answer (headless, in
+// tool, helper or text exists, and no other hook but the one that would answer the tool. A session that could never hear an answer (headless, in
 // the background) doesn't even ask, and lists what waits on Hayden in its reply, as before.
 //
-// hooks/delivery.ts holds the rules, hooks/reply.ts the check of each reply, hooks/store.ts the
-// calls to the store, hooks/pane.ts the pane beside Claude, hooks/words.ts every text. docs/tray.md
-// has the design. Built on the 2.1.357 mod API.
+// hooks/delivery.ts holds the rules, hooks/store.ts the calls to the store, hooks/pane.ts the pane
+// beside Claude, hooks/words.ts every text. docs/tray.md has the design. Built on the 2.1.357 mod API.
+//
+// On a machine with managed settings Claude Code skips a personal plugin's handlers for `classic.*`,
+// `session.compact` and a few more events (tests/tray/test_hooks.py has them all). So two parts are
+// command hooks, which it leaves alone (hooks.json, scripts/trayhooks.py): the check as a reply ends, and
+// telling the session its open items again after a compaction.
 import type { EngineInterface, Register } from 'claude-code'
 import {
-  back, call, compacted, idle, isOn, replaced, seen, start, toolEnded, toolStarted,
+  back, call, idle, isOn, replaced, seen, start, toolEnded, toolStarted,
   turnEnded, turnStarted, withPrompt,
 } from './delivery.ts'
 import { heWrote, isHidden } from './pane.ts'
-import { newTurn, sendBack } from './reply.ts'
 import { debug, SwitchedOff, whereAmI } from './store.ts'
 import * as words from './words.ts'
-
-async function isAttended($: EngineInterface): Promise<boolean> {
-  return (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ATTENDED === '1'
-}
 
 /** The tool's answer to Claude, ids as he sees them (T7). */
 function spoken(answer: any): string {
@@ -51,28 +50,43 @@ async function useTool($: EngineInterface, e: Record<string, unknown>) {
 
 export const register: Register = on => {
   let hasStarted = false  // a second session.start in one process hooks nothing twice
+  let hasFailed = false
+  let settle = () => {}
+  const settled = new Promise<void>(done => { settle = done })
+
+  // Attached as the module loads, because Claude Code loads it again in a running session when an install
+  // changes it. The tool is still there then, and a call that no hook answers before session.start is
+  // through asks him for a permission.
+  on('tool.call', { tool: 'mcp__tray__tray' }, async ($, e) => {
+    await settled
+    return (hasFailed ? { deny: words.DOWN } : await useTool($, e)) as any
+  })
 
   on('session.start', async ($, e, next) => {
     if (hasStarted || !e.isInteractive) return next(e)
     hasStarted = true
+    // Asked twice: an install loads every session's plugin at once, and one that fails has no Tray until
+    // the session starts again.
     try {
-      const at = await isAttended($) ? await whereAmI($) : null
+      const env = await $.process.hookEnv()
+      const at = env.CLAUDE_CODE_SESSION_ATTENDED === '1' ? await whereAmI($).catch(() => whereAmI($)) : null
       if (!at) return next(e)
-      await start($, at)
+      await start($, at, env.CLAUDE_PID ?? '0')
     } catch (err) {  // no tool, so what waits is listed in the reply
+      hasFailed = true
       debug($, 'start', err)
       return next(e)
+    } finally {
+      settle()
     }
-
-    on('tool.call', { tool: 'mcp__tray__tray' }, ($, e) => useTool($, e) as any)
 
     on('tool.call', async ($, e, next) => {
       if (e.agentId || !isOn()) return next(e)
-      toolStarted($)
+      toolStarted($, e.tool)
       try {
         return await next(e)
       } finally {
-        toolEnded()
+        toolEnded($, e.tool)
       }
     })
 
@@ -101,31 +115,14 @@ export const register: Register = on => {
       return yield* next(e)
     })
 
-    on('classic.Stop', async ($, e, next) => {
-      const stop = await next(e)
-      if (!isOn() || stop.block) return stop
-      const block = await sendBack($, e.last_assistant_message ?? '')
-      return block ? { ...stop, block } : stop
-    })
-
     on('turn.complete', async ($, e, next) => {
-      if (!e.agentId && isOn()) {
-        newTurn()
-        await turnEnded($, e.reason, e.isAborted)
-      }
+      if (!e.agentId && isOn()) await turnEnded($, e.reason, e.isAborted)
       return next(e)
     })
 
     on('session.state', ($, e, next) => {
       if (e.status === 'idle') idle($)
       return next(e)
-    })
-
-    on('session.compact', async ($, e, next) => {
-      const done = await next(e)
-      if (!e.agentId && e.trigger !== 'precompute' && !('skip' in done && done.skip))
-        compacted()
-      return done
     })
 
     on('session.load', async ($, e, next) => {

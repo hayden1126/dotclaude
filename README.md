@@ -130,8 +130,15 @@ names every live value the baseline overrides (such as `theme`) and every live h
 it drops; put a value in the overlay to keep it. The baseline now owns a `permissions` object, so
 `setup.sh` replaces the live one (`merge-settings.py` names it on stderr): personal allow rules go
 in `settings.machine.json`, whose lists append. Installed from a checkout other than `~/dotclaude`
-(a lane's worktree), the copy's `denyWrite` also names that checkout's copies of the
-`~/dotclaude` paths, since the installed links point there.
+(a lane's worktree), the copy's `denyWrite` and Edit deny rules also name that checkout's copies of
+the `~/dotclaude` paths, since the installed links point there.
+
+Code that runs outside the sandbox is reviewed before it changes, so those rules keep every Claude
+session's Edit and Write tools and sandboxed Bash off the hooks, skills, agents, tests,
+`settings.json`, `CLAUDE.md`, `setup.sh`, the `setup-*.sh` scripts and the code they install, in
+`~/dotclaude` and in the checkout whose install is live (a lane's, or a clone kept elsewhere). Docs
+and status files stay open. Have Claude make such a change in a lane or another git worktree
+(`skills/lanes`), then merge it and run `./setup.sh`.
 
 A typical overlay sets a preference and the machine's own tools:
 
@@ -264,9 +271,9 @@ mode too: macOS's sandbox would hold git to a deny as well, and a sandboxed clon
 list. The rest of `~/.claude/projects` (memory files), `plans` and `jobs` stay writable, and so does
 `~/.cache/claude-sandbox`. A deny also binds the permission check on Bash paths, which has two
 costs. A session's `rm`, `mv` or `sed -i` on those paths is refused, so you run it. And a skill or
-agent can't be written straight into `~/.claude/skills` or `agents`: put it in this repo and let
-`setup.sh` link it. Editing `settings.machine.json` from a session prompts each time, since
-`setup.sh` merges it into the live settings.
+agent can't be written straight into `~/.claude/skills` or `agents`: put it in this repo, from a
+lane or another worktree, and let `setup.sh` link it. Editing `settings.machine.json` from a session
+prompts each time, since `setup.sh` merges it into the live settings.
 
 Asks cover what an excluded command could still be made to run or read:
 - tmux: every other verb, alias and prefix, a bare `tmux`, a global flag, a `;` chain, a `#(`
@@ -413,8 +420,8 @@ sees it.
 | `tests/exam_prep/` | Unit tests for `exam-prep`'s scripts (the notes build, page and print checks, the mock key and leak checks, coverage and extract checks, `ed-pull` on a fake Ed API) on synthetic fixtures, plus checks on the skill's own files (`test_skill_files.py`: no em dashes, cited ids defined, and no string from the private denylist `~/scratch/exam-prep/denylist.txt` when that file exists); no model calls, no network; the headless-browser cases run only with `EXAM_PREP_PLAYWRIGHT` set | `python3 -m unittest discover -s tests/exam_prep -t tests/exam_prep` |
 | `tests/pass/` | Unit tests for `pass-respawn` on fakes for tmux, the session file and the transcript (`test_pass_respawn.py`), plus its guards and checks on the pass docs (`test_pass_guards.py`); nothing reaches the live tmux server | `python3 -m unittest discover -s tests/pass -t tests/pass` |
 | `skills/autopass/tests/` | The `/autopass` mod's tests: registration, the args reaching the script, the reply as a notice mid-turn (from Enter) and as output when idle, a prompt that starts no turn (dropped, failed or a built-in), a subagent's or an interrupted turn's end, unreadable state, and a failing script (the test stands for the engine; nothing runs on the host) | `claude plugin test skills/autopass` |
-| `tests/tray/` | The Tray's store, its two commands and its delivery rules in random orders, with deliberate breakages the checker must catch; what the pane draws and what its keys and clicks do (`test_view.py`), and the pane in a tmux server of the test's own (`test_pane.py`, skipped in the sandbox); `live.py` runs the plugin in real Claude Code sessions with scripted replies (no usage; needs tmux and the sandbox off, so `test_live.py` skips in the sandbox) | `python3 -m unittest discover -s tests/tray -t tests/tray`; `python3 tests/tray/live.py` |
-| `skills/tray/tests/` | The Tray plugin alone, on a stand-in for `tray-store`: nothing attached while the switch is off, the tool, delivery and its marks, a store that hangs, and the bell (nothing runs on the host; `tests/tray/live.py` covers the check of each reply) | `claude plugin test skills/tray` |
+| `tests/tray/` | The Tray's store, its two commands and its delivery rules in random orders, with deliberate breakages the checker must catch; its command hooks (`test_hooks.py`) and which lanes have stopped on a dialog (`test_dialogs.py`); what the pane draws and what its keys and clicks do (`test_view.py`), and the pane in a tmux server of the test's own (`test_pane.py`, skipped in the sandbox); `live.py` runs the plugin in real Claude Code sessions with scripted replies (no usage; needs tmux and the sandbox off, so `test_live.py` skips in the sandbox) | `python3 -m unittest discover -s tests/tray -t tests/tray`; `python3 tests/tray/live.py` |
+| `skills/tray/tests/` | The Tray plugin alone, on a stand-in for `tray-store`: no tool, text or process while the switch is off, the tool, delivery and its marks, a store that hangs, and the bell (nothing runs on the host; `tests/tray/test_hooks.py` covers the check of each reply) | `claude plugin test skills/tray` |
 | `docs/lanes.md` | Lanes: the incident, the five invariants, the communication model, the layout and the spike results | reference |
 | `docs/tray.md` | The Tray: its parts, items, the pane and its keys, the delivery rule, the switch, and what runs outside the sandbox | reference |
 | `docs/blind-overwrite-brief.md` | Why the overwrite guard and `memory-git.sh` exist: two incidents (a blind overwrite of a memory file, a job's state inferred instead of read), the experiments and the design calls | reference |
