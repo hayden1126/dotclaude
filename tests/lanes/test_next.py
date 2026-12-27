@@ -4,6 +4,7 @@ runs on, and the gates that keep that checkout's work from being lost (`lane don
 handoff-check)."""
 import argparse
 import contextlib
+import errno
 import fcntl
 import io
 import json
@@ -18,7 +19,9 @@ import unittest
 from unittest import mock
 
 import test_cli  # by module: a class imported by name would have its tests collected here too
-from _fixture import HANDOFF_CHECK, LANE, LanesRepo
+from _fixture import DARWIN, HANDOFF_CHECK, LANE, LanesRepo
+
+import lanelib  # on sys.path through _fixture
 
 NEXT = "next-item"
 
@@ -65,7 +68,7 @@ class NextBase(LanesRepo):
         def failing(path):
             if os.path.basename(path) == fail_on:
                 raise PermissionError(13, "Permission denied", path)
-            real(path)
+            return real(path)
         cwd = os.getcwd()
         os.chdir(self.path)
         try:
@@ -113,6 +116,18 @@ class Start(NextBase):
             f.write(".env\n.worktreeinclude\n")
         self.started()
         self.assertEqual(self.read(os.path.join(self.tree, ".env")), "lane-local\n")
+        # Nothing archives a .lane/ there, unless the lane holds the same file.
+        note = os.path.join(".lane", "artifacts", "n.md")
+        self.write(os.path.join(self.tree, note), "x")
+        p = self.next("drop")
+        self.assertRefused(p, "it holds " + note)
+        self.assertIn("move it to .lane/artifacts/", p.stderr)  # its place in the lane is taken
+        self.write(os.path.join(self.path, note), "x")
+        # The copy is the lane's still, so only an edit to it stops a removal.
+        self.write(os.path.join(self.tree, ".env"), "edited there\n")
+        self.assertRefused(self.next("drop"), ".env (hidden by")
+        self.write(os.path.join(self.tree, ".env"), "lane-local\n")
+        self.lane("next", "drop", cwd=self.path)
 
     def test_start_from_the_main_checkout_refuses(self):
         self.assertRefused(self.next("start", NEXT, cwd=self.main), "not a lane")
@@ -611,6 +626,41 @@ class Adopt(NextBase):
         p = self.next("adopt")
         self.assertRefused(p, "wip.txt")
         self.assertTrue(os.path.exists(os.path.join(self.tree, "wip.txt")))
+
+    def test_hidden_work_in_the_tree_after_a_cut_short_move_is_never_removed(self):
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_before_removal()
+        with open(os.path.join(self.common, "info", "exclude"), "a") as f:
+            f.write("wip.txt\n")
+        self.write(os.path.join(self.tree, "wip.txt"), "w\n")
+        p = self.next("adopt")
+        self.assertRefused(p, "wip.txt (hidden by")
+        self.assertIn("to lane chart-fix's .lane/artifacts/", p.stderr)
+        self.assertIn("Never commit there", p.stderr)
+        self.assertTrue(os.path.exists(os.path.join(self.tree, "wip.txt")))
+        os.unlink(os.path.join(self.tree, "wip.txt"))
+        self.git("update-index", "--skip-worktree", "next.txt", cwd=self.tree)
+        self.write(os.path.join(self.tree, "next.txt"), "an unseen edit\n")
+        self.assertRefused(self.next("adopt"), "--no-skip-worktree")
+        os.unlink(os.path.join(self.tree, "next.txt"))  # as the refusal says: copied, deleted
+        self.lane("next", "adopt", cwd=self.path)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
+    def test_an_edit_in_the_tree_after_a_cut_short_move_is_redone_not_copied(self):
+        # The tree's file is the old tip's, so a copy would drop what the merge brought to it.
+        self.started()
+        self.commit("next.txt", "more\n", cwd=self.tree)
+        self.merge_queued()
+        self.kill_before_removal()
+        self.write(os.path.join(self.tree, "next.txt"), "edited late\n")
+        p = self.next("adopt")
+        self.assertRefused(p, "redo each edit to a tracked file (next.txt) by hand")
+        self.assertNotIn("copy each", p.stderr)
+        self.git("restore", "next.txt", cwd=self.tree)
+        self.lane("next", "adopt", cwd=self.path)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
 
     def test_the_lanes_own_edit_is_never_called_an_old_file(self):
         self.started()
@@ -1621,6 +1671,146 @@ class Drop(NextBase):
         self.assertRefused(self.next("drop"), "draft.txt")
         self.assertTrue(os.path.isdir(self.tree))
 
+    def test_a_file_beside_the_tree_refuses(self):
+        self.started()
+        top = os.path.join(self.path, ".lane-next")
+        for name in ("notes.txt", "drafts/a.txt"):
+            with self.subTest(name=name):
+                self.write(os.path.join(top, name), "x")
+                self.assertRefused(self.next("drop"), f"{name} (beside the tree)")
+                self.assertTrue(os.path.exists(os.path.join(top, name)))
+                os.unlink(os.path.join(top, name))
+        os.makedirs(os.path.join(top, ".claude"))  # the sandbox's: an empty dir, a stub
+        self.write(os.path.join(top, ".mcp.json"), "")
+        os.chmod(os.path.join(top, ".mcp.json"), 0o444)
+        self.lane("next", "drop", cwd=self.path)
+        self.assertFalse(os.path.lexists(top))
+
+    def test_a_tree_whose_git_is_another_repositorys_refuses_until_it_is_put_back(self):
+        # Without its .git, git finds the lane's, where .lane-next/.gitignore hides all of this.
+        self.started()
+        dotgit = os.path.join(self.tree, ".git")
+        named = self.read(dotgit)
+        self.write(os.path.join(self.tree, "wip.txt"), "w\n")
+        os.unlink(dotgit)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.tree), "")
+        for verb in ("drop", "adopt", "check"):
+            self.assertRefused(self.next(verb), "another repository: write `gitdir: ")
+        self.git("init", "-q", "-b", "main", cwd=self.tree)
+        self.git("add", "-A", cwd=self.tree)
+        self.git("commit", "-qm", "only here", cwd=self.tree)
+        self.assertRefused(self.next("drop"), "move that dir to .lane/artifacts/, write `gitdir: ")
+        os.renames(dotgit, os.path.join(self.path, ".lane", "artifacts", ".git"))
+        self.write(dotgit, named)  # the line the refusal gives
+        self.assertIn(named.strip(), f"gitdir: {os.path.join(self.path, '.lane-next', 'git')}")
+        self.assertRefused(self.next("drop"), "wip.txt")
+        os.unlink(os.path.join(self.tree, "wip.txt"))
+        self.lane("next", "drop", cwd=self.path)
+
+    def test_a_git_file_that_names_another_dir_is_written_over(self):
+        # Moved into the lane's folder instead, it would replace the lane's own .git.
+        self.started()
+        dotgit = os.path.join(self.tree, ".git")
+        self.write(dotgit, "gitdir: /nowhere\n")
+        p = self.next("drop")
+        self.assertRefused(p, "another repository: write `gitdir: ")
+        self.write(dotgit, p.stderr.split("write `")[1].split("`")[0])
+        self.lane("next", "drop", cwd=self.path)
+
+    def test_a_detached_tree_is_told_to_go_back_to_its_branch(self):
+        self.started()
+        self.git("checkout", "-q", "--detach", cwd=self.tree)
+        p = self.next("drop")
+        self.assertRefused(p, "finish or abort the rebase or bisect")
+        self.assertIn("`git branch <name>` what was committed there", p.stderr)
+        self.git("switch", "-q", NEXT, cwd=self.tree)
+        self.lane("next", "drop", cwd=self.path)
+
+    def test_a_start_cut_short_before_its_branch_is_told_what_clears_it(self):
+        lane_mod = test_cli.load_lane_script()
+        real = lane_mod.next_git
+
+        def killed(repo, args, *a, **kw):
+            if args[:1] == ["read-tree"]:
+                os._exit(9)  # as SIGKILL: no cleanup runs
+            return real(repo, args, *a, **kw)
+        if not (pid := os.fork()):
+            try:
+                os.chdir(self.path)
+                os.environ.clear()
+                os.environ.update(self.env)
+                lane_mod.next_git = killed
+                lane_mod.cmd_next(argparse.Namespace(verb="start", branch=NEXT))
+            finally:
+                os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), 9)
+        self.assertRefused(self.next("start", NEXT), "was cut short: delete .lane-next")
+        shutil.rmtree(os.path.join(self.path, ".lane-next"))
+        self.started()
+
+    def test_a_submodule_with_an_odd_name_and_its_own_git_dir_refuses(self):
+        self.started()
+        for name in ("m\u00f3dulo", 'ta\tb"q'):
+            with self.subTest(name=name):
+                sub = os.path.join(self.tree, name)
+                self.git("init", "-q", "-b", "main", sub, cwd=self.tmp)
+                self.commit("f.txt", "only here\n", cwd=sub)
+                self.git("add", name, cwd=self.tree)
+                self.git("commit", "-qm", "add it", cwd=self.tree)
+                self.assertEqual(self.git("status", "--porcelain", cwd=self.tree), "")
+                self.assertRefused(self.next("drop"), "(a submodule's")
+                shutil.rmtree(sub)
+                os.mkdir(sub)
+
+    def test_a_checkout_whose_tree_is_gone_says_what_clears_it(self):
+        self.started()
+        shutil.rmtree(self.tree)
+        self.assertRefused(self.next("drop"), "then delete that dir; branch")
+        shutil.rmtree(os.path.join(self.path, ".lane-next"))
+        self.started("other-next")
+        self.assertTrue(self.git("rev-parse", "--verify", NEXT).strip())
+
+    def test_a_tracked_name_that_is_not_utf8_stops_no_drop(self):
+        with open(os.path.join(os.fsencode(self.path), b"caf\xe9.txt"), "w") as f:
+            f.write("x")
+        self.git("add", "-A", cwd=self.path)
+        self.git("commit", "-qm", "odd name", cwd=self.path)
+        self.git("push", "-q", "origin", "HEAD:main", "HEAD", cwd=self.path)
+        self.git("fetch", "-q", "origin")
+        self.started()
+        self.assertTrue(os.path.exists(os.path.join(os.fsencode(self.tree), b"caf\xe9.txt")))
+        self.lane("next", "drop", cwd=self.path)
+
+    def test_a_git_dir_in_the_environment_never_answers_for_the_tree(self):
+        self.started()
+        with open(os.path.join(self.common, "info", "exclude"), "a") as f:
+            f.write("wip.txt\n")
+        self.write(os.path.join(self.tree, "wip.txt"), "w\n")
+        self.env["GIT_DIR"] = self.git("rev-parse", "--absolute-git-dir", cwd=self.path).strip()
+        self.env["GIT_WORK_TREE"] = self.path
+        self.assertRefused(self.next("drop"), "wip.txt")
+
+    def test_a_submodule_checked_out_in_the_tree_refuses_until_it_is_emptied(self):
+        self.started()
+        sub = os.path.join(self.tmp, "sub")
+        self.git("init", "-q", "-b", "main", sub, cwd=self.tmp)
+        self.commit("f.txt", "sub\n", cwd=sub)
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "s",
+                 cwd=self.tree)
+        self.commit("f.txt", "only here\n", cwd=os.path.join(self.tree, "s"))
+        self.git("add", "s", cwd=self.tree)
+        self.git("commit", "-qm", "add s", cwd=self.tree)
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.tree), "")
+        modules = os.path.join(self.path, ".lane-next", "git", "modules")
+        self.assertRefused(self.next("drop"), ": s (a submodule's")
+        self.assertTrue(os.path.isdir(modules), "its commits are in the dir that would go")
+        shutil.rmtree(os.path.join(self.tree, "s"))
+        os.mkdir(os.path.join(self.tree, "s"))
+        self.assertRefused(self.next("drop"), "git/modules (a submodule's")
+        shutil.rmtree(modules)
+        self.lane("next", "drop", cwd=self.path)
+        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+
     @unittest.skipIf(os.geteuid() == 0, "root deletes in a 0555 dir anyway")
     def test_a_read_only_dir_in_the_checkout_is_removed_too(self):
         # A Go module cache is 0555: a plain rmtree fails in it and stops the removal partway.
@@ -1662,6 +1852,18 @@ class Drop(NextBase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertFalse(os.path.lexists(top))
 
+    def test_a_file_git_status_does_not_show_keeps_the_checkout(self):
+        self.started()
+        with open(os.path.join(self.common, "info", "exclude"), "a") as f:
+            f.write("notes.txt\n")
+        self.write(os.path.join(self.tree, "notes.txt"), "x")
+        self.assertRefused(self.next("drop"), "notes.txt")
+        self.merge_queued()
+        self.assertRefused(self.next("adopt"), "notes.txt")
+        self.assertTrue(os.path.isfile(os.path.join(self.tree, "notes.txt")))
+        os.unlink(os.path.join(self.tree, "notes.txt"))
+        self.assertEqual(self.next("drop").returncode, 0)
+
     def test_a_dir_where_the_mark_or_gitignore_goes_is_removed_too(self):
         # A dir named `removing` takes no mark, and one named .gitignore would stay for good.
         for name in ("removing", ".gitignore"):
@@ -1676,18 +1878,113 @@ class Drop(NextBase):
                 self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
                 self.git("branch", "-q", "-D", NEXT)
 
-    def test_an_empty_leftover_dir_is_a_cut_short_removal(self):
-        # The last step removes the mark, then the dir: a kill between them leaves it empty.
-        os.makedirs(os.path.join(self.path, ".lane-next"))
+    def test_an_empty_leftover_dir_is_no_checkout(self):
+        # It holds no work, whoever left it: a kill at the last step, or the sandbox, which
+        # makes it again on each command of a session it once protected the checkout for.
+        top = os.path.join(self.path, ".lane-next")
+        os.makedirs(top)
+        self.assertRefused(self.next("check"), "has no second checkout")
+        self.assertRefused(self.next("adopt"), "has no second checkout to adopt")
         p = self.next("drop")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertFalse(os.path.lexists(os.path.join(self.path, ".lane-next")))
+        self.assertIn("no second checkout here", p.stdout)
+        self.assertFalse(os.path.lexists(top))
+        os.makedirs(os.path.join(top, ".claude"), mode=0o700)
+        self.write(os.path.join(top, ".mcp.json"), "")  # the stub as a mount leaves it
+        os.chmod(os.path.join(top, ".mcp.json"), 0o444)
+        self.started()  # and start builds over it
+        self.assertTrue(os.path.isdir(self.tree))
+
+    def test_any_file_of_ones_own_makes_it_a_checkout_again(self):
+        top = os.path.join(self.path, ".lane-next")
+        for rel, text in (("notes.txt", ""), ("tree/notes.txt", "x"), (".mcp.json", "{}")):
+            with self.subTest(rel):
+                self.write(os.path.join(top, rel), text)
+                self.assertFalse(lanelib.next_gone(self.path))
+                p = self.next("start", "other-next")
+                self.assertRefused(p, f"holds .lane-next/{rel}: move")
+                shutil.rmtree(top)
+        os.makedirs(top)
+        os.symlink(self.tmp, os.path.join(top, "tree"))
+        self.assertFalse(lanelib.next_gone(self.path))
+
+    def test_start_never_deletes_what_another_start_makes_meanwhile(self):
+        top = os.path.join(self.path, ".lane-next")
+        os.makedirs(top)
+        lane_mod = test_cli.load_lane_script()
+        real = lane_mod.clear_gone
+
+        def after_the_other(repo):
+            self.write(os.path.join(self.tree, "work.txt"), "the other start's\n")
+            return real(repo)
+        cwd = os.getcwd()
+        os.chdir(self.path)
+        try:
+            with mock.patch.dict(os.environ, self.env, clear=True), \
+                    mock.patch.object(lane_mod, "clear_gone", after_the_other), \
+                    self.assertRaisesRegex(lane_mod.LaneError, "was made just now"):
+                lane_mod.cmd_next(argparse.Namespace(verb="start", branch=NEXT))
+        finally:
+            os.chdir(cwd)
+        self.assertTrue(os.path.isfile(os.path.join(self.tree, "work.txt")))
+
+    @contextlib.contextmanager
+    def sandbox(self, *mounts):
+        """The Bash sandbox's mounts: no path ending in one of mounts can be deleted here."""
+        def busy(real):
+            def delete(path, *args, dir_fd=None, **kw):
+                full = os.path.join(os.readlink(f"/proc/self/fd/{dir_fd}"), path) \
+                    if dir_fd is not None else path
+                if full.endswith(tuple("/.lane-next" + m for m in mounts)):
+                    raise OSError(errno.EBUSY, "Device or resource busy", full)
+                return real(path, *args, dir_fd=dir_fd, **kw)
+            return delete
+        with mock.patch.object(os, "unlink", busy(os.unlink)), \
+                mock.patch.object(os, "rmdir", busy(os.rmdir)):
+            yield
+
+    @unittest.skipIf(DARWIN, "macOS's sandbox mounts nothing")
+    def test_what_the_sandbox_holds_is_left_and_counts_as_gone(self):
+        self.started()
+        top = os.path.join(self.path, ".lane-next")
+        os.makedirs(os.path.join(top, ".claude"), mode=0o700)
+        self.write(os.path.join(self.tree, "big.txt"), "x")
+        self.git("add", "big.txt", cwd=self.tree)
+        self.git("commit", "-qm", "more", cwd=self.tree)
+        with self.sandbox("/.claude", "/tree/.git"):  # a stub's dir, and a file it binds
+            rc, said, warned = self.in_process(argparse.Namespace(verb="drop"), fail_on=None)
+        self.assertEqual((rc, warned), (None, []))
+        self.assertIn("sandbox holds", said[-1])
+        left = sorted(os.path.relpath(os.path.join(r, n), top)
+                      for r, _, names in os.walk(top) for n in names)
+        self.assertEqual(left, [".gitignore", "removed", "tree/.git"])
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.path), "")
+        self.assertTrue(lanelib.next_gone(self.path))
+        self.assertFalse(lanelib.next_removing(self.path))
+        self.write(os.path.join(self.tree, "late.txt"), "written there since\n")
+        self.assertIn("holds .lane-next/tree/late.txt: move that one to .lane/artifacts/, or "
+                      "delete it, and nothing else", lanelib.next_no_branch(self.path))
+        os.unlink(os.path.join(self.tree, "late.txt"))  # and what is held counts as none again
+        self.assertTrue(lanelib.next_gone(self.path))
+        self.started("other-next")  # a new session's sandbox holds nothing: start clears it
+        self.assertEqual(self.branch_of(self.tree), "other-next")
+
+    @unittest.skipIf(DARWIN, "macOS's sandbox mounts nothing")
+    def test_start_says_when_the_sandbox_holds_the_dir(self):
+        os.makedirs(os.path.join(self.path, ".lane-next"))
+        with self.sandbox(""), self.assertRaisesRegex(Exception, "until the session ends"):
+            self.in_process(argparse.Namespace(verb="start", branch=NEXT), fail_on=None)
+        self.assertEqual(self.git("branch", "--list", NEXT), "")
 
     def test_a_hand_broken_checkout_with_no_mark_still_refuses(self):
         self.started()
         shutil.rmtree(os.path.join(self.path, ".lane-next", "git"))
-        self.assertRefused(self.next("drop"), "names no branch")
+        p = self.next("drop")
+        self.assertRefused(p, "names no branch, and holds .lane-next/tree/")
+        self.assertIn("then delete .lane-next", p.stderr)
         self.assertTrue(os.path.isdir(self.tree))
+        shutil.rmtree(os.path.join(self.path, ".lane-next"))
+        self.started("other-next")
 
 
 class WaitRelease(NextBase):
@@ -2009,6 +2306,46 @@ class Gates(test_cli.Fakes):
         self.assertIn("`lane next drop`", p.stderr)
         self.assertIn("a removal of .lane-next was cut short: `lane next drop` finishes it",
                       self.check())
+
+    def test_a_checkout_that_is_gone_stops_neither_handoff_check_nor_done(self):
+        # An empty dir, or what a finished removal had to leave; one more file stops both.
+        self.lane("next", "drop", cwd=self.path)
+        top = os.path.join(self.path, ".lane-next")
+        self.hand_off()
+        os.makedirs(os.path.join(self.tree, ".claude"))
+        self.assertNotIn(".lane-next", self.check())
+        stub = os.path.join(top, ".mcp.json")  # with no .gitignore, git status shows it
+        self.write(stub, "")
+        os.chmod(stub, 0o444)
+        self.assertIn("?? .lane-next/", self.git("status", "--porcelain", cwd=self.path))
+        self.assertNotIn(".lane-next", self.check())
+        self.write(os.path.join(top, ".gitignore"), "*\n")
+        self.write(os.path.join(self.tree, ".git"), "gitdir: /nowhere\n")
+        self.write(os.path.join(top, "removed"), "tree/.git\0")
+        self.assertNotIn(".lane-next", self.check())
+        exclude = os.path.join(self.common, "info", "exclude")
+        lines = self.read(exclude)
+        self.write(exclude, lines + ".lane*\n")  # a line that covers it changes nothing
+        self.assertNotIn(".lane-next", self.check())
+        self.write(exclude, lines)
+        with open(os.path.join(os.fsencode(top), b"caf\xe9.txt"), "w") as f:
+            f.write("x")
+        self.assertIn("holds .lane-next/caf\ufffd.txt: move", self.check())
+        os.unlink(os.path.join(os.fsencode(top), b"caf\xe9.txt"))
+        self.write(os.path.join(self.tree, "late.txt"), "x")
+        says = ".lane-next names no branch, and holds .lane-next/tree/late.txt: move"
+        self.assertIn(says, self.check())
+        p = self.run_lane("done", "chart-fix", "--abandon")
+        self.assertIn(says, p.stderr)
+        self.assertIn("all from the lane's own session", p.stderr)
+        p = self.run_lane("next", "drop", cwd=self.path)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn(says, p.stderr)
+        os.unlink(os.path.join(self.tree, "late.txt"))
+        for name in (".gitignore", "removed", "tree/.git"):  # the stub alone, as git shows it
+            os.unlink(os.path.join(top, name))
+        self.assertIn("closed", self.lane("done", "chart-fix", "--abandon"))
+        self.assertFalse(os.path.lexists(self.path))
 
     def test_handoff_check_wants_the_checkout_and_its_branch_named(self):
         self.hand_off()

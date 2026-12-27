@@ -669,6 +669,14 @@ class CrossLane(Harness, LanesRepo):
             self.assertEqual(mod.lane_hits(text, self.cwd), [("gamma", "hooks/gamma_hook.py")])
         self.assertIn("diff unread lane=beta TimeoutExpired", self.log())
 
+    def test_a_lane_that_lost_its_record_is_logged(self):
+        self.lane("new", "gamma")
+        os.unlink(os.path.join(self.common, "lanes", "gamma", "lane.json"))
+        mod = load_module()
+        self.assertEqual(mod.lane_hits("Change hooks/stop_ring.py?", self.cwd),
+                         [("beta", "hooks/stop_ring.py")])
+        self.assertIn("lane records left out: gamma: lanes/gamma has no lane.json", self.log())
+
     def test_a_spent_budget_skips_the_lanes_left(self):
         mod = load_module()
         mod.LANE_BUDGET = -1

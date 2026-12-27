@@ -1179,7 +1179,8 @@ need nothing extra.
     count and how to rebuild the branch. The lead branch is the one the main checkout's STATUS.md
     names; pushed itself, under its own name, it asks and shows the count. A STATUS.md or a
     `Lead branch:` line that can't be read, a branch that isn't here and a missing base ask;
-    with no such line nothing changes;
+    with no such line no push newly asks, and in a repo with lanes one that asks anyway says the
+    check didn't run;
   - a denylist hit, in a pushed branch or tag name too, shows as a warning in the prompt the push gets anyway, or makes a push that
     would get none ask. A scan that can't run says so the same way.
 

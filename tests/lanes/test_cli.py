@@ -976,13 +976,19 @@ class OverdueReinstall(LanesRepo):
 class HandoffFlag(LanesRepo):
     """`ls`'s handoff? flag: lit when the record may be behind the lane's work (a newer commit, a
     session that ended without ever writing it, a merge it never saw), and whenever any of that
-    can't be read. Times are seconds from self.t, past the base commit, so it trips nothing."""
+    can't be read. Times are seconds from self.t, half an hour ago: past the base commit, so it
+    trips nothing, and far enough back that no case dates the record in the future."""
 
     def setUp(self):
-        super().setUp()
+        self.t = time.time() - 1800  # wall clock
+        with mock.patch.dict(os.environ, GIT_COMMITTER_DATE=f"{int(self.t) - 60} +0000"):
+            super().setUp()  # self.env copies os.environ
+        del self.env["GIT_COMMITTER_DATE"]
         self.lane("new", "chart-fix")
         self.path = self.lane_path("chart-fix")
-        self.t = time.time() + 600  # wall clock
+        repo = lanelib.resolve(self.main)
+        with lanelib.lock(repo):  # made before self.t too
+            lanelib.update_lane(repo, "chart-fix", lambda rec: rec.update(created=self.iso(-600)))
         self.env["FAKE_GH_OUT"] = "[]"  # gh answers: no PR
         self.wrote(0)
 

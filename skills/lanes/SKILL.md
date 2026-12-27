@@ -292,9 +292,9 @@ an unregistered worktree: `lane whoami` tells you which.
      check` exits 1 naming any file the queued PR changes too: commit what's there and stop
      building until the merge.
    - The record names `.lane-next` and `<b>` in State or Next (`handoff-check` fails until it
-     does). Commit there before a handoff: `adopt` and `drop` refuse uncommitted work, and `lane
-     done` refuses the lane while `.lane-next` stands. `lane next drop` removes a clean one and
-     keeps the branch.
+     does). Commit there before a handoff: `adopt` and `drop` refuse uncommitted work and files
+     git status doesn't show, and `lane done` refuses the lane while `.lane-next` holds a file.
+     `lane next drop` removes a clean one and keeps the branch.
    - A failed merge (the merge queue's run or the checks): the lead tells the lane, which goes
      back to the PR in its own folder. `.lane-next` waits.
 
@@ -821,7 +821,7 @@ Run `lane init`, `new`, `adopt`, `ls`, `port ls`, `port who`, `open`, `done`, `p
 `excludedCommands`, so they run outside the sandbox with the network, gh's credential and a view
 of other processes. Piped or sandboxed, `ls` says what it skipped (PR state, sessions and window
 show `?`), and `new`, `port`, `open`, `done`, `park`, `handover`, `go`, `sync-main`, `addr` and `lead` refuse. `lane ls` also names any record it left out (a
-`lane.json` the CLI didn't write, or two claiming one path): look at it before removing it. While one is left out, `new`, `adopt` and `claim` refuse to hand out claims, ports or cap slots, and `port ls` and `port who` refuse too. A session file that won't read as JSON makes `open` refuse, naming it: one named `<pid>.json` stops counting once that process ends, any other must be removed. `addr lead` refuses beside one whose process runs in the main checkout (or whose cwd can't be read) or is the recorded lead's. `open --print` still prints, but warns that it
+`lane.json` the CLI didn't write, one that is missing or can't be read, or two claiming one path): look at it before removing it. A missing one: put it back, or move its folder out of `lanes/` and `lane adopt` the worktree. While one is left out, a merge and `gh pr ready` refuse, `new`, `adopt` and `claim` refuse to hand out claims, ports or cap slots, and `port ls` and `port who` refuse too. A session file that won't read as JSON makes `open` refuse, naming it: one named `<pid>.json` stops counting once that process ends, any other must be removed. `addr lead` refuses beside one whose process runs in the main checkout (or whose cwd can't be read) or is the recorded lead's. `open --print` still prints, but warns that it
 can't see a live session, so its command may start a second one. `lane serve` has no
 excludedCommands entry: it refuses in the sandbox, whose own network and pids hide every
 listener but its own, and runs when you turn the sandbox off, so each start meets the usual

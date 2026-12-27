@@ -1112,21 +1112,36 @@ bare `gh pr list --head <b> --state all` first. Rejected: a bare `lane next name
 stamp in the state dir (a new sandbox-off command), and a bare `start` (it would check out
 sandbox-off from the shared git dir, which every lane can write: LR7's risk).
 
-**Losing nothing.** `lane done` refuses a lane while `.lane-next` stands, by its presence alone,
+**Losing nothing.** `lane done` refuses a lane while `.lane-next` holds a file, by its files alone,
 with no git run on lane-written files outside the sandbox: its `.gitignore` hides it from the
 status `done` checks, so the worktree remove would delete it. `handoff-check` fails on a record
 that doesn't name `.lane-next` and its branch, so a fresh session knows to adopt it. It runs no git
 there: `lane park` and pass-respawn run it outside the sandbox, and git in that tree takes its
 config from a git dir the lane writes. Review found two ways in (a repointed `commondir`, a
 `config.worktree` hiding the extension that reads it), and since nothing loses work without the
-check (`done` refuses on presence, `adopt` and `drop` refuse uncommitted work, sandboxed), the
+check (`done` refuses on its files, `adopt` and `drop` refuse uncommitted work, sandboxed), the
 status went rather than a third guard. `lane next drop` removes a clean one and keeps the
 branch. A removal (by `drop` or `adopt`) writes a `removing` mark into `.lane-next` before its
 first delete and takes it out last, and gives itself write on read-only dirs (a Go module cache
-is 0555). A removal cut short anyway (a kill, a file it can't delete) leaves the mark, or an
-empty dir: every other `lane next` verb, `lane done` and `handoff-check` then point to `lane next
-drop`, which finishes it with no clean check, since that check passed before the first delete
-(review round 5, Hayden's pick, 2026-12-01). A dir broken by hand, with no mark, still refuses.
+is 0555). A removal cut short anyway (a kill, a file it can't delete) leaves the mark: every
+other `lane next` verb, `lane done` and `handoff-check` then point to `lane next drop`, which
+finishes it with no clean check, since that check passed before the first delete (review round 5,
+Hayden's pick, 2026-12-01). A dir broken by hand, with no mark, still refuses. `drop` and `adopt`
+also refuse over files git status doesn't show (S3 below, "Files a clean status doesn't show").
+
+**An empty `.lane-next` is none** (Hayden's pick, 2026-12-26, which replaces the part of his
+2026-12-01 pick that read one as a removal cut short). It holds no work, and the Bash sandbox
+makes one: when a session's settings change while its cwd is in the checkout, Claude Code adds the
+checkout to that session's protected paths, and each later sandboxed command of the session makes
+an empty `.lane-next` again, or one holding stubs, until the session ends. `lanelib.next_gone`
+decides: a dir with no file but the sandbox's stubs (a `/dev/null` device, or the empty read-only
+file a mount leaves on the disk) is no checkout. What the sandbox holds mounted can't be deleted
+from inside it either, so a removal that ends with only such files left replaces its `removing`
+mark with a `removed` one naming them, and they count as none too. Any other file there, one
+written since included, makes it a checkout again. `lane next start` clears what is left, and
+where the session's sandbox still holds it, says to start from a new session. Rejected: telling the
+sandbox's dir from a real empty one (from outside the sandbox both look the same), and keeping
+the refusal with a message to rerun outside the sandbox.
 
 **The overlap rule.** `lane next check` intersects the queued PR's files (the three-dot diff from
 the base) with the next work's (committed, staged, changed and untracked, from the base it
@@ -1237,7 +1252,7 @@ drops too: git only warns when it can't delete one, and leaves it untracked (oth
 files don't count, since an ignore rule the queued PR added is missing from `<b>` until the
 merge). An adopt with no `.lane-next` names the merge or rebase that finishes one stopped after
 its switch. `lane next start`
-writes only under `.lane-next/tree`, where the sandbox mounts nothing, and removes the dir when
+writes only under `.lane-next/tree`, where the sandbox mounts nothing at first, and removes the dir when
 any of its git steps fails; `drop` only removes `.lane-next`, and finishes a removal cut short.
 
 **Rebase on adopt.** `lane init --next-rebase` (Hayden's pick, 2026-12-04, for repos whose
@@ -2158,7 +2173,7 @@ it), no `handoff?`, no lock the lane holds, no install hold, no busy or waiting 
 ancestor of origin's own `refs/heads/<branch>` (asked with `ls-remote`, then fetched), since the
 receiver's lane starts there; an open PR's head or a HEAD already in the base doesn't
 count, and the refusal names the plain `git push origin <branch>`. Plus `done`'s tamper and worktreeConfig
-checks and its worktree checks (no `.lane-next`, not locked, no submodules), all before any
+checks and its worktree checks (no checkout in `.lane-next`, not locked, no submodules), all before any
 signal. It holds the lane's finishing lock, as `done` does. Then it ends the lane's sessions as
 `park` does, archives the record to `_closed/` with `state` handed-over and `outcome` handover,
 gives the lane's Tray items to the lead (`docs/tray.md`), removes the worktree, and drops the lane's flags, marker and serve records. It never deletes the
@@ -2502,7 +2517,15 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   `.worktreeinclude`), so it is checked before use:
   - A `lane.json` must pass `lanelib.record_problem` (its id is its dir's name, its branch can't
     be read as a git option, its path is absolute, and so on), or every command and hook leaves
-    it out, and `lane ls` names it. While one is left out, what it holds can't be told: `new`,
+    it out, and `lane ls` names it. A `lanes/<id>/` folder with no `lane.json`, a record that
+    can't be opened and a `lanes/` that can't be listed are left out the same way
+    (`Repo.lanes`), since the lane may be live: put the record back, or move the folder out of
+    `lanes/` and `lane adopt` the worktree. The tools never show such a folder themselves: `new`
+    and `adopt` rename it into the list with its record inside, and `done` renames it out before
+    it deletes it. `ls`, `who`, `asks` and `trial` warn of each. While one is left out, a merge or `gh pr ready` in
+    the repo refuses (`hooks/handoff_gate.py`), a push from that lane asks where
+    `lane init --push-ok` is on (`hooks/push_guard.py`),
+    and what it holds can't be told: `new`,
     `adopt` and `claim` refuse to hand out a claim, port or cap slot, `port ls` and `port who`
     refuse (a block can't be checked against one that can't be read), and a checkout outside
     the main one that matches no record can't take itself for unregistered (`handoff-check`
@@ -2512,6 +2535,30 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   - A lane's path must be a real worktree of this repo, outside the main checkout and any other
     lane, before `open` starts `claude` there, the setup runs there, files are copied there, or
     `done` archives and removes it.
+  - **Files a clean status doesn't show** (`lanelib.hidden_files`). `git status` says nothing of a
+    file flagged assume-unchanged or skip-worktree, nor of one the shared `info/exclude` ignores,
+    and every worktree reads that one file, so a line one lane adds for itself covers the others'
+    files too. Nor does it name a real file that the global git ignore's lines for the sandbox's
+    stubs cover (`git/sandbox-stubs.ignore`: a first `.mcp.json`, say). `done`, `handover`,
+    `lane next drop` and `adopt` delete a checkout on a clean status, so each refuses over such a
+    file, `--abandon` or not, and `handoff-check` fails in a lane until the record names it. What
+    the repo's own `.gitignore` covers is disposable as before, and the lines `lane` and Claude
+    Code write to `info/exclude` are known by their exact text (`TOOL_EXCLUDES`). An ignored file
+    that is the same in the main checkout (for `drop` and `adopt`, in the lane) is no loss: `new`
+    and `lane next start` copy `.worktreeinclude`'s matches from there, whatever ignores them. A
+    copy that differs refuses, one gone stale too. Nor is a hidden dir with no file in it, or a
+    flagged file missing from the disk (a sparse checkout's). Commit the file (`git add -f` for a
+    hidden one), move or delete it, or clear its flag. git compares no content for the listing,
+    so it runs no filter the repo's config names; the copies are compared byte for byte, never
+    through a link. In the next checkout, `drop` and `adopt` (one that finishes an adopt cut
+    short too) also refuse over a `.lane/` in the tree, which no archive keeps, a file in
+    `.lane-next` beside the tree, a submodule checked out there, whose commits may be nowhere
+    else, and a `tree/.git` that names another repository, whose status says nothing of the tree.
+  - A record dated more than 10 s ahead of the clock (`lanelib.dated_ahead`) refuses `done`,
+    `park` and `handover` of a lane with a session (each runs `handoff-check` before it ends one),
+    lights `handoff?` and fails `handoff-check`: no later turn, commit or merge would read as
+    newer than it. Writing it again clears it; `done --abandon` skips it, as it skips
+    the turn check.
   - `addr --repo`'s path is one the guard never judged, so its one git runs with
     `lanelib.HANDED_ENV` and git's ownership check, and the path must sit in the main checkout
     of the repo git names ("Bug reports from other repos").
@@ -2852,7 +2899,10 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   warning. `--closing` skips it: the record is about to be archived.
 - **`lane done`** validates the id and asserts its deletes stay inside `<common-dir>/lanes/`. It
   needs commits past the lane's base, then either a merged PR whose head commit is the branch tip
-  (a squash merge) or the tip in the base. An adopted lane's base is a merge-base: with nothing
+  (a squash merge) or the tip in the base. The base is this device's copy of it, so the second
+  counts only when `done`'s own fetch brought the base's branch; a merged PR is GitHub's word
+  and needs none. The archived `lane.json` keeps each closed branch's commit (`tips`, with a
+  detached worktree's as `HEAD`). An adopted lane's base is a merge-base: with nothing
   past it, its tip is already in the base, so nothing can be lost and it closes without
   `--abandon`. It can't tell "no work" from "fast-forwarded in before adoption", so its state is
   `closed`, "closed (nothing past origin/main)", unless a merged PR names that tip; `abandoned`

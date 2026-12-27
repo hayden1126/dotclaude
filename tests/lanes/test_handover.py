@@ -346,7 +346,7 @@ class HandoverRefusals(HandoverBase):
         # removable's check, before any signal: the remove would take .lane-next with it.
         self.ready()
         (claude,) = self.claude()
-        os.makedirs(os.path.join(self.path, ".lane-next", "tree"))
+        self.write(os.path.join(self.path, ".lane-next", "tree", "work.txt"), "x")
         p = self.run_lane("handover", "chart-fix")
         self.assertIn("which `handover` would delete with the worktree", p.stderr)
         self.assertIn("rerun `lane handover chart-fix`", p.stderr)

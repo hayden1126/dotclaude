@@ -568,7 +568,7 @@ class DoneStatus(LaneWork):
         lane_mod = load_lane_script()
         ran = self.fsmonitor_in_lane()
         with mock.patch.dict(os.environ, dict(self.env, GIT_COMMON_DIR=self.common), clear=True):
-            lane_mod.removable("alpha", self.path)
+            lane_mod.removable(lanelib.resolve(self.main), "alpha", self.path)
         self.assertFalse(os.path.exists(ran))
         self.lane_status(self.path)  # the trap is real
         self.assertTrue(os.path.exists(ran))
