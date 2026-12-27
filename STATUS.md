@@ -5,16 +5,16 @@
 > in its record (`lane ls`). Full text of every backlog line below, as of the trim:
 > `git show 580e5e8:STATUS.md` (search the item's title). Soft ceiling: about 120 lines.
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
 Base: `main`. Branch and PR state: `gh pr list`, `git log main..HEAD`.
 Lead branch: `chore/after-pr4` (the lead's STATUS commits; the lane next in merge order carries
 them, `skills/lanes/SKILL.md` Lifecycle step 6).
 
 ## Notes for next session
 - Hayden's own setup work and what is left of it: hq `docs/local/remote-access.md` (private, never here).
-- **Next (lead): take lane tray-pilot to its merge and keep the new lanes moving** (approved by Hayden 2026-12-26) (the lead's plan "take command-guards to its merge, then plans-start and tray-pilot", accepted in the plan dialog; its step 3 opened the new lanes). tray-pilot merges main, keeps both texts in hooks/lane_identity.py, runs its trial (tray, setup, delegation, lanes, pass), then test_pane and the live suite; its PR 3 comes after. New: lane-tools (GI10, GI5, GI13 and the `.lane-next` bug below); guard-code (DA1, the fix he picked, and the deny rule he approved for OG2; the plan-start gate keeps its cover for it); and mac-setup on the Mac (reached by its ListAgents row). The Mac installs nothing past 34b50d6 until mac-setup's first check passes (the steps: `mac-check.md` in settings-rules' closed record; its second is mac/profile.js dropping the icon font, so no rerun of install-pc-paste before it; then the managed file GI17 names, his sudo; then its tests/setup failures, below). On a lane's report: read the log to its exit line, check the range is the lane's commits plus one STATUS carry, scan the range and PR body (`python3 -I ~/scratch/dotclaude-lead/scan.py`), clear the push ask; install go only after the push; then the post-merge chain.
+- **Next (lead): take guard-code to its merge, and handle the other lanes as they report** (approved by Hayden 2026-12-26) (step 4 of the lead's plan "take tray-pilot to its merge, open the big-window lane, keep the other lanes moving", accepted in the plan dialog; it approves no push, merge or spend; steps 1 to 3 and 5 are done). First read the top block of `~/scratch/dotclaude-lead/pending-status.md` (private: what each lane was told, and mac-setup's bundle, which waits for a scan and a Linux run). guard-code (DA1, the fix he picked: Edit rules that follow the install) merges main, writes its skills/lanes/SKILL.md lines, runs its trial. lane-tools (GI10, GI5, GI13 and the `.lane-next` bug) is in review, then a trial. tray-window (guides and the big window, PR 3 of TRAY-PRS.md) plans first and shows Hayden the look. mac-setup, on the Mac (reached by its ListAgents row): its first check failed, since on macOS two deny rules of #272 break sandboxed git in a repo that tracks `.claude/settings.json`; it makes them ask rules there. The Mac installs nothing new until that merges and the lead says so; then, in the Mac's install, one edit of a project's settings file in auto mode must ask, and guard-code's rules get the same git check (`mac-check.md` in settings-rules' closed record); then the managed file GI17 names (his sudo) and the tests/setup failures, below. mac-setup and guard-code both change merge-settings.py: the second to merge has that resolution reviewed. On a lane's report: read the log to its exit line, check the range is the lane's commits plus one STATUS carry, scan the range and PR body (`python3 -I ~/scratch/dotclaude-lead/scan.py`), clear the push ask; install go only after the push; then the post-merge chain.
   A carry is STATUS.md in one commit, never a merge of this branch: read `git log origin/main..<branch>` before each push go.
-- **Now:** #249 to #274 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix, #264 tray-plumbing, #265 test-fixes, #266 guard-gaps, #267 find-filters, #268 and #269 tray-pane, #270 mocks-storage, #271 false-alarms, #272 settings-rules, #273 plans-start, #274 command-guards; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
+- **Now:** #249 to #275 merged (#257 ask-wording, #259 and #261 improver-read, #260 push-lead, #262 mac-paste, #263 guard-fix, #264 tray-plumbing, #265 test-fixes, #266 guard-gaps, #267 find-filters, #268 and #269 tray-pane, #270 mocks-storage, #271 false-alarms, #272 settings-rules, #273 plans-start, #274 command-guards, #275 tray-pilot; `git log --first-parent origin/main`), their lanes closed. `lane done` refuses a lane whose recorded branch was replaced until the old one is deleted (Hayden's yes). #252 turned superpowers
   off as a trial, due 2027-01-25. `refs/backup/exam-prep-retro-5` is local only: never push it. Report: `~/scratch/research/setup-rethink-2026-12-20.md`.
   Mac lanes (cap 2) don't carry the lead's notes and are reached by ListAgents rows, not `lane addr`.
   Both devices are opted in to `lane init --status-limit 120`: STATUS may not grow past main's.
@@ -42,9 +42,8 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 ## Asks (open with Hayden, none urgent)
 - The Tray's pilot: on in dotclaude since 2026-12-26 (Hayden's yes). Ask him how it goes and count what TRAY-PRS.md, "The pilot counts", lists; `lane init --no-tray` turns it off at once.
 - The stale-install-hold fix; the laptop GPU (11 Brave crashes); a push guard limit (private FINDINGS PB1).
-- Rescan the sandboxed `rm` gap (`python3 -I ~/scratch/sandbox-audit/rm_scan.py`, due since
-  2026-11-04); sending the drafted `$CLAUDE_JOB_DIR/tmp` report and two Write-tool bug drafts
-  in `/feedback`.
+- Sending the drafted `$CLAUDE_JOB_DIR/tmp` report and two Write-tool bug drafts in `/feedback`.
+  (The `rm` rescan is done, 2026-12-26: no tracked file among the 27 flagged, no further one due; FINDINGS D4.)
 
 ## Decisions (why the code can't say)
 - #115: an ask a reply only announces for later stays a known miss of the tab glyph.
@@ -64,9 +63,9 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 **Hayden's ideas and features**
 - The setup improver: steps 1 and 2 are in (#250, #259, #261; round 1 done, read to 2026-12-22). `lane ls` counts unread moments; a round is typed (`/improver`). Then the repo improver (PLAN.md).
 - Left of the setup re-audit (report in Next): REVIEW.md and a CI probe, the friends' kit, strict sandbox.
-- Lane plans that start without Hayden's accept: in (#273, docs/lanes.md "Plans that start without a click"), off everywhere. Hayden picked "After two guard plans" (question dialog, 2026-12-26): once he has accepted the plans of lane-tools and guard-code, the lead runs a bare `lane init --plan-start` from the main checkout (`--no-plan-start` undoes it), dotclaude only.
-  About a week after the switch, compare the gate's real prompts with the forecast (262 asks on 82 of 690 plans in 30 days; `hooks/improver_collect.py` counts starts, clicks and gate prompts).
-- The Tray (the shared board; away work folded in): `~/scratch/session-panel/TRAY-PRS.md`, private. In: #264 (store, plugin, switch), #268 (the pane) and #269 (the CLAUDE.md rule, skill and hook texts, `lane asks`); on in dotclaude only (Asks), docs/tray.md. Unproven: a question dialog with a real model, the width fix on a real tmux 3.8, exact colours on his phone and usual tabs. It ran on a Mac on 2026-12-26. On his Mac some icons were boxed question marks (2026-12-26): the icon font has to be set on iTerm2's PC profile too, which mac/profile.js could copy (Mac lane); `icons = "plain"` in tray.toml is the way round it.
+- Lane plans that start without Hayden's accept (#273, docs/lanes.md "Plans that start without a click"): on in dotclaude only since 2026-12-26 23:25, after he accepted the plans of lane-tools and guard-code; `lane init --no-plan-start` undoes it.
+  About 2027-01-02, compare the gate's real prompts with the forecast (262 asks on 82 of 690 plans in 30 days; `hooks/improver_collect.py` counts starts, clicks and gate prompts).
+- The Tray (the shared board; away work folded in): `~/scratch/session-panel/TRAY-PRS.md`, private. In: #264 (store, plugin, switch), #268 (the pane) and #269 (the CLAUDE.md rule, skill and hook texts, `lane asks`), #275 (first-day fixes, stopped lanes in the lead's box, minimize on the left edge); PR 3 is lane tray-window, right after #275 (Hayden, 2026-12-26). On in dotclaude only (Asks), docs/tray.md. Unproven: a question dialog with a real model, the width fix on a real tmux 3.8, exact colours on his phone and usual tabs. It ran on a Mac on 2026-12-26. On his Mac some icons were boxed question marks (2026-12-26): iTerm2 takes the icon font from the default profile, so mac/profile.js stays as it is (his pick, mac-setup's report); `icons = "plain"` in tray.toml is the way round it.
 - Image previews in tmux: deferred (Hayden, 2026-12-26; lane image-preview closed, no commits). A mod's picture draws in iTerm2 inside tmux, but with debris, text leaking between tabs and an iTerm2 prompt per picture, and a mod can't change that. Look again when Claude Code's changelog adds iTerm2 under tmux, or when he tries Ghostty (untested); `artifacts/probe/look.py` in its `_closed` record reruns the test. Also from #262: a paste over mosh is untested.
 - Reposition the project: no spec. Click a file path in a tmux pane to show it in Explorer or Finder: not researched.
 - exam-prep hubs on Hayden's own domain: future; subdomain, access and migration are his calls.
@@ -104,7 +103,7 @@ them, `skills/lanes/SKILL.md` Lifecycle step 6).
 **Guards and security** (detail private: sandbox-audit FINDINGS)
 - Design-audit fixes still open: DA12 (rest), DA13, DA1, DA4, DA2, DA14, DA8, DA9, DA6, DA3, DA5.
 - Sweep fixes still open: SW10, SW2, SW6, SW9, SW5 (narrowed); every open row was rechecked on 2026-12-26 (lane guard-inputs, FINDINGS "Open rows rechecked").
-- OG3, and GI3, GI8, GI9, GI12, GI14 (low, no lane; #274 closed the other guard rows but small rests of GI15, GI16, GI19); CJ1 (a read deny names one exact path); AWS gap check A1 to A10: open are A5, A6, A7, A9, A10, narrowed A1 to A3.
+- OG3, and GI3, GI8, GI9, GI12, GI14, GI21 (low, no lane; #274 closed the other guard rows but small rests of GI15, GI16, GI19); CJ1 (a read deny names one exact path); AWS gap check A1 to A10: open are A5, A6, A7, A9, A10, narrowed A1 to A3.
 - MCP reads run only on general-purpose: give a read-only role the listed MCP read tools.
 - Secret-name follow-ups from lane env-names; the Codex exemption probe (no subscription).
 - Connector sends (email, chat, tickets) have only auto mode's classifier; `npm dist-tags rm` and wrangler kv or r2
