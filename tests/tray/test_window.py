@@ -1123,7 +1123,7 @@ class TheWindow(InTmux):
         self.open_guide()
         self.sees("0 of 12 done")
         self.press("a", "w", "h", "y")
-        self.wait(lambda: [r[0] for r in self.d.execute("select text from draft")] == ["why"], "not kept")
+        self.wait(lambda: [r[0] for r in self.d.execute("select text from aside")] == ["why"], "not kept")
         clients = self.tmux("list-clients", "-F", "#{client_name}").stdout.split()
         self.tmux("display-popup", "-C", "-c", clients[0])
         self.no_more(" close ")
