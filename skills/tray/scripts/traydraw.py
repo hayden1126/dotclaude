@@ -12,7 +12,7 @@ from trayterm import cell, safe, width
 
 EDGE = 2         # columns at the left of an open Tray that minimize it, all the way down
 GRIP = "›"       # halfway down it, with a brighter cell above and below
-PLACES = ("at", "typing", "step")  # targets that are places to be and not something to press
+PLACES = ("at", "typing")  # targets that are places to be and not something to press
 LOOKS = re.compile("[\ufe0e\ufe0f\U0001f3fb-\U0001f3ff]")
 
 # ---- colours ----------------------------------------------------------------------------------
@@ -134,6 +134,11 @@ def wrap(text: str, columns: int) -> list[str]:
 
 
 # ---- rows -------------------------------------------------------------------------------------
+def number_of(target: tuple | None) -> int | None:
+    """The item a target is about: the first number in it."""
+    return next((part for part in target[1:] if type(part) is int), None) if target else None
+
+
 class Seg(NamedTuple):
     text: str
     colour: str | None = TEXT

@@ -1,0 +1,564 @@
+"""The Tray's big window (skills/tray/scripts/traywindow.py, traypopup.py): what its keys and clicks do, on
+a store of its own, and its life in a tmux server of the test's own. There a second tmux server is the
+terminal he sits at, since only a terminal shows what a popup draws. That part needs the Bash sandbox
+off, and skips without."""
+import os
+import re
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_pane  # noqa: E402  (by module, or its tests would be collected here too)
+import trayback  # noqa: E402  (on sys.path through test_pane)
+import traylife  # noqa: E402
+import traystore  # noqa: E402
+import traywindow  # noqa: E402
+from trayterm import Key, Mouse, Text  # noqa: E402
+
+KEY = test_pane.KEY
+CONF = Path(__file__).resolve().parents[2] / "tmux/claude.conf"
+STEPS = [
+    {"title": "Open the account", "body": {"parts": ["Owned by the shop", "Starter plan"]}},
+    {"title": "Add the domain", "body": {"text": "Domains, Add.", "see": "it in the list."}},
+    {"title": "Point the domain at it", "body": {"stop": "a record is there already.", "needs": [2]}},
+    {"title": "Give me the ID", "body": {"ask": "Paste the ID", "fills": "<domain>", "needs": [2]}},
+    {"title": "Save the key", "body": {"copy": "read -rs K"}},
+    {"title": "Turn on the reports", "body": {"copy": ["hook --dry-run <domain>", "hook <domain>"], "needs": [4, 5]}},
+    *({"title": f"Step number {n}", "body": {"text": f"Do {n}."}} for n in range(7, 12)),
+    {"title": "Turn it on", "body": {"copy": "flag on", "needs": [6]}},
+]
+
+
+def plain(row: str) -> str:
+    return re.sub(r"\x1b\[[0-9;:]*m", "", row)
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+class OnAStore(unittest.TestCase):
+    """The window's program with no tmux: events in, what is on the screen and in the store out."""
+
+    is_whole, columns, lines = False, 150, 44
+
+    def setUp(self):
+        self.d = traystore.connect(":memory:")
+        self.addCleanup(self.d.close)
+        self.at = traystore.At(f"{KEY}/lane-a", "/none", "/none/.git")
+        got = self.op("add", kind="guide", title="Set up the mail", body={"then": "watch it."}, steps=STEPS)
+        self.guide, self.steps = got["id"], got["steps"]
+        self.loose = self.op("add", kind="step", title="Look at the page", body={"copy": "http://x"})["id"]
+        self.clock = Clock()
+        self.start()
+
+    def start(self):
+        view = traywindow.WindowView(traylife.Settings(), self.is_whole, None if self.is_whole else self.guide)
+        view.clock = self.clock
+        self.program = traylife.Program(self.d, self.at, "%2", mock.Mock(), view)
+        self.program.do_shut = self.shut
+        self.view, self.closed = view, None
+        self.look()
+
+    def shut(self, by):
+        self.closed = by
+
+    def op(self, action, **fields):
+        got = traystore.op(self.d, self.at, "s", {"action": action, **fields})
+        return got
+
+    def rev(self, item):
+        return self.d.execute("select rev from item where id=?", (item,)).fetchone()[0]
+
+    def item(self, item):
+        return dict(self.d.execute("select * from item where id=?", (item,)).fetchone())
+
+    def look(self):
+        self.program.stamp = None
+        self.program.read_store(True)
+        picture = trayback.Picture(self.columns, self.lines, [], [])
+        self.rows = [plain(row) for row in self.view.draw(self.program.board, picture, self.columns, self.lines)]
+        self.assertEqual(len(self.rows), self.lines)
+        self.text = "\n".join(row.rstrip() for row in self.rows)
+
+    def does(self, *events):
+        """Each after a moment, so that none counts as doubled or as a word."""
+        for event in events:
+            self.clock.now += 1
+            event = Text(event) if isinstance(event, str) and len(event) == 1 else event
+            self.program.on(Key(event) if isinstance(event, str) else event)
+            self.look()
+
+    def click(self, text, nth=0):
+        found = [(row.index(text) + 1, y) for y, row in enumerate(self.rows) if text in row]
+        self.assertGreater(len(found), nth, f"no {text!r}:\n{self.text}")
+        self.does(Mouse("press", *found[nth]))
+
+    def shown(self):
+        return self.view.step_of(self.view.shown_guide())["id"]
+
+    def states(self):
+        return "".join({"open": ".", "ticked": "x", "answered": "v"}[self.item(s)["state"]] for s in self.steps)
+
+
+class TheGuide(OnAStore):
+    def test_the_whole_guide_by_keys(self):
+        """Read, ticked, marked wrong, undone and finished."""
+        self.assertIn("lane-a: Set up the mail", self.text)
+        self.does("d", " ")
+        self.assertEqual((self.states()[:3], self.shown()), ("xx.", self.steps[2]))
+        self.does("l", Text("no such menu", True), "enter")
+        self.assertIn("Paused.", self.text)
+        self.does("d")
+        self.assertIn("being checked", self.text)
+        self.assertEqual(self.states()[:3], "xx.")
+        self.op("reply", id=self.steps[2], rev=self.rev(self.steps[2]), text="It is under DNS.")
+        self.look()
+        self.assertIn("It is under DNS.", self.text)
+        self.does("d", "d", Text("dom_7f2c", True), "enter")  # it asks for a value, so `d` opens the field
+        self.assertEqual(self.item(self.steps[3])["answer"], "dom_7f2c")
+        self.does("d")
+        self.assertIn("hook --dry-run dom_7f2c", self.text)
+        self.does("u")
+        self.assertEqual((self.states(), self.shown()), ("xxxv........", self.steps[4]))
+        self.does("d", *"ddddddd")
+        self.assertEqual(self.states(), "xxxvxxxxxxxx")
+        self.assertIn("12 of 12 done", self.text)
+
+    def test_up_and_down_go_through_the_steps_and_a_look_ticks_nothing(self):
+        self.does("down", "down")
+        self.assertEqual(self.shown(), self.steps[2])
+        self.does(*["down"] * 20)
+        self.assertEqual(self.shown(), self.steps[-1])
+        self.does(*["up"] * 20)
+        self.assertEqual((self.shown(), self.states()), (self.steps[0], "." * 12))
+
+    def test_tab_goes_to_the_parts_and_space_ticks_the_one_he_is_on(self):
+        self.does("tab", " ", "tab", " ")
+        parts = lambda: {r[0] for r in self.d.execute("select text from part where item=?", (self.steps[0],))}
+        self.assertEqual(parts(), {"Owned by the shop", "Starter plan"})
+        self.does(" ")
+        self.assertEqual((parts(), self.states()[0]), ({"Owned by the shop"}, "."))
+        self.click("Starter plan")
+        self.assertEqual(len(parts()), 2)
+
+    def test_a_question_and_what_he_saw_go_with_their_step(self):
+        self.does("a", Text("Which plan?", True), "enter")
+        self.assertIn("You: Which plan?", self.text)
+        self.does("p", "enter")  # that alone says enough
+        self.assertIn("You: It didn't work.", self.text)
+        self.assertEqual([tuple(r) for r in self.d.execute("select what,data from event where actor='Hayden'")],
+                         [("question", "Which plan?"), ("failed", "")])
+
+    def test_what_he_typed_and_what_it_is_for_outlive_the_window(self):
+        self.does("a", Text("Which", True))
+        self.start()
+        self.assertIn("Your question goes with this step", self.text)
+        self.click("Which")
+        self.does(Text(" plan?", True), "enter")
+        self.assertEqual(self.d.execute("select data from event where what='question'").fetchone()[0], "Which plan?")
+
+    def test_a_key_never_reaches_the_store(self):
+        self.does(*["down"] * 3)
+        for step in self.steps[1:2]:
+            traystore.hayden(self.d, KEY, {"do": "tick", "id": step, "rev": 1, "text": None})
+        self.does("d", Text("sk-" + "ant-" + "a1" * 20, True))
+        self.assertIn("never go on the Tray", self.text)
+        self.assertNotIn("a1a1", self.text)
+        for table in ("event", "draft", "item"):
+            self.assertNotIn("a1a1", str([tuple(r) for r in self.d.execute(f"select * from {table}")]))
+
+    def test_it_is_fine_after_all(self):
+        self.does("l", "enter")
+        self.assertIn("Paused.", self.text)
+        self.click("it's fine")
+        self.assertNotIn("Paused.", self.text)
+        self.does("l", "enter", "l")
+        self.assertNotIn("Paused.", self.text)
+
+    def test_copying_fills_in_what_he_gave(self):
+        copied = []
+        self.program.do_text = lambda text, target: copied.append((text, target))
+        self.does(*["down"] * 5)
+        self.does("c")
+        self.assertIn("needs step 4", self.text)
+        self.assertEqual(copied, [])
+        for do, step, text in (("tick", 1, None), ("value", 3, "dom_7f")):
+            traystore.hayden(self.d, KEY, {"do": do, "id": self.steps[step], "rev": 1, "text": text})
+        self.look()
+        self.does("c", "tab", "tab", "enter")
+        self.assertEqual(copied, [("hook --dry-run dom_7f", ("copy", self.steps[5], 0)),
+                                  ("hook dom_7f", ("copy", self.steps[5], 1))])
+        traystore.hayden(self.d, KEY, {"do": "untick", "id": self.steps[3], "rev": 2, "text": None})
+        for bad in ("a b", "$(x)", "`x`", "a;b", "-rf", "a\nb", "a'b", 'a"b', "a|b", "a&b", "a>b", "a*"):
+            traystore.hayden(self.d, KEY, {"do": "value", "id": self.steps[3], "text": bad,
+                                           "rev": self.rev(self.steps[3])})
+            self.look()
+            self.does("c")
+            self.assertIn("isn't safe", self.text)
+        self.assertEqual(len(copied), 2)
+
+    def test_what_closes_it(self):
+        for event, by in ((Key("esc"), "esc"), (Key("ctrl-c"), "ctrl-c"), (Key("ctrl-f"), "ctrl-f"),
+                          (Mouse("press", 0, 20), "click"), (Mouse("press", 149, 20), "click")):
+            with self.subTest(by):
+                self.start()
+                self.does(event)
+                self.assertEqual(self.closed, by)
+        self.start()
+        self.click(" close ")
+        self.assertEqual(self.closed, "click")
+        self.start()
+        self.does("a", Text("why", True), "esc")
+        self.assertIsNone(self.closed)  # it ended the writing
+        self.does(Key("ctrl-d"))
+        self.assertIsNone(self.closed)
+
+    def test_words_meant_for_claude_tick_nothing(self):
+        for char in "did it paused?":
+            self.clock.now += 0.05
+            self.program.on(Text(char))
+            self.look()
+        self.assertEqual(self.states(), "." * 12)
+
+    def test_a_guide_that_closes_under_him_leaves_the_whole_tray(self):
+        self.does("a", Text("why", True))
+        self.op("withdraw", id=self.guide, rev=1, reason="done")
+        self.look()
+        self.assertIn("this guide was closed", self.text)
+        self.assertIn("Look at the page", self.text)
+        self.assertEqual(self.d.execute("select text from draft").fetchone()[0], "why")
+
+    def test_an_edit_shows_at_once_and_keeps_the_others(self):
+        self.does("d", "d")
+        self.op("edit", id=self.steps[2], rev=1, body={"stop": "it is there.", "copy": "dig x", "needs": [self.steps[1]]})
+        self.look()
+        self.assertIn("dig x", self.text)
+        self.assertEqual(self.states()[:3], "xx.")
+
+    def test_every_step_fits_every_width(self):
+        for self.columns, self.lines in ((188, 47), (150, 24), (60, 40), (52, 40), (44, 40), (44, 18), (30, 12)):
+            self.start()
+            for _ in self.steps:
+                for row in self.rows:
+                    self.assertEqual(traywindow.width(row), self.columns, (self.columns, row))
+                self.assertIn("close", self.text)
+                self.does("down")
+
+
+class TheWhole(OnAStore):
+    is_whole = True
+
+    def test_a_guide_opens_over_it_and_closes_to_it(self):
+        self.assertIn("Look at the page", self.text)
+        self.click(self.view.icons.expand[:1])
+        self.assertIsNotNone(self.view.shown_guide())
+        self.does("esc")
+        self.assertIsNone(self.view.shown_guide())
+        self.assertIsNone(self.closed)
+        self.does("esc")
+        self.assertEqual(self.closed, "esc")
+        self.closed = None
+        self.does(Mouse("move", 0, 0))
+        self.view.guide = self.guide
+        self.look()
+        self.does("ctrl-f")
+        self.assertEqual(self.closed, "ctrl-f")
+
+    def test_a_loose_item_and_a_step_are_ticked_there(self):
+        self.does("down", "d")
+        self.assertEqual(self.states()[0], "x")
+        self.click(self.view.icons.box, sum(self.view.icons.box in row for row in self.rows) - 1)
+        self.assertEqual(self.item(self.loose)["state"], "ticked")
+
+
+EAR = """import os,sys,tty
+tty.setraw(0); log=open(sys.argv[1],'ab',0); os.write(1,b'CLAUDE '*9)
+while data := os.read(0,4096): log.write(data)
+"""
+
+
+class InTmux(test_pane.InTmux):
+    """Claude's pane is a program that keeps each byte it gets."""
+
+    def setUp(self):
+        super().setUp()
+        Path(self.tmp, "ear.py").write_text(EAR)
+        line = next(line for line in CONF.read_text().splitlines() if line.startswith("bind -n C-f "))
+        Path(self.tmp, "keys.conf").write_text(line + "\n")
+        for option in (("-g", "mouse", "on"), ("-s", "set-clipboard", "on"), ("-g", "status-position", "top"),
+                       ("-s", "escape-time", "10")):
+            self.tmux("set-option", *option)
+        self.tmux("source-file", f"{self.tmp}/keys.conf")
+        self.listen(self.claude, "claude")
+        self.outer = os.path.join(self.tmp, "o")
+        self.term("new-session", "-d", "-s", "o", "-x", "188", "-y", "47",
+                  f"env -u TMUX -u TMUX_PANE tmux -u -S {self.sock} attach -t t")
+        self.addCleanup(self.term, "kill-server", check=False)
+        self.term("set-option", "-g", "status", "off")
+        self.wait(lambda: "CLAUDE" in self.seen(), "no terminal")
+        got = self.attended("add", kind="guide", title="Set up the mail", body={"then": "watch it."}, steps=STEPS)
+        self.guide, self.steps = got["id"], got["steps"]
+
+    def listen(self, pane, name):
+        self.tmux("respawn-pane", "-k", "-t", pane, f"exec {sys.executable} -I {self.tmp}/ear.py {self.tmp}/{name}.log")
+
+    def heard(self, name="claude"):
+        """What a pane got, without the reports a terminal sends by itself."""
+        path = Path(self.tmp, f"{name}.log")
+        return path.read_bytes() if path.exists() else b""
+
+    def attended(self, action, **fields):
+        self.attend(600)
+        return traystore.op(self.d, self.at, "s", {"action": action, **fields})
+
+    def term(self, *args, check=True):
+        p = subprocess.run(["tmux", "-u", "-S", self.outer, "-f", "/dev/null", *args], env=self.env,
+                           capture_output=True, text=True, timeout=20)
+        if check:
+            self.assertEqual(p.returncode, 0, (args, p.stderr))
+        return p.stdout
+
+    def seen(self):
+        """What is on his terminal."""
+        return self.term("capture-pane", "-p", "-t", "o")
+
+    def sees(self, *texts):
+        self.wait(lambda: all(text in self.seen() for text in texts), f"{texts} never showed", 15)
+
+    def no_more(self, text):
+        self.wait(lambda: text not in self.seen(), f"{text!r} is still there")
+
+    def press(self, *keys):
+        """Keys at his terminal, each after a moment as a hand's are."""
+        for key in keys:
+            time.sleep(0.45)
+            self.term("send-keys", "-t", "o", key)
+
+    def click_at(self, x, y):
+        time.sleep(0.6)
+        self.term("send-keys", "-t", "o", "-l", f"\x1b[<0;{x + 1};{y + 1}M\x1b[<0;{x + 1};{y + 1}m")
+
+    def click_on(self, text, nth=0):
+        found = [(row.index(text) + 1, y) for y, row in enumerate(self.seen().splitlines()) if text in row]
+        self.assertGreater(len(found), nth, self.seen())
+        self.click_at(*found[nth])
+
+    def open_guide(self):
+        """From the whole Tray, by the button in the guide's row. The picture behind has one too."""
+        icon = traylife.trayview.NERD.expand
+        self.click_at(*min((row.index(icon), y) for y, row in enumerate(self.seen().splitlines()) if icon in row))
+        self.sees("Set up the mail", "of 12")
+
+    def states(self):
+        return "".join({"open": ".", "ticked": "x", "answered": "v"}[self.item(s)["state"]] for s in self.steps)
+
+    def active(self):
+        return self.show("#{pane_id}", "t:")
+
+    def with_tray(self):
+        self.assertEqual(self.open().returncode, 0)
+        self.wait(lambda: self.shows() == "open", "no Tray")
+        (tray,) = self.trays()
+        self.sees("Set up the mail")
+        self.tmux("select-pane", "-t", self.claude)
+        return tray
+
+    def in_window(self):
+        """The Tray's pane, with its window open at the guide."""
+        tray = self.with_tray()
+        self.press("C-f")
+        self.sees(" close ")
+        return tray
+
+
+class TheWindow(InTmux):
+    def test_ctrl_f_opens_it_from_claude_and_esc_gives_the_focus_back(self):
+        tray = self.with_tray()
+        self.press("C-f")
+        self.sees(" close ", "lane-a")
+        self.assertEqual(self.active(), tray)
+        self.press("Escape")
+        self.no_more(" close ")
+        self.wait(lambda: self.active() == self.claude, "the focus stayed")
+        self.press("z")
+        self.wait(lambda: self.heard() == b"z", self.heard())
+
+    def test_ctrl_f_passes_through_where_there_is_no_tray(self):
+        self.with_tray()
+        third = self.tmux("split-window", "-v", "-d", "-P", "-F", "#{pane_id}", "-t", self.claude, "sleep 600").stdout.strip()
+        other = self.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "sleep 600").stdout.strip()
+        for pane, name in ((third, "third"), (other, "other")):
+            self.listen(pane, name)
+            self.tmux("select-window", "-t", pane)
+            self.tmux("select-pane", "-t", pane)
+            self.wait(lambda: self.active() == pane, name)
+            time.sleep(0.5)
+            self.press("C-f")
+            self.wait(lambda: self.heard(name) == b"\x06", (name, self.heard(name)))
+        self.assertEqual(self.heard(), b"")
+
+    def goes_through(self, columns, tray=None):
+        """The whole guide, read, ticked, marked wrong, undone and finished: in the window, or in the pane
+        where that is given."""
+        self.term("resize-window", "-t", "o", "-x", str(columns), "-y", "47")
+        time.sleep(0.5)
+        if tray:
+            self.tmux("select-pane", "-t", tray)
+            self.press("Down")
+        else:
+            self.press("C-f")
+            self.sees(" close ")
+            self.open_guide()
+        self.sees("0 of 12", "Owned by the shop")
+        self.press("d", "d")
+        self.sees("Point the domain")
+        self.press("l", "Enter")
+        self.sees("Paused.")
+        self.attended("reply", id=self.steps[2], rev=self.item(self.steps[2])["rev"], text="Look under DNS.")
+        self.sees("Look under DNS.")
+        self.press("d")
+        self.sees("Paste the ID")
+        self.press("d")
+        self.term("send-keys", "-t", "o", "-l", "\x1b[200~dom_7f\x1b[201~")
+        self.press("Enter")
+        self.wait(lambda: self.states()[:4] == "xxxv", self.states())
+        self.press("u")
+        self.wait(lambda: self.states()[:4] == "xxx.", self.states())
+        self.press("d", "Enter")  # what he gave is in the field again
+        self.press(*"dddddddd")
+        self.wait(lambda: self.states() == "xxxvxxxxxxxx", self.states())
+        self.sees("12 of 12" if not tray else "checking")
+
+    def test_a_guide_in_the_window_at_188(self):
+        self.with_tray()
+        self.goes_through(188)
+
+    def test_a_guide_in_the_window_at_60(self):
+        self.with_tray()
+        self.goes_through(60)
+
+    def test_a_guide_in_the_window_at_52(self):
+        self.with_tray()
+        self.goes_through(52)
+
+    def test_a_guide_in_the_window_at_44(self):
+        self.with_tray()
+        self.goes_through(44)
+        self.press("Escape", "Escape")
+        self.no_more(" close ")
+        self.assertEqual(self.heard(), b"")
+
+    def in_the_pane(self, wide, presses):
+        tray = self.with_tray()
+        self.tmux("select-pane", "-t", tray)
+        self.press(*"w" * presses)
+        self.wait(lambda: self.trays() == {tray: wide}, self.trays())
+        self.goes_through(188, tray)
+
+    def test_a_guide_in_the_pane_at_52(self):
+        self.in_the_pane(52, 0)
+
+    def test_a_guide_in_the_pane_at_60(self):
+        self.in_the_pane(60, 1)
+
+    def test_a_guide_in_the_pane_at_44(self):
+        self.in_the_pane(44, 2)
+
+    def test_ctrl_c_three_times_fast_never_reaches_claude(self):
+        for zoomed in (False, True):
+            with self.subTest(zoomed=zoomed):
+                tray = self.with_tray() if not zoomed else tray
+                if zoomed:
+                    self.tmux("select-pane", "-t", self.claude)
+                    self.tmux("resize-pane", "-Z", "-t", self.claude)
+                self.press("C-f")
+                self.sees(" close ")
+                self.term("send-keys", "-t", "o", "C-c", "C-c", "C-c")
+                self.no_more(" close ")
+                time.sleep(0.5)
+                self.assertNotIn(b"\x03", self.heard())
+                self.assertEqual(self.active(), tray)
+                self.assertEqual(self.show("#{window_zoomed_flag}"), "0")
+
+    def test_keys_right_after_ctrl_f_and_during_a_resize_never_reach_claude(self):
+        self.with_tray()
+        time.sleep(0.5)
+        self.term("send-keys", "-t", "o", "C-f", "q", "q", "q")
+        self.sees(" close ")
+        for columns in (120, 188, 150, 188):
+            self.term("resize-window", "-t", "o", "-x", str(columns), "-y", "47")
+            for _ in range(12):
+                self.term("send-keys", "-t", "o", "q")
+                time.sleep(0.05)
+        self.sees(" close ")
+        self.assertEqual(self.heard(), b"")
+
+    def test_it_grows_with_the_terminal_and_stays_at_its_step(self):
+        self.with_tray()
+        self.press("C-f")
+        self.sees(" close ")
+        self.open_guide()
+        self.sees("0 of 12 done")
+        self.press("Down", "Down")
+        self.sees("a record is there already")
+        self.term("resize-window", "-t", "o", "-x", "100", "-y", "40")
+        time.sleep(1)
+        self.term("resize-window", "-t", "o", "-x", "200", "-y", "50")
+        edge = lambda: next((len(row.rstrip()) for row in self.seen().splitlines() if " close " in row), 0)
+        self.wait(lambda: edge() > 150 and "a record is there already" in self.seen(), "it didn't grow", 15)
+
+    def test_a_click_beside_it_closes_it(self):
+        self.in_window()
+        self.click_at(1, 30)
+        self.no_more(" close ")
+        self.wait(lambda: self.active() == self.claude, "the focus stayed")
+        self.assertEqual(self.heard(), b"")
+
+    def test_behind_it_is_the_tab_and_the_tab_bar(self):
+        self.in_window()
+        time.sleep(1)
+        self.assertIn("[t]", self.seen().splitlines()[0])
+        self.assertIn("CLAU", self.seen())
+
+    def test_a_copy_in_it_reaches_the_clipboard(self):
+        self.in_window()
+        for step in self.steps[:3]:
+            traystore.hayden(self.d, KEY, {"do": "tick", "id": step, "rev": 1, "text": None})
+        self.open_guide()
+        self.sees("Paste the ID")
+        self.press("Down")
+        self.sees("read -rs K")
+        self.press("c")
+        self.wait(lambda: self.clipboard() == "read -rs K", self.clipboard())
+
+    def test_it_closes_with_its_tray_and_with_the_switch(self):
+        tray = self.in_window()
+        self.tmux("kill-pane", "-t", tray)
+        self.no_more(" close ")
+        self.in_window()
+        self.switch(False)
+        self.no_more(" close ")
+
+    def test_what_he_typed_is_there_after_it_was_killed(self):
+        self.in_window()
+        self.open_guide()
+        self.sees("0 of 12 done")
+        self.press("a", "w", "h", "y")
+        self.wait(lambda: [r[0] for r in self.d.execute("select text from draft")] == ["why"], "not kept")
+        clients = self.tmux("list-clients", "-F", "#{client_name}").stdout.split()
+        self.tmux("display-popup", "-C", "-c", clients[0])
+        self.no_more(" close ")
+        self.sees("why", "not sent")
+
+
+if __name__ == "__main__":
+    unittest.main()

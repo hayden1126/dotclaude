@@ -214,6 +214,19 @@ def buttons(view, step: dict, steps: list[dict], columns: int, indent: int = 0) 
     return [Line([Seg(" " * indent), *segs]) for segs in lines]
 
 
+def keys(step: dict, steps: list[dict], is_window: bool = False) -> list[str]:
+    """What the letters do on it, the most useful first."""
+    is_done, is_paused = traysteps.is_done(step), traysteps.is_paused(step, steps)
+    out = []
+    if not is_done:
+        out += [*([] if is_paused or step["body"].get("ask") else ["d done"]),
+                *([] if is_paused else ["p didn't work"]),
+                "l it's fine" if step["wrong"] else "l looks wrong", "a ask"]
+    if step["body"].get("copy") and not is_paused:
+        out.append("c copy")
+    return [*out, "u undo"] if is_done or is_window and last_done(steps) else out
+
+
 # ---- in the Tray ------------------------------------------------------------------------------
 def progress(steps: list[dict]) -> str:
     return f"{sum(map(traysteps.is_done, steps))} of {len(steps)}"
@@ -277,7 +290,7 @@ def head(view, step: dict, steps: list[dict], columns: int, indent: int) -> list
     for n, row in enumerate(title):
         first = [Seg(mark, GREEN), Seg(lead, WHITE, True)] if n == 0 else [Seg(" " * width(mark + lead))]
         out.append(Line(spread([Seg(" " * indent), *first, Seg(row, WHITE, True)],
-                               [Seg(when, DIM)] if is_beside else [], columns), ("step", step["id"])))
+                               [Seg(when, DIM)] if is_beside else [], columns), ("at", step["id"])))
     if not is_beside:
         out.append(Line([Seg(" " * (indent + width(mark + lead)) + when, DIM)]))
     return out

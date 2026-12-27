@@ -51,6 +51,10 @@
                  a laptop's or Mac's Ctrl+V upload, or a Taildropped image;
                  Claude attaches an image and reads a file's path with Read
 
+  THE TRAY  (what waits on you, beside a Claude in a repo that has it on)
+    C-f          its big window, from Claude or from the Tray; Esc closes it.
+                 Other tabs and panes get the key as before
+
   CTRL+Z
     C-z          off in a Claude pane (a message instead of suspending it);
                  other panes get it as before (shell job control, vim)

@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/tray/scripts"))
 import trayfile  # noqa: E402
 import trayview  # noqa: E402
-from traypane import Settings  # noqa: E402
+from traylife import Settings  # noqa: E402
 from trayterm import Key, Mouse, Text, width  # noqa: E402
 
 LONG = "Run the order note migration in production, before deploying the new version of the shop app"

@@ -11,7 +11,7 @@ import traysteps
 from traydraw import (
     FIELD, GRAY, GREEN, GRIP, LINK, NERD, ON_CHIP, ON_FIELD, PAGE, PANE, PLACES, PLAIN, PURPLE, RED,
     TEXT, TYPING, WHITE, BLUE, YELLOW, DIM, Line, Painter, Seg, block_rows, body_text, cells, chip, chop, clean,
-    cut, head, in_a_row, mix, spread, tail, wrap,
+    cut, head, in_a_row, mix, number_of, spread, tail, wrap,
 )
 from trayterm import Key, Mouse, Text, width
 
@@ -50,7 +50,9 @@ class Frame(NamedTuple):
     latest: int | None
 
 
-LETTERS = set(" xucamwh")  # those that are keys
+ROWS = ("open", "type", "at", "part", "copy", "step")  # the kinds of target that letters act on
+LETTERS = set(" xucamwhdpl")  # those that are keys
+UNDONE = ("tick", "answer", "value", "remove")  # the acts that `u` takes back
 
 
 # ---- items ------------------------------------------------------------------------------------
@@ -149,17 +151,33 @@ class View:
 
     def saved(self, do: str, number: int) -> list[tuple]:
         """The store took it. An answer he takes back is his to change, as unsent words."""
-        if self.answered() in (("tick", number), ("remove", number)):
+        if self.answered() in (("tick", number), ("remove", number)):  # step_saved has its own for a step
             self.selected = self.reveal = self.neighbour(number) or (
                 ("checked", "") if do == "tick" else ("closed",))
-        if do != "note":
+        if do in UNDONE or do == "untick":
             self.did = [n for n in self.did if n != number] + [number] * (do != "untick")
-        if do in ("answer", "note"):
+        if do in ("answer", "note", "value", *trayguide.SAYS):
             self.drafts[number] = ""
-        item = self.item(number) if do == "untick" else None
-        if item and item["answer"] and not self.draft(item):
+            self.purposes.pop(number, None)
+        item = self.item(number)
+        if item and item.get("parent"):
+            self.step_saved(do, item)
+        if do == "untick" and item and item["answer"] and not self.draft(item):
             return self.keep(number, item["answer"])
         return []
+
+    def step_saved(self, do: str, step: dict) -> None:
+        """A finished step makes room for the next one. One that he opened again or said something of stays:
+        he wants to see what becomes of it."""
+        guide = self.item(step["parent"])
+        if do not in ("tick", "value"):
+            self.steps[guide["id"]], self.reveal = step["id"], ("at", step["id"])
+        else:
+            self.steps.pop(guide["id"], None)
+            left = traysteps.current([{**s, "state": "ticked"} if s is step else s for s in guide["steps"]])
+            self.reveal = ("at", left["id"]) if left else ("open", guide["id"])
+        if self.selected:
+            self.selected = self.reveal
 
     def waited(self, seconds: float) -> None:
         """The Tray was busy for so long. What he pressed meanwhile came sooner than it seems."""
@@ -200,6 +218,29 @@ class View:
 
     def purpose(self, step: dict) -> str:
         return self.purposes.get(step["id"], step["purpose"])
+
+    def shown_step(self, item: dict | None) -> dict | None:
+        """What his keys act on when a row of this item is selected: of an open guide, the step it shows."""
+        if item and item["kind"] == "guide":
+            return self.step_of(item) if item["steps"] and self.is_open(("open", item["id"])) else None
+        return item if not (item and item.get("parent")) or self.is_shown_whole(item) else None
+
+    def go_to(self, step: dict) -> list[tuple]:
+        """Opens its guide at it. At the one to do now it isn't held there, so that it goes on by itself."""
+        guide = self.item(step["parent"])
+        self.steps[guide["id"]] = step["id"]
+        if step is traysteps.current(guide["steps"]):
+            del self.steps[guide["id"]]
+        if not self.is_open(("open", guide["id"])):
+            self.opened ^= {("open", guide["id"])}
+        self.reveal = ("at", step["id"])
+        return self.seen(step)
+
+    def seen(self, item: dict | None) -> list[tuple]:
+        """What tells the store that he has opened it, or its guide."""
+        if item and item.get("parent"):
+            item = self.item(item["parent"])
+        return [("opened", item["id"], item["rev"])] if item and item["new"] else []
 
     def open_files(self, board: dict | None) -> list[dict]:
         """The items whose file is on the screen."""
@@ -472,6 +513,11 @@ class View:
 
     # ---- the whole of it
     def rows(self, board: dict | None, columns: int, lines: int) -> list[str]:
+        return self.drawn(board, lambda: self.small(columns, lines) if columns < SMALL
+                          else self.full(board, columns, lines))
+
+    def drawn(self, board: dict | None, draw) -> list[str]:
+        """What draw returns, with what is on the screen by it kept, and for a moment what was before."""
         is_news, self.board = board is not self.board, board
         self.stops, self.boxes = [], []
         last = Frame(self.clock(), self.hits, self.revs, self.latest)
@@ -482,7 +528,7 @@ class View:
         self.latest = done[-1] if done else None
         if board:
             self.forget(board, is_news)
-        rows = self.small(columns, lines) if columns < SMALL else self.full(board, columns, lines)
+        rows = draw()
         self.frames = [f for f in self.frames if last.until - f.until < STILL]
         if (self.hits, self.revs, self.latest) != last[1:]:
             self.frames.append(last)
@@ -635,16 +681,24 @@ class View:
     def hints(self, columns: int) -> str:
         """The keys that do something where he is."""
         kind, *rest = self.selected or ("",)  # no key acts on what is only under the pointer
+        item = self.shown_step(self.item(number_of(self.selected)))
         if self.cut is not None:
             parts = ["your words are kept", "Esc stop writing"]
         elif self.field is not None:
             parts = ["Enter send", "Esc keep for later"]
         elif self.is_talking:
             parts = ["This isn't Claude's pane", "Esc goes there"]
-        elif kind in ("open", "tick", "copy", "type", "remove") and (item := self.item(rest[0])):
+        elif item and item.get("parent"):
+            steps = self.item(item["parent"])["steps"]
+            parts = [*(["space tick"] if kind == "part" else []), *trayguide.keys(item, steps)]
+            while len(parts) > 1 and width(" · ".join(parts)) > columns:
+                parts.pop()
+        elif kind == "open" and (row := self.item(rest[0])) and row["kind"] == "guide":
+            parts = ["Enter open or close", "x remove"]
+        elif kind in ("open", "tick", "copy", "type", "remove") and item:
             parts = ["Enter open", *(["space tick"] if item["kind"] != "note" else []),
                      *(["c copy"] if self.copy_chip(item) else []), "a write", "x remove"]
-        elif kind in ("checked", "closed", "lane"):
+        elif kind in ("checked", "closed", "lane", "fold"):
             parts = ["Enter open or close", "Tab next box"]
         elif kind in ("at", "undo"):
             parts = ["u undo", "Tab next box"]
@@ -668,6 +722,8 @@ class View:
                 self.is_talking = False
             case Key("focus"):
                 self.cut = None  # the item was closed while he was elsewhere, so nothing goes on here
+            case Key("ctrl-f"):
+                return self.act(("window", None))
             case Key(name) if self.typing_on() is not None:
                 return self.field_key(name)
             case Text(text) if self.typing_on() is not None:
@@ -704,7 +760,7 @@ class View:
         acts = self.act(target)
         self.is_clicked = target[0] == "type"
         # Whatever he types next is for Claude, unless he is about to go on here.
-        is_here = target[0] in ("open", "type", "checked", "closed", "lane")
+        is_here = target[0] in ("open", "type", "checked", "closed", "lane", "step", "say", "fold", "window")
         return acts if is_here else [*acts, ("leave",)]
 
     def recent(self) -> list[Frame]:
@@ -712,7 +768,7 @@ class View:
 
     def has_new_words(self, target: tuple | None) -> bool:
         """Whether its item came or changed too short a while ago for him to have read it."""
-        number = target[-1] if target else None
+        number = number_of(target)
         return any(f.revs.get(number) != self.revs.get(number) for f in self.recent())
 
     def box_at(self, x: int, y: int) -> str | None:
@@ -728,13 +784,15 @@ class View:
             case "command":
                 self.say("Paste it into a terminal tab on your computer.", command)
                 return [("text", command, target)]
-            case "open" | "checked" | "closed" | "lane":
+            case "open" | "checked" | "closed" | "lane" | "fold":
                 self.opened ^= {target}
                 item = self.item(rest[0]) if kind == "open" else None
-                if item and item["new"] and self.is_open(target):
-                    return [("opened", item["id"], item["rev"])]
-                return []
-        if not (item := self.item(rest[0])):
+                # a guide starts open, so he has seen it also when he closes it
+                return self.seen(item) if item and (item["kind"] == "guide" or self.is_open(target)) else []
+            case "window":
+                self.field = None  # he goes on with it there: the store has his words
+                return [*self.seen(self.item(rest[0])), (kind, rest[0])]
+        if not (item := self.item(number_of(target))):
             return []
         number, rev = item["id"], item["rev"]
         match kind:
@@ -747,25 +805,46 @@ class View:
             case "undo":
                 return [("item", "untick", number, rev)]
             case "copy":
-                return [("copy", number)]
+                return [target]
+            case "step":
+                return self.go_to(item)
+            case "part":
+                return [("part", number, rev, rest[1], rest[1] not in item["parts"])]
+            case "fine":
+                return [("item", "fine", number, rev)]
+            case "say":
+                acts = self.act(("type", number))
+                self.purposes[number] = rest[0]
+                return acts
             case "copy draft":
                 return [("text", self.draft(item), target)]
             case "clear":
                 return self.keep(number, "")
             case "type":
-                self.opened.add(("open", number))
+                if not item.get("parent"):
+                    self.opened.add(("open", number))
+                elif not self.draft(item):
+                    self.purposes[number] = ""
                 self.field, self.at, self.rev = number, len(self.draft(item)), rev
                 self.drafts[number] = self.draft(item)  # also if the item goes before he types
                 self.is_clicked = False
                 self.selected, self.reveal = None, ("typing", number)
-                if item["new"]:
-                    return [("opened", number, rev)]
+                return self.seen(item)
         return []
 
     def unsaved(self) -> dict[int, str]:
         """What he typed that the store couldn't take, as when it was locked. Not all that differs from
         the store: he may have gone on with the same text in a different Tray."""
         return {n: self.drafts[n] for n in sorted(self.missed) if n in self.drafts}
+
+    def draft_is_for(self, number: int) -> str:
+        """The act that what he typed there is for, where that isn't the item's own."""
+        item = self.item(number)
+        return self.purposes.get(number, item["purpose"] if item else "")
+
+    @staticmethod
+    def row_of(item: dict) -> tuple:
+        return "at" if item.get("parent") else "open", item["id"]
 
     def keep(self, item: int, text: str) -> list[tuple]:
         self.reveal = ("typing", item)
@@ -798,10 +877,12 @@ class View:
                 if there[n] != text:  # he went on with it in a different Tray
                     self.at = len(there[n])
         self.drafts, self.missed = kept, self.missed & kept.keys()
+        self.purposes = {n: act for n, act in self.purposes.items() if n == number or n in self.missed or not is_news}
         if self.field is None:
             return
         item = self.item(self.field)
-        if item is None or item["state"] != "open":
+        is_about = item and item.get("parent") and self.purpose(item) and item["state"] != "closed"
+        if item is None or item["state"] != "open" and not is_about:  # he can ask about a finished step too
             self.said(self.field, "it is gone" if item is None else "it was closed while you wrote."
                       + (" Your words are kept with it, not sent." if self.draft(item) else ""))
             self.cut_off()
@@ -813,8 +894,8 @@ class View:
             case "enter" if self.cut is None:
                 return self.send(self.item(number), text.strip())
             case "esc" | "ctrl-c" | "enter":
-                self.selected = None if self.is_clicked or self.cut is not None \
-                    else ("open", number)
+                item = self.item(number)
+                self.selected = None if self.is_clicked or self.cut is not None or not item else self.row_of(item)
                 self.field = self.cut = None
             case "backspace" if self.at:
                 self.at -= 1
@@ -849,14 +930,17 @@ class View:
         self.field, self.message = None, ""
         # Begun with a click, it ends as one does. No row is selected then, so that no letter of what
         # he writes to Claude acts on it.
-        self.selected = None if self.is_clicked else ("open", item["id"])
+        self.selected = None if self.is_clicked else self.row_of(item)
         leave = [("leave",)] if self.is_clicked else []
-        if not text:
+        if item.get("parent"):
+            act = self.purpose(item) or "value"
+        else:
+            act = "answer" if item["kind"] == "waiting" else "note"
+        if not text and act not in ("problem", "failed"):  # which say enough without a word
             return [*self.keep(item["id"], ""), *leave]
-        is_answer = item["kind"] == "waiting"
-        if is_answer:
+        if act == "answer":
             self.opened.discard(("open", item["id"]))
-        return [("item", "answer" if is_answer else "note", item["id"], item["rev"], text), *leave]
+        return [("item", act, item["id"], item["rev"], text), *leave]
 
     # ---- keys
     def key(self, name: str) -> list[tuple]:
@@ -872,9 +956,9 @@ class View:
             case "enter" if self.selected:
                 self.entered = self.clock()
                 item = self.item(self.selected[1]) if self.selected[0] == "type" else None
-                return self.begin(item, "") if item else self.act(self.selected)
+                return self.begin(item, "") if item else [] if self.selected[0] in PLACES else self.act(self.selected)
             case ("left" | "right") if self.selected and self.selected[0] in (
-                    "open", "checked", "closed", "lane"):
+                    "open", "checked", "closed", "lane", "fold"):
                 if self.is_open(self.selected) == (name == "left"):
                     return self.act(self.selected)
             case "esc":
@@ -896,8 +980,10 @@ class View:
         of it: they are words. The same one again after one that counted is a key held down or pressed
         twice, which counts too where it changes no item. `m` and `w` go together, to find a size.
         After one that is no key here, or a paste, no letter is one, whatever the pace."""
-        kind, *rest = self.selected or ("",)
-        item = self.item(rest[0]) if kind in ("open", "type") else None
+        kind = self.selected[0] if self.selected else ""
+        row = self.selected_row()
+        item = self.shown_step(row)
+        step = item if item and item.get("parent") else None
         was, self.letter_was = self.letter_was, text
         is_again = text == was and text in "hc" or {text, was} <= {"m", "w"} \
             or text[0] == "a" and was in (" ", "x")  # on to the next item
@@ -906,9 +992,9 @@ class View:
         self.acted = self.clock()
         if self.is_talking:
             pass
-        elif text[0] == "a" and kind:
+        elif text[0] == "a" and (kind or item):
             if item and not is_word:
-                return self.begin(item, text[1:])
+                return self.begin(item, text[1:], "question" if step else "")
             self.talk()  # so that the words he goes on with are no keys here, and Enter sends none
             if not item:
                 self.say("There is nothing to write on in that row. Select an open item first.")
@@ -920,22 +1006,61 @@ class View:
             self.reveal = self.selected = ("closed",)
             self.is_from_h = True
             return self.act(("closed",))
-        elif self.has_new_words(self.selected):
+        elif self.has_new_words(self.selected) or self.has_new_words(("at", item["id"]) if item else None):
             pass
-        elif text == "u" and kind and not self.is_from_h:
-            return self.undo_last(rest[0] if kind == "at" else None)
+        elif text == "u" and (kind or item) and not self.is_from_h:
+            return self.undo_last(self.undone_by_u(kind, step))
+        elif text == "x" and row and not row.get("parent"):
+            return self.ask("remove", row["id"])
+        elif step:
+            return self.step_letter(text, step)
         elif text == "c" and item and self.copy_chip(item):
             return self.act(("copy", item["id"]))
-        elif item and (text == "x" or text == " " and item["kind"] != "note"):
-            return self.ask("remove" if text == "x" else "tick", item["id"])
+        elif text == " " and item and item["kind"] != "note":
+            return self.ask("tick", item["id"])
         return []
 
-    def begin(self, item: dict, words: str) -> list[tuple]:
+    def selected_row(self) -> dict | None:
+        """The item his letters are about. A finished or closed one has a place and no more, but for a
+        step, which has one in its guide."""
+        kind = self.selected[0] if self.selected else ""
+        item = self.item(number_of(self.selected)) if kind in ROWS else None
+        return None if kind == "at" and item and not item.get("parent") else item
+
+    def step_letter(self, text: str, step: dict) -> list[tuple]:
+        """Space is for the part he is on, or else as d, for the step. A step that asks for a value is done
+        with that, so there both open its field."""
+        kind = self.selected[0] if self.selected else ""
+        if kind == "copy" and text == "c" or kind == "part" and text == " ":
+            return self.act(self.selected)
+        if text == "c":
+            blocks = traysteps.blocks(step["body"])
+            return self.act(("copy", step["id"], 0 if blocks else None)) if blocks or "file" in step["body"] else []
+        if traysteps.is_done(step):
+            return []
+        if text == "l" and step["wrong"]:
+            return self.act(("fine", step["id"]))
+        if text != "l" and traysteps.is_paused(step, self.item(step["parent"])["steps"]):
+            return self.ask("tick", step["id"])  # the store says why not
+        if text in "pl":
+            return self.begin(step, "", "failed" if text == "p" else "problem")
+        if "ask" in step["body"]:
+            return self.begin(step, "")
+        return self.ask("tick", step["id"])
+
+    def undone_by_u(self, kind: str, step: dict | None) -> int | None:
+        """What `u` takes back where he is, or None: then it is what he did last."""
+        if step:
+            done = step if traysteps.is_done(step) else trayguide.last_done(self.item(step["parent"])["steps"])
+            return done and done["id"]
+        return self.selected[1] if kind == "at" else None
+
+    def begin(self, item: dict, words: str, act: str = "") -> list[tuple]:
         """A key opens the field, with his first words if they came along. If the item changed too
-        short a while ago for him to have read it, Enter says so first."""
+        short a while ago for him to have read it, Enter says so first. act: what the words are for."""
         number = item["id"]
         seen = next((f.revs[number] for f in self.recent() if number in f.revs), item["rev"])
-        acts = self.act(("type", number))
+        acts = self.act(("say", act, number) if act else ("type", number))
         self.rev = seen
         return [*acts, *self.typed(words)] if words else acts
 
@@ -958,7 +1083,7 @@ class View:
 
     def neighbour(self, number: int) -> tuple | None:
         """The stop after an item that is about to fold away, or else the one before."""
-        rest = [s.target for s in self.stops if s.target[-1] != number or s.target[0] == "lane"]
+        rest = [s.target for s in self.stops if number_of(s.target) != number]
         here = next((n for n, s in enumerate(self.stops) if s.target == ("open", number)), 0)
         return rest[min(here, len(rest) - 1)] if rest else None
 

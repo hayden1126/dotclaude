@@ -1180,10 +1180,10 @@ def check_act(d: sqlite3.Connection, row: sqlite3.Row, do: str, text: str | None
     if row["parent"]:
         if do == "remove":
             raise Refused("a step goes with its guide. Ask on it if it doesn't belong there")
-        if do == "tick" and "ask" in json.loads(row["body"]):
-            raise Refused("it asks for a value")
         if do in GIVES:
             check_unpaused(steps_of(d, row["parent"]), row["id"])
+        if do == "tick" and "ask" in json.loads(row["body"]):
+            raise Refused("it asks for a value")
 
 
 def check_unpaused(steps: list[dict], item: int) -> None:
@@ -1217,16 +1217,19 @@ def tick_part(d: sqlite3.Connection, scope_key: str, item: int, rev: int, text: 
 
 def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "") -> None:
     """What he has typed on an item so far, and the act it is for where that isn't the item's own, such as
-    a question about a step. It is his alone: no session is told."""
+    a question about a step. It is his alone: no session is told. Raises Refused for a key where a step
+    asks for a value, and keeps nothing then."""
+    row = d.execute("select body from item where id=?", (item,)).fetchone()
+    is_value = not act and row and "ask" in json.loads(row["body"])
+    is_secret = is_value and traysteps.SECRET.search(text)
     with transaction(d):
         drop_draft(d, item)
-        row = d.execute("select body from item where id=?", (item,)).fetchone()
-        if text and not act and row and "ask" in json.loads(row["body"]) and traysteps.SECRET.search(text):
-            return  # it will be refused as he sends it, and mustn't lie here until then
-        if text:
+        if text and not is_secret:
             d.execute("insert into draft values(?,?)", (item, text))
         if text and act:
             d.execute("insert into purpose values(?,?)", (item, act))
+    if is_secret:
+        check_secret(text)
 
 
 def drop_draft(d: sqlite3.Connection, item: int) -> None:
@@ -1278,10 +1281,12 @@ def board(d: sqlite3.Connection, at: At) -> dict:
         if at.is_lead:
             whose = (f"({whose} or item.scope like '{at.key}/%' and (text is not null or exists("
                      "select 1 from event where event.item=id and actor='Hayden')))")
-        # A guide's steps don't count beside it, except one he typed on: his words must be found.
+        # A guide's steps don't show beside it, but for one he typed on: his words must be found.
         closed = shown_items(d, f"state='closed' and {whose} and (text is not null or reason<>? and (select max(t) "
                              "from event where event.item=id)>?) order by text is null, seq desc limit ?",
                              at.scope, WITH_ITS_GUIDE, time.time() - RECENT, CLOSED_SHOWN)
+        for item in closed:
+            item["steps"] = []
         lanes = {}
         if at.is_lead:
             for item in with_steps(d, shown_items(d, "state<>'closed' and item.scope like ? and item.scope<>? "

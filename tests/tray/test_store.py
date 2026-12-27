@@ -25,7 +25,7 @@ sys.path[:0] = [SCRIPTS, os.path.join(REPO, "tests", "lanes")]
 import _fixture  # noqa: E402  (tests/lanes)
 import lanelib  # noqa: E402  (on sys.path through _fixture)
 import test_park  # noqa: E402  (by module, or its tests would be collected here too)
-import traypane  # noqa: E402
+import traylife  # noqa: E402
 import trayhooks  # noqa: E402
 import traystore  # noqa: E402
 
@@ -426,7 +426,8 @@ class Guides(Store):
                     "-----BEGIN " + "PRIVATE KEY-----", "s" + "k_live_" + "a1" * 12):
             with self.subTest(key[:6]):
                 traystore.keep_draft(self.d, a, "started")
-                traystore.keep_draft(self.d, a, key)
+                with self.assertRaisesRegex(traystore.Refused, "never go on the Tray"):
+                    traystore.keep_draft(self.d, a, key)
                 self.assertEqual(self.drawn()[a]["draft"], "")
                 self.refused("never go on the Tray", "value", a, key)
         self.assertEqual(self.d.execute("select count(*) from event where what='value'").fetchone()[0], 0)
@@ -1709,14 +1710,14 @@ class Identity(_fixture.LanesRepo):
         self.lane("new", "table")
         at = traystore.At(f"{self.key}/main", "", self.common)
         chart, table = self.lane_path("chart"), self.lane_path("table")
-        self.assertEqual(traypane.folders_of(at), {"chart": chart, "table": table})
+        self.assertEqual(traylife.folders_of(at), {"chart": chart, "table": table})
         self.assertEqual(trayhooks.other_lanes(at), ["chart", "table"])
         self.assertEqual(trayhooks.other_lanes(at._replace(scope=f"{at.key}/table")), ["lead", "chart"])
         elsewhere = os.path.join(self.tmp, "elsewhere")
         os.mkdir(elsewhere)
         with open(os.path.join(self.common, "lanes/table/lane.json"), "w") as f:
             json.dump({**self.lane_json("chart"), "id": "table", "path": elsewhere}, f)
-        self.assertEqual(traypane.folders_of(at), {"chart": chart})
+        self.assertEqual(traylife.folders_of(at), {"chart": chart})
 
     def test_who_is_off(self):
         side, plain = os.path.join(self.tmp, "side"), os.path.join(self.tmp, "plain")

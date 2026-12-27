@@ -1,9 +1,8 @@
 """The big window: the whole Tray, or one guide, in the middle of the tab. It is a tmux popup as big as the
 tab, with the dimmed tab drawn behind it (trayback.py), so that a click beside it can close it."""
 import trayguide
-import traysteps
 from traydraw import DIM, PURPLE, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix
-from trayterm import width
+from trayterm import Key, width
 from trayview import Box, View, needs_him
 
 WIDEST = 164        # columns of the whole Tray, and
@@ -23,6 +22,7 @@ class WindowView(View):
         super().__init__(settings)
         self.is_whole, self.guide = is_whole, guide
         self.areas: list[list[tuple[int, int, str]]] = []  # by row: from, to, what scrolls there
+        self.is_led = True  # he has just gone to a step, so the list has to show it
 
     def starts_open(self, target: tuple) -> bool:
         """All that needs him is unfolded, and what is finished is folded."""
@@ -32,11 +32,97 @@ class WindowView(View):
         areas = self.areas[y] if 0 <= y < len(self.areas) else ()
         return next((key for start, end, key in areas if start <= x < end), None)
 
+    def shown_guide(self) -> dict | None:
+        """The guide on top, as long as it is there to show."""
+        guide = self.item(self.guide) if self.guide else None
+        return guide if guide and guide["state"] == "open" and guide["steps"] else None
+
+    # ---- what he does
+    def on(self, event) -> list[tuple]:
+        """What the window does differently from the pane. Nothing in it gives the focus away but closing."""
+        guide, is_typing = self.shown_guide(), self.typing_on() is not None
+        match event:
+            case Key("ctrl-f"):
+                return [("shut", "ctrl-f")]
+            case Key("ctrl-c" | "esc" as name) if not is_typing:
+                return self.shut(name)
+            case Key("up" | "down" as name) if guide and not is_typing:
+                return self.to_step(guide, 1 if name == "down" else -1)
+            case Key("tab" | "back tab" as name) if guide and not is_typing:
+                return self.to_part(1 if name == "tab" else -1)
+            case Key("page up" | "page down" as name) if not is_typing:
+                return self.turn_page(1 if name == "page down" else -1)
+        return [act for act in super().on(event) if act != ("leave",)]
+
+    def act(self, target: tuple) -> list[tuple]:
+        match target:
+            case ("shut",):
+                return self.shut("click")
+            case ("window", guide):
+                self.guide, self.selected = guide, None
+                return self.seen(self.item(guide))
+            case ("small" | "width",):  # the pane's sizes
+                return []
+        return super().act(target)
+
+    def shut(self, by: str) -> list[tuple]:
+        """Closes what is on top."""
+        if self.shown_guide() and self.is_whole:
+            self.guide = self.selected = None
+            return []
+        return [("shut", by)]
+
+    def to_step(self, guide: dict, way: int) -> list[tuple]:
+        steps = guide["steps"]
+        at = min(max(0, steps.index(self.step_of(guide)) + way), len(steps) - 1)
+        self.selected, self.is_talking, self.letter_was = None, False, ""
+        return self.go_to(steps[at])
+
+    def go_to(self, step: dict) -> list[tuple]:
+        self.selected, self.is_led = None, True
+        return super().go_to(step)
+
+    def step_saved(self, do: str, step: dict) -> None:
+        super().step_saved(do, step)
+        self.is_led = True
+        if self.guide:  # there the step is what his keys act on, with nothing selected
+            self.selected = None
+
+    def to_part(self, way: int) -> list[tuple]:
+        """To the next part, command or field of the step."""
+        targets = [stop.target for stop in self.stops if stop.target[0] in ("part", "copy", "type")]
+        self.is_talking, self.letter_was = False, ""
+        if targets:
+            n = targets.index(self.selected) + way if self.selected in targets else 0 if way > 0 else -1
+            self.selected = self.reveal = targets[n % len(targets)]
+        return []
+
+    def turn_page(self, way: int) -> list[tuple]:
+        for key, (size, _) in self.heights.items():
+            if key != "list":
+                self.offsets[key] = self.offsets.get(key, 0) + way * max(1, size - 1)
+        return []
+
+    def selected_row(self) -> dict | None:
+        return self.shown_guide() or super().selected_row()
+
+    def letter(self, text: str) -> list[tuple]:
+        if text in ("m", "w") or text in ("h", "x") and self.shown_guide():
+            return []
+        return super().letter(text)
+
     # ---- the frame
     def draw(self, board: dict, picture, columns: int, lines: int) -> list[str]:
-        guide = self.item(self.guide) if self.guide else None
-        return self.guide_window(guide, picture, columns, lines) if guide \
-            else self.whole(board, picture, columns, lines)
+        return self.drawn(board, lambda: self.layer(board, picture, columns, lines))
+
+    def layer(self, board: dict, picture, columns: int, lines: int) -> list[str]:
+        if guide := self.shown_guide():
+            return self.guide_window(guide, picture, columns, lines)
+        if self.guide:
+            self.said(self.guide, "this guide was closed.")
+            self.cut_off()
+            self.guide, self.is_whole = None, True
+        return self.whole(board, picture, columns, lines)
 
     def framed(self, picture, columns: int, lines: int, size: int, title: str, colour: str, right: list[Seg],
         body: list, hints: str, top: int,
@@ -75,6 +161,11 @@ class WindowView(View):
             self.areas.append(areas if isinstance(areas, list) else [])
         return out
 
+    def news(self, columns: int) -> list:
+        """What the Tray itself has to say, as rows for the top of the window."""
+        lines = self.bands(self.board, columns)
+        return [lambda row, line=line: row.line(line, columns) for line in [*lines, *([Line([])] if lines else [])]]
+
     @staticmethod
     def width_in(columns: int, widest: int) -> int:
         return min(widest, columns - 6 if columns >= 70 else columns - 2)
@@ -105,8 +196,8 @@ class WindowView(View):
         split = min(range(1, len(boxes) + 1), key=lambda n: max(sum(tall[:n]), sum(tall[n:]))) if is_two else len(boxes)
         halves = [half for half in (boxes[:split], boxes[split:]) if half]
         self.stops, self.heights, columns_of = [], {}, []
-        top = picture.bar_rows + 1 if lines > 30 else 0
-        room = lines - top - 4
+        top, news = picture.bar_rows + 1 if lines > 30 else 0, self.news(size - 6)
+        room = max(1, lines - top - 4 - len(news))
         for key, half in zip(("left", "right"), halves):
             rows: list = []
             for box in half:
@@ -132,7 +223,7 @@ class WindowView(View):
             return row_of
         name = clean(board["lane"])
         return self.framed(picture, columns, lines, size, "Lead" if name == "lead" else name, "#DCDFE4", self.more(),
-                           [paint(n) for n in range(shown)], self.hints(size - 6), top)
+                           [*news, *(paint(n) for n in range(shown))], self.hints(size - 6), top)
 
     def hints(self, columns: int) -> str:
         text = super().hints(columns).replace("w width", "Esc close")
@@ -162,9 +253,13 @@ class WindowView(View):
         body, foot = pages[here["id"]]
         # as tall as the tallest step, so that it keeps its size from one to the next
         tall = max(len(rows), *(len(top) + 1 + len(end) for top, end in pages.values()))
-        top = picture.bar_rows + 2 if lines > 30 else 0
-        shown = min(tall, lines - top - 4)
+        top, news = picture.bar_rows + 2 if lines > 30 else 0, self.news(size - 6)
+        shown = max(len(foot) + 1, min(tall, lines - top - 4 - len(news)))
         self.stops, self.heights = [], {"step": (shown - len(foot), len(body))}
+        if self.is_led:
+            self.offsets["step"], self.is_led = 0, False
+            at = next((n for n, row in enumerate(rows) if row.target == ("step", here["id"])), 0)
+            self.offsets["list"] = max(at - shown + 2, min(self.offsets.get("list", 0), at - 2))
         if listed:
             self.heights["list"] = shown, len(rows)
         self.find_stops(Box("step", body))
@@ -188,22 +283,17 @@ class WindowView(View):
         title = f"{clean(self.author(guide))}: {clean(guide['title'])}"
         count = [] if listed else [Seg(f"{trayguide.progress(steps)} ", DIM)]
         return self.framed(picture, columns, lines, size, title, YELLOW, [*count, *self.more()],
-                           [paint(n) for n in range(shown)], self.guide_hints(here, steps, size - 6), top)
+                           [*news, *(paint(n) for n in range(shown))], self.guide_hints(here, steps, size - 6), top)
 
     def guide_hints(self, step: dict, steps: list[dict], columns: int) -> str:
         if self.field is not None:
             return "Enter sends · Esc keeps it for later"
-        is_done, is_paused = traysteps.is_done(step), traysteps.is_paused(step, steps)
-        keys = ["↑↓ step"]
-        if not is_done:
-            keys += [*([] if is_paused or step["body"].get("ask") else ["d done"]),
-                     *([] if is_paused else ["p didn't work"]), *([] if step["wrong"] else ["l looks wrong"]), "a ask"]
-        if step["body"].get("copy") and not is_paused:
-            keys.append("c copy")
-        if trayguide.last_done(steps):
-            keys.append("u undo")
+        if self.is_talking:
+            return "What you type goes nowhere · Esc close"
+        keys = ["↑↓ step", *(["space tick"] if self.selected and self.selected[0] == "part" else []),
+                *trayguide.keys(step, steps, True)]
         text = " · ".join([*keys, "Esc close"])
-        while len(text) > columns and len(keys) > 1:  # Esc has to stay
+        while width(text) > columns and len(keys) > 1:  # Esc has to stay
             keys.pop()
             text = " · ".join([*keys, "Esc close"])
         return text
