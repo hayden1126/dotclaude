@@ -783,7 +783,8 @@ def taken_off(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
 def in_a_list(d: sqlite3.Connection, where: str, *args) -> list[dict]:
     """Items as a session lists them. A guide says how far he is, and of its steps come only those he did
     something on or the session waits for. for_him: whether it is one more thing for him to do. A step is
-    that only where the session stops for it and he can do it now: its guide says the rest."""
+    that only where the session stops for it and hasn't something to do there first: its guide says the
+    rest."""
     rows = d.execute("select id, item.scope, parent, kind, title, state, rev, answer, words, need as waits "
                      f"from item join follow on item=id and follow.scope=item.scope where {where}",
                      args).fetchall()
@@ -800,10 +801,10 @@ def in_a_list(d: sqlite3.Connection, where: str, *args) -> list[dict]:
             is_unanswered = step["wrong"] or step["asked"]
             if row["state"] == "open" and not (said or row["waits"] or is_unanswered):
                 continue
-            is_paused = traysteps.is_paused(step, steps)
-            is_for_him = item["waits"] and row["state"] == "open" and not is_paused
+            is_checked = traysteps.is_checked(step, steps)
+            is_for_him = item["waits"] and row["state"] == "open" and not is_checked
             item |= {"guide": row["parent"], "step": traysteps.number(step, steps), "for_him": is_for_him,
-                     "unanswered": is_unanswered, "paused": is_paused}
+                     "unanswered": is_unanswered, "checked": is_checked}
         out.append(item)
     return out
 
@@ -976,7 +977,7 @@ def check_unheard(d: sqlite3.Connection, at: At, guide: int) -> None:
 def check_filled(d: sqlite3.Connection, row: sqlite3.Row, fills: str | None) -> None:
     """A step's value goes into commands of the others. Without that step, they would hold a <name>, which
     a shell takes for a file. fills: what the step will fill from now on."""
-    was = json.loads(row["body"]).get("fills")
+    was = json.loads(row["body"]).get("fills") if row["state"] != "closed" else None  # closed: it fills nothing
     for step in steps_of(d, row["parent"]) if was and was != fills else ():
         if step["id"] != row["id"] and any(was in block for block in traysteps.blocks(step["body"])):
             raise Refused(f"T{step['id']} has {was} in a command, which this step fills: edit that one first")
@@ -1017,7 +1018,15 @@ def withdraw(d: sqlite3.Connection, at: At, request: dict) -> dict:
               (reason, row["id"]))
     add_event(d, row, at.scope, "closed", reason)
     acted_on(d, row)
-    return {"id": row["id"], "closed": reason}
+    return {"id": row["id"], "closed": reason, **(ended(d, row["parent"]) if row["parent"] else {})}
+
+
+def ended(d: sqlite3.Connection, guide: int) -> dict:
+    """A note for the session that took the last open step off a guide: no act of his will tell it."""
+    if not guide_finished(d, guide):
+        return {}
+    how = f"Every step of T{guide} is done now" if steps_of(d, guide) else f"T{guide} has no steps left"
+    return {"note": f"{how}, so nothing there waits on him. Deal with what he did, then withdraw T{guide}."}
 
 
 def edit(d: sqlite3.Connection, at: At, request: dict) -> dict:
@@ -1040,14 +1049,14 @@ def edit(d: sqlite3.Connection, at: At, request: dict) -> dict:
     if guide:
         check_filled(d, row, body.get("fills"))
         keep_parts(d, row, old[1].get("parts", []), body.get("parts", []), again)
-        if row["answer"]:  # so that he can send it again, or change it
-            d.execute("insert or ignore into draft values(?,?)", (row["id"], row["answer"]))
     d.execute("update item set title=?, body=?, words=words+1, rev=rev+1, state='open', "
               "answer=null, reason=null where id=?", (name, json.dumps(body), row["id"]))
     if new != old:
         add_event(d, row, at.scope, "edited", json.dumps(old[1]) if guide else None)
     if again:
         add_event(d, row, at.scope, "again", again)
+    if guide and row["state"] == "answered":  # so that he can send it again, or change it
+        offer_value(d, row["id"])
     if guide:
         step_changed(d, guide)
     elif row["kind"] == "guide" and row["state"] == "closed":
@@ -1172,13 +1181,13 @@ def hayden(d: sqlite3.Connection, scope_key: str, act: dict) -> dict:
         d.execute("update item set opened=words where id=?", (row["parent"],))
         if text is not None:  # he has sent what he was typing
             drop_draft(d, row["id"])
-        elif do == "untick" and row["answer"]:  # his to change, as words he hasn't sent
-            d.execute("insert or ignore into draft values(?,?)", (row["id"], row["answer"]))
         if row["kind"] == "guide" and do == "remove":
             close_steps(d, row["id"], GUIDE)
         elif row["kind"] == "guide" and do == "untick":
             open_steps(d, row["id"], GUIDE)
         add_event(d, row, "Hayden", do, text)
+        if state == "open" and (do == "untick" or text is not None):
+            offer_value(d, row["id"])
         if row["parent"] and row["state"] == "closed" and flaw_of(d, row["parent"]):
             raise Refused("the session has changed its guide since, and it fits there no more")
     return {"ok": 1}
@@ -1201,7 +1210,8 @@ def check_act(d: sqlite3.Connection, row: sqlite3.Row, do: str, text: str | None
     if do == "value":
         if not text:
             raise Refused("there is no value yet")
-        check_secret(text)
+    if do in ("value", "answer"):
+        check_secret(text or "")
     if row["parent"]:
         if do == "remove":
             raise Refused("a step goes with its guide. Ask on it if it doesn't belong there")
@@ -1242,10 +1252,10 @@ def tick_part(d: sqlite3.Connection, scope_key: str, item: int, rev: int, text: 
 
 def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "") -> None:
     """What he has typed on an item so far, and the act it is for where that isn't the item's own, such as
-    a question about a step. It is his alone: no session is told. Raises Refused for a key where a step
+    a question about a step. It is his alone: no session is told. Raises Refused for a key where an item
     asks for a value, and keeps nothing then."""
-    row = d.execute("select body from item where id=?", (item,)).fetchone()
-    is_value = not act and row and "ask" in json.loads(row["body"])
+    row = d.execute("select kind, body from item where id=?", (item,)).fetchone()
+    is_value = not act and row and (row["kind"] == "waiting" or "ask" in json.loads(row["body"]))
     is_secret = is_value and traysteps.SECRET.search(text)
     with transaction(d):
         drop_draft(d, item)
@@ -1255,6 +1265,14 @@ def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "") -> No
             d.execute("insert into purpose values(?,?)", (item, act))
     if is_secret:
         check_secret(text)
+
+
+def offer_value(d: sqlite3.Connection, item: int) -> None:
+    """Puts an answer or value that no longer stands back where he typed it, as words he hasn't sent. What he
+    is writing there now goes first, such as a question: then it comes back once he has sent that."""
+    d.execute("insert or ignore into draft select item, data from event where item=? and what in ('answer','value') "
+              "and actor='Hayden' and not exists(select 1 from event later where later.item=event.item "
+              "and later.what='tick' and later.seq>event.seq) order by seq desc limit 1", (item,))
 
 
 def drop_draft(d: sqlite3.Connection, item: int) -> None:
@@ -1390,8 +1408,9 @@ def give_to_lead(d: sqlite3.Connection, key: str, lane_id: str) -> int:
             add_event(d, row, lane, "handed over", row["state"] + answer + how_far)
         d.execute("update item set scope=? where scope=?", (lead, lane))
         d.execute("update follow set scope=?, told=min(told,done) where scope=?", (lead, lane))
-        d.executemany("update follow set told=min(told, (select coalesce(max(seq),0) from event where "
-                      f"item=follow.item and what in {traysteps.ANSWERS})) where item=?", [(i,) for i in waiting])
+        d.executemany("update follow set told=min(told,answered), done=min(done,answered) from (select item as i, "
+                      f"max(iif(what in {traysteps.ANSWERS}, seq, 0)) as answered from event where item=?) "
+                      "where item=i", [(item,) for item in waiting])
         d.execute("delete from reader where scope=?", (lane,))
         d.execute("delete from pane where scope=?", (lane,))
     return len(moved)

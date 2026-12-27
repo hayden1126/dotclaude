@@ -127,6 +127,13 @@ def is_paused(step: dict, steps: list[dict]) -> bool:
     return step["wrong"] or held_by(step, steps) is not None
 
 
+def is_checked(step: dict, steps: list[dict]) -> bool:
+    """Whether the session has to do something before he can go on with it: he called it wrong, or one it
+    builds on. One that waits on a step to be done again waits on him."""
+    held = held_by(step, steps)
+    return step["wrong"] or held is not None and held["wrong"]
+
+
 def current(steps: list[dict]) -> dict | None:
     """The one to do now: what has to be done again first, then the next he can do. None: all are done."""
     left = [s for s in steps if not is_done(s)]

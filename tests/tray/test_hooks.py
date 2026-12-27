@@ -49,6 +49,9 @@ class Replies(test_store.Store):
         self.assertJudged(f"Waiting on you: T{b}", yours=[b])  # paused by the other
         self.op("reply", id=a, rev=self.rev(a), text="It moved.")
         self.assertJudged(f"Waiting on you: T{guide}, T{a}")
+        self.him("tick", a)
+        self.op("edit", id=a, rev=self.rev(a), again="It was reset.")
+        self.assertJudged(f"Waiting on you: T{b}")  # his to do, after the other
         for step in (a, b, c):
             self.him("tick", step)
         self.confirm()

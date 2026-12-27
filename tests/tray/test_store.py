@@ -585,6 +585,44 @@ class Guides(Store):
         self.assertIn('it\'s wrong: "bad"', got["text"])
         self.assertIn('asks: "why?"', got["text"])
         self.assertNotIn("and this?", got["text"])
+        self.confirm("main")  # the lead's session heard it and died
+        traystore.leave(self.d, f"{ONE}/main", f"{ONE} main")
+        got = self.pending("main", session="the next")
+        self.assertEqual(got["how"], "wake")
+        self.assertIn('asks: "why?"', got["text"])
+
+    def test_a_value_he_takes_back_outlives_a_question_he_was_writing(self):
+        guide, (a,) = self.guide({"ask": "?"})
+        draft = lambda: self.d.execute("select text from draft where item=?", (a,)).fetchone()[0]
+        for undo in (lambda: self.him("untick", a), lambda: self.op("edit", id=a, rev=self.rev(a), body={"ask": "??"})):
+            self.him("value", a, "dom_1")
+            traystore.keep_draft(self.d, a, "is this", "question")
+            undo()
+            self.assertEqual(draft(), "is this")
+            self.him("question", a, "is this right?")
+            self.assertEqual(draft(), "dom_1")
+
+    def test_a_key_is_no_answer_on_a_loose_item_either(self):
+        item, key = self.file("The project's id", kind="waiting"), "gh" + "p_" + "A1" * 18
+        for keep in (lambda: traystore.keep_draft(self.d, item, key), lambda: self.him("answer", item, key)):
+            with self.assertRaisesRegex(traystore.Refused, "looks like a key"):
+                keep()
+        self.assertNotIn(key, "\n".join(self.d.iterdump()))
+
+    def test_a_session_hears_that_it_withdrew_the_last_open_step(self):
+        guide, (a, b, c) = self.guide("A", "B", "C")
+        self.him("tick", a)
+        self.assertNotIn("note", self.op("withdraw", id=b, rev=1, reason="replaced"))
+        self.assertIn(f"Every step of T{guide} is done", self.op("withdraw", id=c, rev=1, reason="replaced")["note"])
+        guide, (a,) = self.guide("A")
+        self.assertIn(f"T{guide} has no steps left", self.op("withdraw", id=a, rev=1, reason="replaced")["note"])
+
+    def test_a_withdrawn_step_comes_back_with_other_details(self):
+        guide, (a, c) = self.guide({"ask": "?", "fills": "<d>"}, "C")
+        self.op("withdraw", id=a, rev=1, reason="replaced")
+        self.op("add", kind="step", title="B", parent=guide, body={"ask": "?", "fills": "<d>"})
+        self.op("edit", id=c, rev=1, body={"copy": "ping <d>"})
+        self.assertEqual(self.op("edit", id=a, rev=self.rev(a), body={"text": "x"})["id"], a)
 
     def test_looking_for_news_costs_nothing_for_what_a_lane_closed(self):
         def queries():
@@ -606,6 +644,9 @@ class Guides(Store):
         self.him("problem", a, "x")
         self.assertEqual((step()["id"], step()["for_him"]), (b, False))  # paused: the session's turn
         self.him("fine", a)
+        self.him("tick", a)
+        self.op("edit", id=a, rev=self.rev(a), again="reset")
+        self.assertEqual((step()["id"], step()["for_him"]), (b, True))  # his turn: a first, then b
         self.him("tick", a)
         self.him("tick", b)
         self.assertEqual((step()["id"], step()["for_him"]), (b, False))
