@@ -436,13 +436,16 @@ class Terminal:
         wait(lambda: (text in self.screen()) == is_there, seconds,
              f"{text!r} {'on' if is_there else 'gone from'} his terminal", self.screen)
 
+    def click(self, text: str):
+        """The first place from the left with this text."""
+        time.sleep(0.6)
+        x, y = min((row.index(text) + 1, y) for y, row in enumerate(self.screen().splitlines()) if text in row)
+        self.tmux("send-keys", "-t", "o", "-l", f"\x1b[<0;{x + 1};{y + 1}M\x1b[<0;{x + 1};{y + 1}m")
+
     def open_guide(self):
         """From the whole Tray in the window, by the button in the guide's row."""
-        time.sleep(0.6)
-        icon = "\U000f0616"
-        x, y = min((row.index(icon), y) for y, row in enumerate(self.screen().splitlines()) if icon in row)
-        self.tmux("send-keys", "-t", "o", "-l", f"\x1b[<0;{x + 1};{y + 1}M\x1b[<0;{x + 1};{y + 1}m")
-        self.shows(" done  ")
+        self.click(" window ")
+        self.shows(" done  ━")  # over the list of its steps
 
 
 # ---- one session, and what Hayden does ------------------------------------------------------------

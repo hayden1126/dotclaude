@@ -791,6 +791,40 @@ def guide_to_its_end(world, check):
 
 
 @case
+def letters_after_a_click(world, check):
+    """In the whole Tray a click selects nothing, and the letters are for the step he sees all the same."""
+    s = world.session()
+    s.file(kind="guide", title="GUIDE", steps=GUIDE)
+    s.start().reads().play("hello")
+    s.shows("open")
+    he = world.terminal(s)
+    he.shows("GUIDE")
+    he.press("C-f")
+    he.shows("d done")
+    he.click(" done ")
+    s.wait(lambda: s.state(2) == "ticked", 5, "the tick of his click")
+    he.press("d")
+    s.wait(lambda: s.state(3) == "ticked", 5, "the tick of d")
+    check("d ticks the step that shows", s.state(4) == "open")
+    for key, asks in (("p", "Paste what you saw"), ("l", "What looks wrong?"), ("a", "Your question goes")):
+        he.press(key)
+        he.shows(asks)
+        he.press("Escape")
+        he.shows(asks, False)
+        check(f"{key} opens its field, and Esc closes it", s.state(4) == "open")
+    he.press("u")
+    s.wait(lambda: s.state(3) == "open", 5, "the undo")
+    check("u takes back the last tick, not the one before", s.state(2) == "ticked")
+    he.press("I", "d")
+    he.shows("goes nowhere")
+    check("a letter in a word ticks nothing", s.state(3) == "open")
+    time.sleep(1.2)
+    he.press("d")
+    s.wait(lambda: s.state(3) == "ticked", 5, "the tick a second later")
+    check("a second later letters work again", True)
+
+
+@case
 def ctrl_c_in_the_window(world, check):
     """Three quick Ctrl-C quit Claude. In the window they never reach it, nor does any key that comes too early
     or too late for the window."""
