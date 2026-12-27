@@ -19,8 +19,8 @@ upgraded three times in three days (2.1.284 to 2.1.286), so the checks split by 
 it fails open (it always exits 0; an error goes to delegation-ledger.err). Anything that would
 leave the checks unable to run (an unreadable version, a malformed due.toml, a crashing audit)
 becomes a nudge itself, so the checks can't go quiet. It runs on every SessionStart source, does
-nothing on a clear or a compact, and nudges about a source SESSION_START_SOURCES lacks from the
-first session that starts with one until it is listed.
+nothing on a clear or a compact, and nudges about each source SESSION_START_SOURCES lacks from
+the first session that starts with it until it is listed.
 `due --hook` also names, to Hayden, every unresolved watch whose waiter's exit reaches nobody
 (dc.watch_orphaned): the guard marked its waiter unheard, its Claude process has ended, or with
 no process recorded its session has, or with neither its waiter died. It names one even when a
@@ -32,7 +32,7 @@ process's guard says to the model at its next stop.
 State lives in $XDG_STATE_HOME/dotclaude: canary.json (quick, full, green_full), audit.json
 (the last audit's WARN lines, whether a session start has shown them, and when the last
 `audit --monthly` ran), due.json (when the
-background job last started, and the last SessionStart source that isn't listed), checks.lock
+background job last started, and the SessionStart sources met that weren't listed), checks.lock
 (one background job at a time), state.lock.
 """
 import contextlib
@@ -230,8 +230,8 @@ def cc_binary():
 def check_inventory():
     """The command inventory's tests (test_settings.Inventory) against the installed claude, tmux
     and git: a flag or subcommand new in `claude --help`, which could loosen the sandbox unasked,
-    fails them. No other test in tests/delegation or tests/setup was found to run the installed
-    claude, so an upgrade can't change what the rest of them say; lane trials run those."""
+    fails them. The rest of tests/delegation and tests/setup were not found to depend on the
+    installed claude, so an upgrade doesn't change what they say; lane trials run those."""
     tests = os.path.join(REPO, "tests", "delegation")
     if not os.path.isdir(tests):
         return False, f"no tests at {tests}: the skill isn't linked from a dotclaude checkout"
@@ -559,9 +559,9 @@ def evaluate(version, canary_st, audit_st, due_st, items, now=None, today=None,
         nudges.append(orphans_nudge(list(orphans), unreadable))
     if unheard:
         nudges.append(unheard_nudge(list(unheard)))
-    new_source = due_st.get("new_source")
-    if new_source and new_source not in SESSION_START_SOURCES:
-        nudges.append(f"Claude Code started a session with source {new_source!r}, which "
+    new = [repr(s) for s in _l(due_st.get("new_sources")) if s not in SESSION_START_SOURCES]
+    if new:
+        nudges.append(f"Claude Code started a session with source {', '.join(new)}, which "
                       "SESSION_START_SOURCES (delegation_checks.py) lacks, so every SessionStart "
                       "hook whose matcher lists sources skipped it. Add it there, and "
                       "tests/delegation/test_settings.py names each hook to decide.")
@@ -643,6 +643,14 @@ def mark_shown(displayed):
     modify_state("audit.json", fn)
 
 
+def record_source(d, source):
+    """Add source to due.json's new_sources; False (modify_state writes nothing) if it's there."""
+    seen = _l(d.get("new_sources"))
+    if source in seen:
+        return False
+    d["new_sources"] = seen + [source]
+
+
 def hook_main(stdin_text="", out=print):
     """The SessionStart body. Fails open: it always returns 0, and an error is logged. A
     watch file that can't be read is counted in the watch nudge; any other error reading the
@@ -654,9 +662,9 @@ def hook_main(stdin_text="", out=print):
     session, source = payload.get("session_id"), payload.get("source")
     if source in ("clear", "compact"):
         return 0
-    if isinstance(source, str) and source not in SESSION_START_SOURCES:
+    if source and isinstance(source, str) and source not in SESSION_START_SOURCES:
         try:  # recorded, so an attended session names it even if only headless ones meet it
-            update_state("due.json", new_source=source[:40])
+            modify_state("due.json", lambda d: record_source(d, source))
         except Exception:  # noqa: BLE001
             log_error()
     try:

@@ -630,6 +630,24 @@ class Hook(StateTest):
         with mock.patch.object(checks, "SESSION_START_SOURCES", listed):
             self.assertIsNone(self.start(source="startup"))
 
+    def test_two_new_sources_are_each_named_until_listed(self):
+        self.settled()
+        long = "x" * 60
+        for source in ("teleport", long, "teleport"):
+            self.start(source=source)
+        self.assertEqual(self.state("due.json")["new_sources"], ["teleport", long])
+        listed = checks.SESSION_START_SOURCES + (long,)
+        with mock.patch.object(checks, "SESSION_START_SOURCES", listed):
+            message = self.start(source="startup")
+            self.assertIn("source 'teleport',", message)
+            self.assertNotIn(long, message)
+
+    def test_new_sources_of_the_wrong_shape_name_nothing_and_are_replaced(self):
+        self.settled()
+        checks.update_state("due.json", new_sources="x")
+        self.assertIsNone(self.start(source="startup"))
+        self.assertIn("source 'teleport'", self.start(source="teleport"))
+
     def test_a_source_only_a_headless_session_met_is_named_in_the_next_attended_one(self):
         self.settled()
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ATTENDED": "0"}):
@@ -638,7 +656,8 @@ class Hook(StateTest):
 
     def test_a_source_that_is_no_string_or_is_missing_names_nothing(self):
         self.settled()
-        for payload in ({}, {"source": 5}, {"source": ["fork"]}, {"source": None}):
+        for payload in ({}, {"source": 5}, {"source": ["fork"]}, {"source": None},
+                        {"source": ""}):
             with self.subTest(payload=payload):
                 self.assertIsNone(self.start(**payload))
 
@@ -1019,7 +1038,14 @@ class Background(StateTest):
 
 
 class CLI(StateTest):
-    """Through the real delegation-ledger, as the hook shim runs it."""
+    """Through the real delegation-ledger, as the hook shim runs it, beside a fake claude."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.tmp.name, "claude"), "w") as f:
+            f.write("#!/bin/sh\necho '2.1.300 (Claude Code)'\n")
+        os.chmod(f.name, 0o755)
+        os.environ["PATH"] = self.tmp.name + os.pathsep + os.environ["PATH"]
 
     def ledger(self, *args, stdin=""):
         return subprocess.run([sys.executable, LEDGER, *args], input=stdin, text=True,

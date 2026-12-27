@@ -1097,7 +1097,9 @@ in about 50 ms, and fails open:
 - It reads `canary.json`, `audit.json`, `due.toml` and the ledger's first row.
 - It starts the cheap checks as a detached job, so the session doesn't wait for them.
 - It prints a line only when something needs Hayden: a failed check, a due full run, unseen audit
-  warnings, a due monthly audit, or a dated item.
+  warnings, a due monthly audit, a dated item, a source that isn't listed, or a watch nobody hears.
+- A failed quick canary is named until the next version, or until `delegation-ledger canary --quick`
+  passes outside the sandbox. Run it after installing a fix.
 - The line goes out as `systemMessage`, which Claude Code shows to the user and the model never
   sees, so an upkeep note doesn't steer an unrelated session.
 - A headless `claude -p` session (`CLAUDE_CODE_SESSION_ATTENDED=0`) still starts the cheap checks,
@@ -1127,8 +1129,8 @@ about 5 minutes. A slow run can pass the Bash tool's 10-minute foreground limit,
 it in the background.
 
 **Why the canary doesn't run the unit suites.** It ran all of `tests/delegation` and `tests/setup`
-until 2026-12-27. Of those tests, only the inventory's was found to run the installed `claude`; the
-rest test dotclaude's own code, which an upgrade doesn't change and which lane trials run. As
+until 2026-12-27. Of those tests, only the inventory's were found to depend on the installed
+`claude`; the rest test dotclaude's own code, which an upgrade doesn't change and which lane trials run. As
 `tests/setup` grew past the canary's 600 s limit, it timed out on about 20 versions, and that hid
 what the other checks found. A check that reads the installed `claude` belongs in
 `test_settings.Inventory`. The canary is red when that class's installed-claude test is skipped,

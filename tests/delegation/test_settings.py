@@ -1377,12 +1377,46 @@ def excluded_by(command):
     return [p for p in S["sandbox"]["excludedCommands"] if glob_match(p, command)]
 
 
-FLAG_LINE = r"^  (?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?"  # an option in claude's --help
+# An option in claude's --help: its names, then a value, its text or the line's end.
+OPTION = re.compile(r"  (?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?(?: [<\[]|  |$)")
+
+
+def help_options(text):
+    """(short, long, second long) of each option under "Options:" in a --help text, "" for none.
+    A layout it can't read raises, so a new flag there can't pass unseen."""
+    if "Options:" not in text:
+        return []  # `claude attach` takes none
+    (section,) = re.findall(r"^Options:\n((?:[ \t].*\n|\n)*)", text + "\n", re.M)
+    lines = re.findall(r"^ {1,8}-.*", section, re.M)
+    found = [OPTION.match(line) for line in lines]
+    unread = [line for line, m in zip(lines, found) if not m]
+    if unread or not found:
+        raise AssertionError(f"can't read the options: {unread or section[:200]}")
+    return [m.groups("") for m in found]
 
 
 def help_text(*argv):
     p = subprocess.run(["claude", *argv, "--help"], capture_output=True, text=True, timeout=30)
     return p.stdout
+
+
+class HelpOptions(unittest.TestCase):
+    def test_each_spelling_is_read(self):
+        text = ("Usage: claude x\n\nOptions:\n  -d, --debug [filter]  Debug\n"
+                "  --allowedTools, --allowed-tools <tools...>  Tools\n      -- wrapped text\n"
+                "  --long-one\n                         Its text\n\n  -h, --help  Help\n\n"
+                "Examples:\n  claude x \\\n    --debug\n")
+        self.assertEqual(help_options(text.replace("      -- wrapped", " " * 24 + "-- wrapped")),
+                         [("-d", "--debug", ""), ("", "--allowedTools", "--allowed-tools"),
+                          ("", "--long-one", ""), ("-h", "--help", "")])
+        self.assertEqual(help_options("Usage: claude attach <id>\n\n  Open it.\n"), [])
+
+    def test_a_layout_it_cant_read_raises(self):
+        for line in ("  --debug, -x  text", "  --model|--zap <v>", "  --a, --b, --c  text",
+                     "  --[no-]foo  text", "    --indented  text", "  -xy, --foo  text",
+                     "                    --far  text", "--flush  text", ""):
+            with self.subTest(line=line), self.assertRaises(AssertionError):
+                help_options(f"Usage: claude x\n\nOptions:\n{line}\n")
 
 
 class Inventory(unittest.TestCase):
@@ -1542,14 +1576,11 @@ class Inventory(unittest.TestCase):
         for argv in leaves:
             text = help_text(*argv)
             self.assertIn("Usage: claude", text, argv)
-            # A layout the pattern below can't read must fail, not pass with no flag seen.
-            for line in re.findall(r"^ {1,8}-\S.*", text, re.M):
-                self.assertRegex(line, FLAG_LINE, f"can't read an option of {argv}")
             if argv:
                 self.assertNotIn("\nCommands:\n", text, f"classify the commands under {argv}")
             else:
                 self.assertIn("\n  --settings ", text)
-            for short, *longs in re.findall(FLAG_LINE, text, re.M):
+            for short, *longs in help_options(text):
                 for flag in filter(None, longs):
                     self.assertIn(flag, known, f"classify claude {' '.join(argv)} {flag}")
                 if short:
