@@ -37,6 +37,12 @@ ct = load()
 PID, TID = 10, 20
 
 
+# The waits poll for stop signals with chrome-bg's signal.sigtimedwait, which macOS's Python lacks;
+# only `ab` waits, and it drives Windows Chrome from WSL2.
+WSL_ONLY = unittest.skipIf(_host.DARWIN, "chrome-time ab is WSL2 only; macOS's Python has no "
+                                         "signal.sigtimedwait, which its waits use")
+
+
 # ---- a synthetic trace ----------------------------------------------------------------------
 
 def task(ts, dur, pid=PID, tid=TID):
@@ -805,6 +811,7 @@ class Driving(unittest.TestCase):
                                  "Emulation.setCPUThrottlingRate:6"])
         self.assertIn("Tracing.end", cdp.names())
 
+    @WSL_ONLY
     def test_load_waits_for_the_new_document(self):
         cdp = FakeCDP([])
         orig, waits = cdp.send, []
@@ -827,6 +834,7 @@ class Driving(unittest.TestCase):
         self.tab(cdp).load("http://localhost:5404/x")
         self.assertEqual(len(waits), 3)
 
+    @WSL_ONLY
     def test_wait_for_outlasts_a_lost_context(self):
         cdp = FakeCDP([])
         orig, seen = cdp.send, []

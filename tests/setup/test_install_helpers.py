@@ -1,9 +1,11 @@
 """setup.sh's two merge helpers (the settings overlay, the git excludes block) and its wiring,
 install-state.py's calls and source globs among it (stdlib only). test_install_state.py tests
 install-state.py itself."""
+import contextlib
 import glob
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -14,6 +16,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MERGE = os.path.join(REPO, "merge-settings.py")
@@ -116,10 +119,43 @@ class MergeCli(unittest.TestCase):
         self.assertIn("does not parse", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def merged_on(self, platform, *args):
+        """main()'s stdout and stderr with sys.platform set to platform."""
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(merge_settings.sys, "platform", platform), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(merge_settings.main([MERGE, *args]), 0)
+        return out.getvalue(), err.getvalue()
+
     def test_the_real_baseline_passes_through(self):
         with open(os.path.join(REPO, "settings.json")) as f:
             want = f.read()
-        self.assertEqual(run(MERGE, os.path.join(REPO, "settings.json")).stdout, want)
+        self.assertEqual(self.merged_on("linux", os.path.join(REPO, "settings.json")), (want, ""))
+
+    def test_macos_asks_where_a_deny_would_bind_sandboxed_git(self):
+        with open(os.path.join(REPO, "settings.json")) as f:
+            want = json.load(f)
+        rules, permissions = merge_settings.ASK_ON_MACOS, want["permissions"]
+        self.assertLessEqual(set(rules), set(permissions["deny"]))
+        permissions["deny"] = [r for r in permissions["deny"] if r not in rules]
+        permissions["ask"] += rules
+        out, err = self.merged_on("darwin", os.path.join(REPO, "settings.json"))
+        self.assertEqual(json.loads(out), want)
+        self.assertIn("become ask rules", err)
+
+    def test_macos_keeps_such_a_deny_the_overlay_names(self):
+        rule = merge_settings.ASK_ON_MACOS[0]
+        out, _ = self.merged_on("darwin", os.path.join(REPO, "settings.json"),
+                                self.overlay(json.dumps({"permissions": {"deny": [rule]}})))
+        self.assertEqual(json.loads(out)["permissions"]["deny"].count(rule), 1)
+
+    def test_every_edit_deny_rule_on_any_directory_is_an_ask_on_macos(self):
+        # A new one binds sandboxed git on a Mac as these did: measure it there, then list it. A
+        # rule on one absolute path (`//<path>`) isn't one of these.
+        with open(os.path.join(REPO, "settings.json")) as f:
+            deny = json.load(f)["permissions"]["deny"]
+        self.assertEqual({r for r in deny if r.startswith("Edit(//**")},
+                         set(merge_settings.ASK_ON_MACOS))
 
     def live(self, obj_or_text):
         path = os.path.join(self.dir.name, "live.json")
@@ -1661,8 +1697,12 @@ class TamperRefusal(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = os.path.realpath(tmp.name)
         self.repo = os.path.join(self.tmp, "repo")
+        # the host's own git before /usr/bin, whose git on a Mac is a stub that warns on stderr in
+        # the sandbox
         self.env = {"HOME": self.tmp, "GIT_CONFIG_NOSYSTEM": "1",
-                    "PATH": os.path.dirname(sys.executable) + ":/usr/bin:/bin"}
+                    "PATH": os.pathsep.join([os.path.dirname(sys.executable),
+                                             os.path.dirname(shutil.which("git")),
+                                             "/usr/bin", "/bin"])}
         subprocess.run(["git", "init", "-q", self.repo], env=self.env, check=True)
         scripts = os.path.join(self.repo, "skills", "lanes", "scripts")
         os.makedirs(scripts)

@@ -7,6 +7,7 @@ macOS calls themselves unproved: they need a real Mac."""
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -69,8 +70,12 @@ class MacPaste(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         for name in ("home", "scratch", "stubs", "pc/.local/bin", "docs"):
             os.makedirs(self.path(name))
-        os.symlink(os.path.join(REPO, "tmux", "paste-inbox"),
-                   self.path("pc/.local/bin/paste-inbox"))
+        # the PC's python3 is a new one; a Mac's own /usr/bin/python3 is too old for paste-inbox
+        with open(self.path("pc/.local/bin/paste-inbox"), "w") as f:
+            f.write("#!/bin/sh\nexec %s -I %s \"$@\"\n" % (
+                shlex.quote(sys.executable),
+                shlex.quote(os.path.join(REPO, "tmux", "paste-inbox"))))
+        os.chmod(self.path("pc/.local/bin/paste-inbox"), 0o755)
         for name, text in (("osascript", STUB_OSASCRIPT), ("ssh", STUB_SSH),
                            ("launchctl", STUB_LAUNCHCTL)):
             with open(self.path("stubs", name), "w") as f:
@@ -331,6 +336,16 @@ class Install(MacPaste):
                 self.assertIn("pc-paste/pc-paste-key", ours["Text"])
                 self.assertEqual(profile["Keyboard Map"], keep)
                 self.assertRegex(p.stderr, "default profile.*Ctrl\\+V")
+
+    def test_the_fonts_are_left_to_the_default_profile(self):
+        # iTerm2 fills a missing key from the default profile, and a copy would win over a later
+        # change there.
+        fonts = {"Special Font Config": '{"version":2,"entries":[]}', "Use Non-ASCII Font": True,
+                 "Normal Font": "Monaco 12"}
+        _, profile = self.installed(HOST, defaults={"Default Bookmark Guid": "D",
+                                                    "New Bookmarks": [{"Guid": "D", **fonts}]})
+        self.assertEqual(set(profile), {"Name", "Guid", "Shortcut", "Custom Command",
+                                        "Initial Text", "Keyboard Map"})
 
     def test_a_ctrl_v_in_the_keys_for_all_profiles_is_named(self):
         p, _ = self.installed(HOST, defaults={**self.DEFAULTS, "GlobalKeyMap": {

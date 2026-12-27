@@ -257,10 +257,13 @@ and tool dotfiles, whatever `denyRead` hides, and the parts of `~/.claude` that 
 instructions. It denies two kinds of file by name as well: a `.claude/settings.json` or
 `settings.local.json` in any project, and the session transcripts (`.jsonl`) under
 `~/.claude/projects`. To change a project's settings, take the text the session gives you and paste it
-in, or run it as a `!` line, which permission rules don't bind. `tests/delegation/test_settings.py`
-pins the list. The rest of `~/.claude/projects` (memory files), `plans` and `jobs` stay writable, and
-so does `~/.cache/claude-sandbox`. A deny also binds the permission check on Bash paths, which has
-two costs. A session's `rm`, `mv` or `sed -i` on those paths is refused, so you run it. And a skill or
+in, or run it as a `!` line, which permission rules don't bind. On a Mac `merge-settings.py` turns
+the two settings rules into ask rules, so there an Edit or Write to those files prompts, in auto
+mode too: macOS's sandbox would hold git to a deny as well, and a sandboxed clone, merge or
+`worktree add` fails in a repo that tracks the file. `tests/delegation/test_settings.py` pins the
+list. The rest of `~/.claude/projects` (memory files), `plans` and `jobs` stay writable, and so does
+`~/.cache/claude-sandbox`. A deny also binds the permission check on Bash paths, which has two
+costs. A session's `rm`, `mv` or `sed -i` on those paths is refused, so you run it. And a skill or
 agent can't be written straight into `~/.claude/skills` or `agents`: put it in this repo and let
 `setup.sh` link it. Editing `settings.machine.json` from a session prompts each time, since
 `setup.sh` merges it into the live settings.
@@ -805,7 +808,9 @@ need nothing extra.
   which macOS must allow once: the installer sends a test one. The first file from Desktop, Documents
   or Downloads can make macOS ask whether iTerm2 may read that folder. When the connection drops,
   the tab is a shell on the Mac whose Ctrl+V still uploads. The profile copies your default
-  profile's keys, so rerun the installer after changing them, or to change the command. The scripts
+  profile's keys, so rerun the installer after changing them, or to change the command. Everything else,
+  fonts included, iTerm2 takes from the default profile when it loads this one, so after changing
+  that (an icon font, say), restart iTerm2 or rerun the installer. The scripts
   and the Host live in `~/.local/share/pc-paste`, and `--uninstall` removes them and the profile.
 - **Ctrl+Z is off in Claude panes** (`tmux/claude.conf`). Claude Code reads keys in raw mode, so
   Ctrl+Z reaches it as a key and it suspends itself: a stray press leaves a stopped session that
