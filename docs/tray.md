@@ -204,7 +204,8 @@ It is a tmux popup as big as the tab, and draws the dimmed tab behind itself, so
 can close it. It reads and writes the store as the pane does, so closing it loses nothing, a text he hasn't
 sent included.
 
-**Keys** are those of the pane, but `m` and `w` do nothing, and these differ:
+**Keys** are those of the pane, but `m` and `w` do nothing. On a guide the letters are for the step that shows,
+with nothing to select first, and Space ticks a step only when it has no parts. These differ too:
 
 | Key | What it does |
 |---|---|
