@@ -1131,10 +1131,10 @@ it in the background.
 **Why the canary doesn't run the unit suites.** It ran all of `tests/delegation` and `tests/setup`
 until 2026-12-27. Of those tests, only the inventory's were found to depend on the installed
 `claude`; the rest test dotclaude's own code, which an upgrade doesn't change and which lane trials run. As
-`tests/setup` grew past the canary's 600 s limit, it timed out on about 20 versions, and that hid
-what the other checks found. A check that reads the installed `claude` belongs in
-`test_settings.Inventory`. The canary is red when that class's installed-claude test is skipped,
-renamed or gone.
+`tests/setup` grew past the canary's 600 s limit, it timed out on 21 versions (2.1.319 to
+2.1.358), and that hid what the other checks found. A check that reads the installed `claude`
+belongs in `test_settings.Inventory`. The canary is red when that class's installed-claude test is
+skipped, renamed or gone.
 
 **What a string check proves.** Not much, either way:
 - A missing string means an upgrade renamed something we read, and that is worth stopping for.
