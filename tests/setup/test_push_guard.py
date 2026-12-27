@@ -800,6 +800,25 @@ class LeadHistory(Base):
         os.remove(os.path.join(self.main, "STATUS.md"))
         self.assertKind("pass", "git push origin lane/feat", cwd=self.shared)
 
+    def test_a_prompt_says_when_no_lead_branch_was_named_to_check(self):
+        # A push that asks anyway says the check didn't run; one that passes still passes (above).
+        self.merge_lead()
+        named = "names no lead branch"
+        for text in ("# Status\n", None):
+            with self.subTest(text=text):
+                if text is None:
+                    os.remove(os.path.join(self.main, "STATUS.md"))
+                else:
+                    self.write("STATUS.md", text)
+                reason = self.assertKind("ask", "git push origin feat/x", cwd=self.plain)
+                self.assertIn("not checked for the lead branch's unpushed commits", reason)
+                self.assertIn(named, reason)
+                self.private = True
+                self.assertKind("none", "git push origin feat/x", cwd=self.plain)
+                self.private = False
+        os.remove(self.config_path())  # no lanes: there is no lead branch to miss
+        self.assertNotIn(named, self.assertKind("ask", "git push origin feat/x", cwd=self.plain))
+
     def test_a_lead_branch_that_isnt_here_asks(self):
         self.write("STATUS.md", "Lead branch: `chore/gone`\n")
         self.assertAsksWhy("chore/gone", "no such branch")
@@ -2422,8 +2441,10 @@ class Failures(Base):
         os.remove(rec)
         os.makedirs(rec)  # a dir where the file should be
         self.assertKind("ask", "git push origin feat/x")
-        os.rmdir(rec)
-        self.assertKind("none", "git push origin feat/x")  # no record: no lane
+        os.rmdir(rec)  # its folder stands: the lane lost its record
+        self.assertIn("record is missing", self.assertKind("ask", "git push origin feat/x"))
+        os.rmdir(os.path.dirname(rec))
+        self.assertKind("none", "git push origin feat/x")  # no folder: no lane
         os.remove(self.config_path())
         os.makedirs(self.config_path())
         self.assertKind("ask", "git push origin feat/x")

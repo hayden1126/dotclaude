@@ -58,7 +58,8 @@ scan for, and with none only once an address is found:
   a carry copies STATUS.md in one commit. Commits are compared, not words, and what another branch
   on the remote holds excuses none. The lead branch is the one the main checkout's STATUS.md names;
   pushed itself, under its own name, it asks and shows the count. A STATUS.md, `Lead branch:` line,
-  branch or base that can't be read or isn't here asks; a repo with no such line is unchanged. A
+  branch or base that can't be read or isn't here asks; with no such line at all, a lanes repo's
+  push that asks anyway says the check didn't run, and one that passes still passes. A
   folder on this machine publishes nothing, so a push there passes.
 - The same denylist scan, with the name of each branch and tag it pushes, as a warning: a push that asks anyway gets the hits in its prompt, and
   one with no other rule asks on a hit and gets no output without one (Hayden's pick,
@@ -236,6 +237,10 @@ class Unsure(Exception):
     """A file that says where the push runs exists but can't be read: the push asks."""
 
 
+class Unnamed(Exception):
+    """A lanes repo names no lead branch, so its commits can't be looked for: a prompt says so."""
+
+
 class GitFail(Exception):
     def __init__(self, message, code=None, stderr=""):
         super().__init__(message)
@@ -402,13 +407,17 @@ def place(cwd):
 
 def registered(common, lane_id, top):
     """The branch <common>/lanes/<id>/lane.json records for lane_id at top; None when there is no
-    record, it names another lane or path, or no branch; Unsure when it can't be read."""
+    such folder, or the record names another lane or path, or no branch; Unsure when it can't be
+    read, or the folder holds none: the lane lost it, and its own checks with it."""
     try:
         text = read_small(os.path.join(common, "lanes", lane_id, "lane.json"))
         rec = json.loads(text) if text is not None else None
     except (OSError, ValueError) as e:
         raise Unsure(f"lane {lane_id}'s record can't be read ({type(e).__name__})") from None
     if rec is None:
+        folder = os.path.join(common, "lanes", lane_id)
+        if text is None and lane_id[0] not in "._" and os.path.isdir(folder):
+            raise Unsure(f"lane {lane_id}'s record is missing ({folder} has no lane.json)")
         return None
     if not isinstance(rec, dict):
         raise Unsure(f"lane {lane_id}'s record isn't a JSON object")
@@ -1394,8 +1403,9 @@ def goes_public(read, command, cwd, off):
 def lead_branch(top):
     """(name, tip, base) of the lead branch of the repo top is in: the branch the main checkout's
     STATUS.md names (its working tree, as `lane sync` reads it), its commit, and the ref whose
-    commits are published already. None with no main checkout, STATUS.md or `Lead branch:` line;
-    Unsure when there is one that can't be followed to a commit."""
+    commits are published already. None with no main checkout, and with no STATUS.md or `Lead
+    branch:` line in a repo without lanes; Unnamed when a lanes repo has neither; Unsure when
+    there is a line that can't be followed to a commit."""
     common = os.path.realpath(git(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
                               .decode("utf-8", "surrogateescape").strip())
     if os.path.basename(common) != ".git":
@@ -1404,7 +1414,11 @@ def lead_branch(top):
         status = read_small(os.path.join(os.path.dirname(common), "STATUS.md"), STATUS_MAX)
     except OSError as e:
         raise Unsure(f"the main checkout's STATUS.md can't be read ({e})") from None
+    path = config_path(common)
     if not LEAD_START.search(status or ""):
+        if path and os.path.lexists(path):
+            missing = "is missing, so it " if status is None else ""
+            raise Unnamed(f"the main checkout's STATUS.md {missing}names no lead branch")
         return None
     line = "the main checkout's STATUS.md has a `Lead branch:` line"
     m = LEAD_LINE.search(status)
@@ -1418,7 +1432,6 @@ def lead_branch(top):
         raise Unsure(f"the lead branch {name} can't be read ({e})") from None
     if not tip:
         raise Unsure(f"{line} naming {name}, and there is no such branch here")
-    path = config_path(common)
     try:
         config = read_small(path) if path else None
     except OSError as e:
@@ -1436,7 +1449,8 @@ def lead_held(s, tip, base):
 
 def lead_found(sends):
     """What sends (Sents of one push, all with the same commits) would take of the lead branch's
-    unpushed commits: (words, why it is refused or "", [(remote, its push URLs)]), or None. It
+    unpushed commits: (words, why it is refused or "", [(remote, its push URLs)]), or None. Why is
+    None for a note: no lead branch is named, which makes no push ask but goes in its prompt. It
     asks GitHub nothing, so it runs before what may use up BUDGET waiting for it. Refused when the
     push was read for sure, unless it is the lead branch itself under its own name; one that can't
     be compared is a warning."""
@@ -1466,6 +1480,8 @@ def lead_found(sends):
                 "skill, Lifecycle step 6). `git diff <old head> <new head>` should then show "
                 f"nothing but what {base} gained since your last merge of it and, if the lead has "
                 f"moved on, {' and '.join(LEAD_DOCS)}.")
+    except Unnamed as e:
+        what, refused = f"not checked for the lead branch's unpushed commits: {e}", None
     except Unsure as e:
         what = f"not checked for the lead branch's unpushed commits: {e}"
     except GitFail as e:
@@ -1538,7 +1554,7 @@ def classify(event):
             return kind, reason  # git fails itself
         warnings = [] if no_repo(e) else [f"not scanned: the pushed commits can't be read ({e})"]
     try:
-        warnings = lead_lines(lead) + warnings
+        lines = lead_lines(lead)
     except Deny as e:
         return "deny", f"{TAG} {e}"
     if kind == "none":  # after the scan, which needs the time more
@@ -1548,6 +1564,8 @@ def classify(event):
             public = f"where this push goes can't be read ({e})"
         if public:
             kind, reason = "ask", f"{TAG} A push can't be taken back once it is public: {public}."
+    if lines and (lead[1] is not None or warnings or kind == "ask"):  # a note never asks alone
+        warnings = lines + warnings
     if not warnings:
         return kind, reason
     note = "" if read else " (the command can't be read for sure, so this is HEAD's range here)"
