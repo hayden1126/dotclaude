@@ -576,11 +576,13 @@ def left_alone(d: sqlite3.Connection, at: At) -> str:
                          "done<(select max(seq) from event where event.item=id))) "
                          "order by scope, id",
                          (f"{at.key}/%", at.scope, NOT_FOR_THE_TRAY)).fetchall():
-        # A guide that a session opens again opens its steps, which says nothing on what he did there.
-        handled = d.execute("select coalesce(max(seq),0) from event where item=? and what<>'guide opened' "
-                            "and actor<>'Hayden' and actor<>?", (row["id"], GUIDE)).fetchone()[0]
         facts = facts_of(d, row["id"]) if row["parent"] and row["state"] == "open" else {"wrong": 0, "asked": 0}
-        is_unanswered = facts["wrong"] or facts["asked"]  # then a turn that ended on it finished nothing
+        is_unanswered = bool(facts["wrong"] or facts["asked"])  # then a turn that ended on it finished nothing
+        # A guide that a session opens again opens its steps, which says nothing on what he did there. Nor does
+        # one it closed, where he waits for an answer on a step now that the guide is open again.
+        handled = d.execute("select coalesce(max(seq),0) from event where item=? and what<>'guide opened' "
+                            "and not (? and what='guide closed') and actor<>'Hayden' and actor<>?",
+                            (row["id"], is_unanswered, GUIDE)).fetchone()[0]
         if row["state"] in ("open", "closed") and not is_unanswered:
             handled = max(handled, d.execute("select done from follow where item=? and scope=?",
                                              (row["id"], row["scope"])).fetchone()[0])
@@ -860,6 +862,24 @@ def check_parent(d: sqlite3.Connection, at: At, parent: int, kind: str) -> None:
         raise Refused(f"kind: what a guide holds are steps, and this is a {kind}")
 
 
+# The fields that each of Claude's changes takes. One that is left out here and given all the same is refused, not
+# passed over: the session would go on as if he had been shown it.
+TAKES = {"add": ("kind", "title", "body", "parent", "after", "steps", "waits"),
+         "edit": ("id", "rev", "title", "body", "waits", "again", "kind", "parent"),
+         "withdraw": ("id", "rev", "reason"),
+         "reply": ("id", "rev", "text")}
+INSTEAD = {"text": "What he reads on an item goes in body.text, and reply answers under a step",
+           "steps": "add with parent puts one more step in a guide", "after": "add puts a step in its place",
+           "body": "edit changes the details", "title": "edit changes the title",
+           "id": "edit changes an item that is there"}
+
+
+def check_fields(action: str, request: dict) -> None:
+    if strange := [key for key in request if key != "action" and key not in TAKES[action]]:
+        more = f". {INSTEAD[strange[0]]}" if strange[0] in INSTEAD else ""
+        raise Refused(f"{strange[0]}: {action} takes {', '.join(TAKES[action])}{more}")
+
+
 def file(d: sqlite3.Connection, at: At, kind: str, name: str, body: dict, waits: bool,
     parent: int | None = None, place: int | None = None,
 ) -> int:
@@ -874,8 +894,6 @@ def file(d: sqlite3.Connection, at: At, kind: str, name: str, body: dict, waits:
 def add(d: sqlite3.Connection, at: At, request: dict) -> dict:
     kind, name, parent = needed(request, "kind"), needed(request, "title"), request.get("parent")
     body, waits = request.get("body", {}), request.get("waits", False)
-    if "text" in request:
-        raise Refused("text is for reply. What he reads on the item goes in body.text")
     if parent is not None:
         check_parent(d, at, parent, kind)
     elif "after" in request:
@@ -1066,9 +1084,6 @@ def ended(d: sqlite3.Connection, guide: int) -> dict:
 def edit(d: sqlite3.Connection, at: At, request: dict) -> dict:
     """New words open the item again, since his tick was about the old ones. Without any, his tick
     or answer stands. `again` opens a finished step also with the words it has."""
-    if strange := [key for key in ("steps", "after", "text") if key in request]:
-        raise Refused(f"{strange[0]}: edit takes title, body, waits and again. add puts a step in a guide, and reply "
-                      "answers under one")
     row, again = own_item(d, at, request), request.get("again")
     if fixed := [key for key in ("kind", "parent") if request.get(key, row[key]) != row[key]]:
         raise Refused(f"{fixed[0]}: an edit can't change that. Withdraw it and add a new one")
@@ -1194,6 +1209,7 @@ def op(d: sqlite3.Connection, at: At, session: str, request) -> dict:
         if action == "show":
             return show(d, at, request)
         if action in ("add", "edit", "withdraw", "reply"):
+            check_fields(action, request)
             reads(d, at, session)
             return {"add": add, "edit": edit, "withdraw": withdraw, "reply": reply}[action](d, at, request)
     raise Refused(f"action must be one of {', '.join(CLAUDES)}")
@@ -1221,7 +1237,8 @@ def hayden(d: sqlite3.Connection, scope_key: str, act: dict) -> dict:
                   (state, answer, reason, row["id"]))
         d.execute("update item set opened=words where id=?", (row["parent"],))
         if text is not None:  # he has sent what he was typing
-            drop_draft(d, row["id"], do if do in ASIDES else "")
+            is_one = row["parent"] and "ask" not in json.loads(row["body"])
+            drop_draft(d, row["id"], do if do in ASIDES else "", is_one)
         if row["kind"] == "guide" and do == "remove":
             close_steps(d, row["id"], GUIDE)
         elif row["kind"] == "guide" and do == "untick":
@@ -1292,16 +1309,20 @@ def tick_part(d: sqlite3.Connection, scope_key: str, item: int, rev: int, text: 
         d.execute("update item set opened=words where id in (?,?)", (item, row["parent"]))
 
 
-def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "") -> None:
+def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "", rev: int | None = None) -> None:
     """What he has typed on an item so far: as one of ASIDES, or for the item itself. It is his alone: no session
-    is told. Raises Refused for a key where an item asks for a value, and keeps nothing then."""
-    row = d.execute("select kind, parent, body from item where id=?", (item,)).fetchone()
-    is_asked = row and (row["kind"] == "waiting" or "ask" in json.loads(row["body"]))
-    if row and row["parent"] and not is_asked:
-        act = act or "question"  # as aside_of has it
-    is_secret = not act and is_asked and traysteps.SECRET.search(text)
+    is told. Raises Refused for a key where an item asks for a value, and keeps nothing then.
+    rev: the item's as he typed it, or None for the present one. A session may have taken the question away since.
+    Then he hasn't seen that his value and his question are one text now, so the one he typed takes the place of
+    itself alone."""
     with transaction(d):
-        drop_draft(d, item, act)
+        row = d.execute("select kind, parent, body, rev from item where id=?", (item,)).fetchone()
+        is_asked = row and (row["kind"] == "waiting" or "ask" in json.loads(row["body"]))
+        is_one = bool(row and row["parent"] and not is_asked and rev in (None, row["rev"]))
+        if is_one:
+            act = act or "question"  # as aside_of has it
+        is_secret = not act and row and (is_asked or row["parent"]) and traysteps.SECRET.search(text)
+        drop_draft(d, item, act, is_one)
         if text and not is_secret:
             d.execute("insert into aside values(?,?,?)" if act else "insert into draft values(?,?)",
                       (item, act, text) if act else (item, text))
@@ -1320,20 +1341,21 @@ def offer_value(d: sqlite3.Connection, item: int) -> None:
               "and later.what='tick' and later.seq>event.seq) order by seq desc limit 1", (item,))
 
 
-def drop_draft(d: sqlite3.Connection, item: int, act: str = "") -> None:
+def drop_draft(d: sqlite3.Connection, item: int, act: str = "", is_one: bool = False) -> None:
+    """is_one: he has seen his value as a part of his question, as aside_of shows it."""
     if act:
         d.execute("delete from aside where item=? and act=?", (item, act))
-    row = d.execute("select parent, body from item where id=?", (item,)).fetchone()
-    if not act or act == "question" and row and row["parent"] and "ask" not in json.loads(row["body"]):
-        d.execute("delete from draft where item=?", (item,))  # aside_of shows that one as his question
+    if not act or act == "question" and is_one:
+        d.execute("delete from draft where item=?", (item,))
 
 
 def aside_of(item: dict, asides: dict[str, str]) -> dict:
     """An item with his words beside it. On a step that asks for no value now, what he typed as one is shown
-    as a question, since nothing else there would show it."""
+    as a question, since nothing else there would show it. `apart`: the two, for a Tray that has words the store
+    couldn't take."""
     if item["parent"] and "ask" not in item["body"] and item["draft"]:
-        words = [asides.get("question", ""), item["draft"]]
-        item, asides = {**item, "draft": ""}, {**asides, "question": " ".join(filter(None, words))}
+        words = asides.get("question", ""), item["draft"]
+        item, asides = {**item, "draft": "", "apart": words}, {**asides, "question": " ".join(filter(None, words))}
     return {**item, "asides": asides}
 
 

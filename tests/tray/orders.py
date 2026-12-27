@@ -93,6 +93,7 @@ class Item:
     is_owed: bool = False     # a step of a guide that was done as the present session started
     acts: list = field(default_factory=list)
     since: list = field(default_factory=list)   # his acts since a session last changed it
+    before: list = field(default_factory=list)  # those from before it closed its guide, which answers none of them
     told: list = field(default_factory=list)    # every line handed over about it
     heard: set = field(default_factory=set)     # numbers of the acts the present session was told
     ever: set = field(default_factory=set)      # of those any session was told
@@ -253,12 +254,12 @@ class Story:
 
     def changed(self, item, state):
         """Its lane changed the item, so it acted on what it had heard."""
-        item.state, item.is_off, item.is_wrong, item.since = state, False, False, []
+        item.state, item.is_off, item.is_wrong, item.since, item.before = state, False, False, [], []
         item.ended |= item.heard
 
     @staticmethod
     def is_unanswered(item):
-        return item.is_wrong or any(act.kind in ("question", "failed") for act in item.since)
+        return item.is_wrong or any(act.kind in ("question", "failed") for act in item.before + item.since)
 
     def edit(self, _, i, n):
         item = self.items[i]
@@ -305,9 +306,9 @@ class Story:
         self.with_steps(i, item, False)
         self.changed(item, "closed")
         for step in steps:
-            wrong = step.is_wrong
+            wrong, before = step.is_wrong, step.before + step.since
             self.changed(step, "closed")
-            step.is_wrong = wrong
+            step.is_wrong, step.before = wrong, before
 
     def need(self, _, i, n):
         item = self.items[i]
@@ -319,8 +320,8 @@ class Story:
 
     def steal(self, lane, i, n):
         if self.items[i].lane != lane:
-            got = self.op(lane, action=self.random.choice(["edit", "withdraw"]), id=i,
-                          rev=self.rev(i), title="x", reason="done")
+            action, more = self.random.choice([("edit", {"title": "x"}), ("withdraw", {"reason": "done"})])
+            got = self.op(lane, action=action, id=i, rev=self.rev(i), **more)
             rule("error" in got, "a different lane changed it", lane, i)  # rule 6
 
     def read(self, lane, *_):
@@ -435,7 +436,7 @@ class Story:
                 if not item.guide:
                     item.since = []
                 elif item.state != "closed" and self.is_unanswered(item):
-                    item.ended -= {act.number for act in item.since}  # nobody answered, so the lead hears it all
+                    item.ended -= {act.number for act in item.before + item.since}  # nobody answered, so the lead hears it all
 
     # ---- the rules
     def check(self):
@@ -512,7 +513,7 @@ class Story:
         for i in {*want} - {*listed}:
             item = self.items[i]
             if item.guide and item.state == "open" and not (item.need or item.is_wrong or any(
-                    act.kind in ("question", "failed", "note") for act in item.since)):
+                    act.kind in ("question", "failed", "note") for act in item.before + item.since)):
                 del want[i]
         rule(listed == want, "the list", lane, want, listed)
 
@@ -528,10 +529,11 @@ class Story:
             empty = self.away.get(item.lane) == LONG_GONE or (
                 item.lane in self.away and item.lane in self.parked)
             if key_of(item.lane) == key_of(lead) and empty and not item.was:
-                is_told_whole = item.state in ("ticked", "answered") or \
-                    item.guide and item.state == "open" and self.is_unanswered(item)  # as when the lane closes
+                is_unanswered = item.guide and item.state == "open" and self.is_unanswered(item)
+                is_told_whole = item.state in ("ticked", "answered") or is_unanswered  # as when the lane closes
                 is_ended = lambda act: act.number in item.ended and not is_told_whole
-                want[i] = [act.words for act in itertools.dropwhile(is_ended, item.since)]
+                acts = item.before * bool(is_unanswered) + item.since
+                want[i] = [act.words for act in itertools.dropwhile(is_ended, acts)]
         for i in {*said, *want}:
             words, lines = want.get(i, []), said.get(i, [])
             rule(len(words) == len(lines) and all(w in x for w, x in zip(words, lines)),

@@ -235,6 +235,54 @@ class Guides(Store):
         with self.assertRaisesRegex(traystore.Refused, why):
             self.him(do, item, text)
 
+    def test_a_field_that_a_change_does_not_take_is_refused(self):
+        """Passed over, the session would go on as if he saw it."""
+        guide, (a,) = self.guide({"copy": "run x"})
+        self.him("problem", a, "bad")
+        for action, field, more in (
+                ("reply", "body", {"id": a, "text": "Fixed.", "body": {"copy": "run y"}}),
+                ("reply", "waits", {"id": a, "text": "Fixed.", "waits": True}),
+                ("withdraw", "text", {"id": a, "reason": "done", "text": "Not needed any more."}),
+                ("edit", "reason", {"id": a, "title": "B", "reason": "replaced"}),
+                ("add", "id", {"id": a, "kind": "step", "title": "B"})):
+            with self.subTest(action=action, field=field):
+                if action != "add":
+                    more["rev"] = self.rev(a)
+                self.assertIn(f"{field}: {action} takes", self.op(action, **more).get("error", ""))
+        self.assertTrue(self.drawn()[a]["wrong"])
+
+    def test_a_late_key_keeps_his_other_words(self):
+        """Typed before the Tray had seen that the step asks for nothing any more."""
+        for late, act, whole in (("why i", "question", "why i dom_1"), ("dom_12", "", "why dom_12")):
+            with self.subTest(act=act):
+                guide, (a,) = self.guide({"ask": "?"})
+                traystore.keep_draft(self.d, a, "dom_1")
+                traystore.keep_draft(self.d, a, "why", "question")
+                self.op("edit", id=a, rev=1, body={"text": "x"})
+                words = lambda: self.drawn()[a]["asides"]["question"]
+                traystore.keep_draft(self.d, a, late, act, 1)
+                self.assertEqual(words(), whole)
+                traystore.keep_draft(self.d, a, "both", "question", 2)  # now he has seen them as one
+                self.assertEqual(words(), "both")
+                self.op("withdraw", id=guide, rev=self.rev(guide), reason="done")
+
+    def test_a_late_key_that_may_not_be_kept_is_refused(self):
+        guide, (a,) = self.guide({"ask": "?"})
+        self.op("edit", id=a, rev=1, body={"text": "x"})
+        with self.assertRaises(traystore.Refused):
+            traystore.keep_draft(self.d, a, "sk-" + "ant-" + "a1" * 20, "", 1)
+        self.assertNotIn("a1a1", str(self.drawn()[a]))
+
+    def test_the_lead_hears_of_a_pause_that_came_back(self):
+        guide, (a, b) = self.guide("A", "B")
+        self.him("problem", a, "bad")
+        self.op("finished", seqs=self.confirm()["seqs"])
+        self.op("withdraw", id=guide, rev=1, reason="done")
+        self.him("untick", guide)
+        self.assertTrue(self.drawn()[a]["wrong"])
+        self.clock += traystore.GONE + 1
+        self.assertIn('"bad"', self.op("turn", "main", lead=True)["alone"])
+
     def test_a_guide_is_filed_whole_or_not_at_all(self):
         guide, steps = self.guide("One", {"ask": "Paste it", "fills": "<id>"}, {"copy": "x <id>", "needs": [1, 2]},
                                   body={"then": "check it"})

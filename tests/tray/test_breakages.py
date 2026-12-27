@@ -65,7 +65,7 @@ BREAKAGES = {
         '        d.execute("update follow'),
     "the lead isn't told what a closed lane never answered": ("[(item,) for item in waiting]", "[]"),
     "the lead isn't told what a lane with nobody there never answered": (
-        'is_unanswered = facts["wrong"] or facts["asked"]', "is_unanswered = False"),
+        'is_unanswered = bool(facts["wrong"] or facts["asked"])', "is_unanswered = False"),
     "a closing lane's unread news is dropped": (
         "set scope=?, told=min(told,done) where", "set scope=?, told=99999 where"),
     "a different lane can change an item": (
@@ -79,7 +79,8 @@ BREAKAGES = {
     "the lead's line names lanes that are only restarting": (
         "ago > LEASE and (ago > GONE or", "ago > LEASE and (True or"),
     "the lead's line repeats what the lane has handled": (
-        "\"and actor<>'Hayden' and actor<>?\", (row[\"id\"], GUIDE)", "\"and what='added'\", (row[\"id\"],)"),
+        "\"and not (? and what='guide closed') and actor<>'Hayden' and actor<>?\",\n"
+        "                            (row[\"id\"], is_unanswered, GUIDE)", "\"and what='added'\", (row[\"id\"],)"),
     "a new session isn't told what the last one left halfway": (
         '        d.execute("update follow set told=min(told,done) where scope=?", (scope,))\n', ""),
     "a dead turn's news stays told if an earlier session finished it": (
