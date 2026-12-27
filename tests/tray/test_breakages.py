@@ -60,7 +60,7 @@ BREAKAGES = {
         'set scope=? where scope=?", (lead, lane))\n        d.execute("update follow',
         "set scope=? where scope=? and state<>'closed'\", (lead, lane))\n"
         '        d.execute("update follow'),
-    "the lead isn't told what a closed lane never answered": ("[(i,) for i in waiting]", "[]"),
+    "the lead isn't told what a closed lane never answered": ("[(item,) for item in waiting]", "[]"),
     "a closing lane's unread news is dropped": (
         "set scope=?, told=min(told,done) where", "set scope=?, told=99999 where"),
     "a different lane can change an item": (
