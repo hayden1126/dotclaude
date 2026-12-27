@@ -516,7 +516,7 @@ class Guides(Store):
         self.assertEqual([(i["title"], i.get("guide"), i.get("step"), i.get("done")) for i in items],
                          [("Before", None, None, None), ("Set it up", None, None, "1 of 4 done"), ("A", guide, 1, None),
                           ("C", guide, 3, None), ("D", guide, 4, None), ("After", None, None, None)])
-        self.assertEqual([i["for_him"] for i in items], [True, True, False, False, False, True])
+        self.assertEqual([i["for_him"] for i in items], [True, True, False, False, True, True])
         self.assertEqual([i.get("unanswered") for i in items], [None, None, False, True, False, None])
         shown = self.op("show", id=guide)
         self.assertEqual([(s["step"], s["title"], s["state"]) for s in shown["steps"]],
@@ -534,6 +534,18 @@ class Guides(Store):
         self.assertTrue(for_him())
         self.him("tick", b)
         self.assertFalse(for_him())
+
+    def test_a_step_is_for_him_by_itself_only_where_the_session_stops_for_it(self):
+        guide, (a, b) = self.guide("A", {"needs": [1]})
+        self.op("edit", id=b, rev=1, waits=True)
+        step = lambda: self.op("list")["items"][-1]
+        self.assertEqual((step()["id"], step()["for_him"]), (b, True))
+        self.him("problem", a, "x")
+        self.assertEqual((step()["id"], step()["for_him"]), (b, False))  # paused: the session's turn
+        self.him("fine", a)
+        self.him("tick", a)
+        self.him("tick", b)
+        self.assertEqual((step()["id"], step()["for_him"]), (b, False))
 
     def test_a_new_session_hears_of_the_steps_again_once_all_are_done(self):
         guide, (a, b) = self.guide({"ask": "?"}, "B")

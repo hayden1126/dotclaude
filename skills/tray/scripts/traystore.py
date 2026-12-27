@@ -780,8 +780,8 @@ def taken_off(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
 
 def in_a_list(d: sqlite3.Connection, where: str, *args) -> list[dict]:
     """Items as a session lists them. A guide says how far he is, and of its steps come only those he did
-    something on or the session waits for. for_him: whether it is one more thing for him to do, which a
-    step isn't, since its guide says so already."""
+    something on or the session waits for. for_him: whether it is one more thing for him to do. A step is
+    that only where the session stops for it and he can do it now: its guide says the rest."""
     rows = d.execute("select id, item.scope, parent, kind, title, state, rev, answer, words, need as waits "
                      f"from item join follow on item=id and follow.scope=item.scope where {where}",
                      args).fetchall()
@@ -798,7 +798,8 @@ def in_a_list(d: sqlite3.Connection, where: str, *args) -> list[dict]:
             is_unanswered = step["wrong"] or step["asked"]
             if row["state"] == "open" and not (said or row["waits"] or is_unanswered):
                 continue
-            item |= {"guide": row["parent"], "step": traysteps.number(step, steps), "for_him": False,
+            is_for_him = item["waits"] and row["state"] == "open" and not traysteps.is_paused(step, steps)
+            item |= {"guide": row["parent"], "step": traysteps.number(step, steps), "for_him": is_for_him,
                      "unanswered": is_unanswered}
         out.append(item)
     return out
