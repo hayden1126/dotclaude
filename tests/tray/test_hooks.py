@@ -380,21 +380,26 @@ class AfterACompaction(test_store.Store):
         self.shows("open")
         for n in range(8):
             self.him("note", self.file(f"THEIRS {n}", lane="y"), "n" * 1900)
-        off = self.file("OFF", lane="y")
-        self.him("remove", off)
+        off = [self.file("OFF", lane="y") for _ in range(12)]
+        for item in off:
+            self.him("remove", item)
         self.parked.add(f"{test_store.ONE}/y")
         self.clock += traystore.LEASE + 1
         told = self.told()
         self.assertLess(len(told), trayhooks.TEXT_MAX + 1)
         self.assertIn("Nobody is in these lanes", told)
-        self.assertRegex(told, rf"- and more on T[^:]*\bT{off}: call tray with action show")
+        self.assertIn("- and more like these: call tray with action list", told)
+        listed = self.op("list", "main", session=self.ME)["items"]
+        self.assertLessEqual(set(off), {i["id"] for i in listed if i.get("reason")})
 
     def test_one_he_took_off_is_told_until_a_turn_has_ended_on_it(self):
         item = self.add("Run it")
         seqs = self.hears(item, "remove")
         self.assertIn(f'- T{item} (x, step, taken off the Tray by the user) "Run it"', self.told())
+        listed = lambda lane: [(i["id"], i["state"]) for i in self.op("list", lane)["items"]]
+        self.assertEqual((listed("x"), listed("main"), listed("y")), ([(item, "closed")], [(item, "closed")], []))
         self.op("finished", session=self.ME, seqs=seqs)
-        self.assertEqual(self.told(), "")
+        self.assertEqual((self.told(), listed("x")), ("", []))
 
     def test_a_store_that_is_locked_is_said(self):
         self.add("Run it")

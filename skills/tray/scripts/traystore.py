@@ -661,11 +661,13 @@ def open_items(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
                      at.scope, whole_repo, f"{at.key}/%", at.scope)
 
 
-def taken_off(d: sqlite3.Connection, at: At) -> list[dict]:
-    """The lane's own items that he took off the Tray, until a turn has ended on that."""
-    return in_a_list(d, "state='closed' and reason=? and item.scope=? and "
-                        "done<(select max(seq) from event where event.item=id) order by id",
-                     NOT_FOR_THE_TRAY, at.scope)
+def taken_off(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
+    """The items of the same lanes that he took off the Tray, until their lane has ended a turn on that."""
+    found = in_a_list(d, "state='closed' and reason=? and (item.scope=? or ? and item.scope like ?) and "
+                         "done<(select max(seq) from event where event.item=id) "
+                         "order by item.scope<>?, item.scope, id",
+                      NOT_FOR_THE_TRAY, at.scope, at.is_lead and not own, f"{at.key}/%", at.scope)
+    return [{**item, "reason": NOT_FOR_THE_TRAY} for item in found]
 
 
 def in_a_list(d: sqlite3.Connection, where: str, *args) -> list[dict]:
@@ -817,7 +819,7 @@ def op(d: sqlite3.Connection, at: At, session: str, request) -> dict:
         if action == "state":
             return set_stopped(d, at, session, request)
         if action == "list":
-            return {"items": open_items(d, at, own=False)}
+            return {"items": [*open_items(d, at, own=False), *taken_off(d, at, own=False)]}
         if action == "show":
             return show(d, at, request)
         if action in ("add", "edit", "withdraw"):

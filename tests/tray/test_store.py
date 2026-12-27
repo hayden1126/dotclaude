@@ -274,7 +274,8 @@ class NotForTheTray(Store):
     def test_it_closes_with_a_reason_of_its_own_and_can_be_taken_back(self):
         item = self.file()
         self.him("remove", item)
-        self.assertEqual(self.op("list")["items"], [])
+        self.assertEqual([(i["state"], i["reason"]) for i in self.op("list")["items"]],
+                         [("closed", "not for the Tray")])  # until a turn has ended on it
         row = self.d.execute("select state, reason from item where id=?", (item,)).fetchone()
         self.assertEqual(tuple(row), ("closed", "not for the Tray"))
         with self.assertRaisesRegex(traystore.Refused, "closed"):

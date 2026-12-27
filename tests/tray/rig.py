@@ -291,7 +291,10 @@ class World:
             "permissions": {"defaultMode": "default",
                             "allow": ["Bash(sleep *)", "Bash(cd *)", "Bash(pass-respawn *)", "Agent"],
                             "deny": ["Edit(~/.local/state/dotclaude/verified/**)"]},
-            "sandbox": {"filesystem": {"denyWrite": ["~/.local/bin",
+            # A managed settings file on the machine may turn the sandbox on here too, where this one sees
+            # no process but its own.
+            "sandbox": {"excludedCommands": ["pass-respawn *"],
+                        "filesystem": {"denyWrite": ["~/.local/bin",
                                                      "~/.local/state/dotclaude/verified"]}}}
         (self.home / ".claude/settings.json").write_text(json.dumps({**settings, **more}))
 
@@ -376,8 +379,11 @@ class World:
         self.pane_env.update(session.env)
 
     def tmux(self, *args, check: bool = False) -> str:
-        p = subprocess.run(["tmux", "-L", "tray-test", "-f", "/dev/null", *args], env=self.env,
-                           cwd=self.root, capture_output=True, text=True, timeout=20)
+        for _ in range(2):
+            p = subprocess.run(["tmux", "-L", "tray-test", "-f", "/dev/null", *args], env=self.env,
+                               cwd=self.root, capture_output=True, text=True, timeout=20)
+            if "server exited unexpectedly" not in p.stderr:  # as it starts, about once in 60 worlds
+                break
         if check and p.returncode:
             raise RuntimeError(f"tmux {args}: {p.stderr}")
         return p.stdout.rstrip("\n")

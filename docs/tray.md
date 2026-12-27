@@ -197,8 +197,8 @@ It goes by wording, so where it is unsure it lets the reply through:
 A summary can drop the open items, and what the session heard of him but hadn't dealt with. A SessionStart
 hook (`compact`) gives it both again, for `/compact` and for the automatic ones: what he acted on first, and
 what he took off the Tray until a turn has ended on that. It keeps under 9,500 characters, since Claude Code
-shows Claude only the start of a longer text, and names `list` for the rest. When the store can't be read, it
-says so and asks for `list`.
+shows Claude only the start of a longer text, and names `list` for the rest, which has what he took off too.
+When the store can't be read, it says so and asks for `list`.
 
 This and the check of a reply are command hooks because a computer with a managed settings file makes Claude
 Code skip a personal plugin's own handlers for `classic.*`, `session.compact` and a few more events. None of
