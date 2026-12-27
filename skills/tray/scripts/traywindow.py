@@ -2,8 +2,8 @@
 tab, with the dimmed tab drawn behind it (trayback.py), so that a click beside it can close it."""
 import trayguide
 from traydraw import DIM, PURPLE, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix
-from trayterm import Key, width
-from trayview import SMALL, STILL, Box, View, needs_him
+from trayterm import Key, Text, width
+from trayview import SMALL, Box, View, needs_him
 
 WIDEST = 164        # columns of the whole Tray, and
 WIDEST_GUIDE = 140  # of a guide
@@ -23,8 +23,7 @@ class WindowView(View):
         self.is_whole, self.guide = is_whole, guide
         self.areas: list[list[tuple[int, int, str]]] = []  # by row: from, to, what scrolls there
         self.is_led = True  # he has just gone to a step, so the list has to show it
-        self.at_step: tuple | None = None  # the guide and the step that show
-        self.moved = float("-inf")  # when a different step took its place, and not by his doing
+        self.is_hidden = False  # whether there is no room for the window
 
     def starts_open(self, target: tuple) -> bool:
         """All that needs him is unfolded, and what is finished is folded."""
@@ -46,6 +45,8 @@ class WindowView(View):
     # ---- what he does
     def on(self, event) -> list[tuple]:
         """What the window does differently from the pane. Nothing in it gives the focus away but closing."""
+        if self.is_hidden and isinstance(event, Text) and self.typing_on() is None:
+            return []
         guide, is_typing = self.shown_guide(), self.typing_on() is not None
         match event:
             case Key("ctrl-f"):
@@ -117,19 +118,22 @@ class WindowView(View):
         if text in ("m", "w") or guide and text in ("h", "x"):
             self.talk()  # no keys here, so what follows is a word too
             return []
-        if guide and self.clock() - self.moved < STILL:
-            return []  # he meant the step that was there
-        # The pointer takes the selection from a part, and Space then mustn't be for the whole step.
-        if text == " " and guide and not self.selected and self.step_of(guide)["body"].get("parts"):
-            return []
         return super().letter(text)
+
+    def step_letter(self, text: str, step: dict) -> list[tuple]:
+        """The pointer takes the selection from a part, and Space then mustn't be for the whole step."""
+        if text == " " and step["body"].get("parts") and not (self.selected and self.selected[0] == "part"):
+            return []
+        return super().step_letter(text, step)
 
     # ---- the frame
     def draw(self, board: dict, picture, columns: int, lines: int) -> list[str]:
         return self.drawn(board, lambda: self.layer(board, picture, columns, lines))
 
     def layer(self, board: dict, picture, columns: int, lines: int) -> list[str]:
-        if columns < SMALL:  # no room for a window, and a click anywhere closes it
+        self.is_hidden = columns < SMALL
+        if self.is_hidden:  # no room for a window, and a click anywhere closes it
+            self.hide()
             self.hits, self.areas = [[(0, columns, ("shut",))] for _ in range(lines)], []
             return [picture.cut(y, 0, columns) for y in range(lines)]
         if guide := self.shown_guide():
@@ -272,9 +276,6 @@ class WindowView(View):
         top, news = picture.bar_rows + 2 if lines > 30 else 0, self.news(size - 6)
         shown = max(len(foot) + 1, min(tall, lines - top - 4 - len(news)))
         self.stops, self.heights = [], {"step": (shown - len(foot), len(body))}
-        if not self.is_led and self.at_step != (guide["id"], here["id"]):
-            self.moved = self.clock()
-        self.at_step = guide["id"], here["id"]
         if self.is_led:
             self.offsets["step"], self.is_led = 0, False
             at = next((n for n, row in enumerate(rows) if row.target == ("step", here["id"])), 0)
@@ -305,6 +306,8 @@ class WindowView(View):
                            [*news, *(paint(n) for n in range(shown))], self.guide_hints(here, steps, size - 6), top)
 
     def guide_hints(self, step: dict, steps: list[dict], columns: int) -> str:
+        if self.cut is not None:
+            return "your words are kept · Esc stop writing"
         if self.field is not None:
             return "Enter sends · Esc keeps it for later"
         if self.is_talking:

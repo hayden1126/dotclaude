@@ -169,7 +169,7 @@ def step_groups(view, step: dict, steps: list[dict], columns: int, indent: int =
 
 def file_rows(view, step: dict, steps: list[dict], columns: int, indent: int) -> list[Line]:
     seen, target = view.files.get(step["id"]), ("copy", step["id"], None)
-    can_copy = not (step["body"].get("copy") or traysteps.is_paused(step, steps))
+    can_copy = not (traysteps.blocks(step["body"]) or traysteps.is_paused(step, steps))
     right = [chip("copied", *target, colour=GREEN) if view.is_copied == target else chip("copy", *target)] \
         if can_copy else []
     rows = chop(seen.label if seen else body_text(step, "file"), columns - indent - cells(right) - 1)
@@ -223,7 +223,7 @@ def keys(step: dict, steps: list[dict], is_window: bool = False) -> list[str]:
         out += [*([] if is_paused or step["body"].get("ask") else ["d done"]),
                 *([] if is_paused else ["p didn't work"]),
                 "l it's fine" if step["wrong"] else "l looks wrong", "a ask"]
-    if step["body"].get("copy") and not is_paused:
+    if traysteps.blocks(step["body"]) and not is_paused:
         out.append("c copy")
     return [*out, "u undo"] if is_done or is_window and last_done(steps) else out
 

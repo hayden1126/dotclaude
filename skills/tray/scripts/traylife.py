@@ -222,7 +222,7 @@ class Program:
             steps, target = self.view.item(item["parent"])["steps"], ("copy", number, block)
             if traysteps.is_paused(item, steps):
                 return self.view.said(number, "not copied. Wait until it is checked.")
-            text, why = traysteps.filled(traysteps.blocks(item["body"])[block], steps) if text else ("", "")
+            text, why = ("", "") if block is None else traysteps.filled(traysteps.blocks(item["body"])[block], steps)
             if why:
                 return self.view.said(number, f"not copied. It {why}." if why.startswith("needs") else
                                       "not copied, since what you gave there isn't safe in a command. Ask for it.")

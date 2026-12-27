@@ -116,6 +116,10 @@ class View:
         self.letter_was = ""  # which one
         self.was_key = False  # whether it counted as a key
         self.is_talking = False  # what he types is for Claude, until a key that isn't a letter
+        self.parted: tuple = (None, float("-inf"))  # the part of a step he last clicked, and when
+        self.at_steps: dict[int, int] = {}  # the step each guide showed, as drawn
+        self.moved: dict[int, float] = {}  # when a different one took its place, and not by his doing
+        self.led: int | None = None  # the guide he has just gone to a step of
         self.left: tuple | None = None  # the row that words took the selection from
         self.is_from_h = False  # whether `h` selected the row he is on, and no arrow
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
@@ -172,6 +176,7 @@ class View:
         """A finished step makes room for the next one. One that he opened again or said something of stays:
         he wants to see what becomes of it."""
         guide = self.item(step["parent"])
+        self.led = guide["id"]
         if do not in ("tick", "value"):
             self.steps[guide["id"]], self.reveal = step["id"], ("at", step["id"])
         else:
@@ -185,6 +190,7 @@ class View:
         """The Tray was busy for so long. What he pressed meanwhile came sooner than it seems."""
         self.acted = min(self.acted + seconds, self.clock())
         self.entered = min(self.entered + seconds, self.clock())
+        self.parted = self.parted[0], min(self.parted[1] + seconds, self.clock())
 
     def copied(self, *target) -> None:
         self.is_copied = target
@@ -210,7 +216,7 @@ class View:
         if not item.get("parent"):
             return self.is_open(("open", item["id"]))
         guide = self.item(item["parent"])
-        return bool(guide and self.is_open(("open", guide["id"])) and self.step_of(guide) is item)
+        return bool(guide and self.is_open(("open", guide["id"])) and self.step_of(guide)["id"] == item["id"])
 
     def step_of(self, guide: dict) -> dict:
         """The step a guide is open at: the one he chose, or the one to do now, or the last."""
@@ -230,6 +236,7 @@ class View:
     def go_to(self, step: dict) -> list[tuple]:
         """Opens its guide at it. At the one to do now it isn't held there, so that it goes on by itself."""
         guide = self.item(step["parent"])
+        self.led = guide["id"]
         self.steps[guide["id"]] = step["id"]
         if step is traysteps.current(guide["steps"]):
             del self.steps[guide["id"]]
@@ -531,24 +538,38 @@ class View:
         if board:
             self.forget(board, is_news)
         rows = draw()
+        self.look_at_steps()
         self.frames = [f for f in self.frames if last.until - f.until < STILL]
         if (self.hits, self.revs, self.latest) != last[1:]:
             self.frames.append(last)
         return rows
+
+    def look_at_steps(self) -> None:
+        """Notes when a guide goes to a different step by itself, as when a session took the one that showed."""
+        guides = [i for i in self.all_items(self.board) if i["kind"] == "guide" and i["steps"]]
+        shown = {guide["id"]: self.step_of(guide)["id"] for guide in guides}
+        for guide, step in shown.items():
+            if self.at_steps.get(guide, step) != step and guide != self.led:
+                self.moved[guide] = self.clock()
+        self.at_steps, self.led = shown, None
 
     def small(self, columns: int, lines: int) -> list[str]:
         board = self.board or {"items": [], "lanes": []}
         count = sum(len(needs_him(items)) for items in
                     (board["items"], *(lane["items"] for lane in board["lanes"]))) + len(self.dialogs)
         text = str(count) if count < 100 else "99+"
-        self.selected = None  # nothing to see of it here, so no key may reach it
-        self.cut_off()
+        self.hide()
         out = []
         for n in range(lines):
             seg = Seg(f" {self.icons.left}", DIM, True) if n == 0 else \
                 Seg(text.center(columns), PAGE, True, back=YELLOW) if n == 1 and count else Seg("")
             self.add(out, self.painter().put([seg], columns, target=("small",)))
         return out
+
+    def hide(self) -> None:
+        """There is nothing to see of the items at this size, so no key may reach one."""
+        self.selected = None
+        self.cut_off()
 
     def painter(self) -> Painter:
         return Painter(self.hover, self.selected)
@@ -812,7 +833,10 @@ class View:
                 return [target]
             case "step":
                 return self.go_to(item)
-            case "part":
+            case "part":  # nothing moves when he ticks one, so a double click has to be told by itself
+                was, self.parted = self.parted, (target, self.clock())
+                if was[0] == target and self.clock() - was[1] < STILL:
+                    return []
                 return [("part", number, rev, rest[1], rest[1] not in item["parts"])]
             case "fine":
                 return [("item", "fine", number, rev)]
@@ -825,10 +849,12 @@ class View:
             case "clear":
                 return self.keep(number, "")
             case "type":
-                if not item.get("parent"):
-                    self.opened.add(("open", number))
-                elif not self.draft(item):
-                    self.purposes[number] = ""
+                if item.get("parent"):
+                    self.steps[item["parent"]] = number  # so that no other takes its place while he writes
+                    if not self.draft(item):
+                        self.purposes[number] = ""
+                elif not self.is_open(("open", number)):
+                    self.opened ^= {("open", number)}
                 self.field, self.at, self.rev = number, len(self.draft(item)), rev
                 self.drafts[number] = self.draft(item)  # also if the item goes before he types
                 self.is_clicked = False
@@ -1006,6 +1032,9 @@ class View:
         self.acted = self.clock()
         if self.is_talking:
             pass
+        elif step and self.clock() - self.moved.get(step["parent"], float("-inf")) < STILL:
+            if text[0] == "a":  # he meant the step that was there, and so do the words he goes on with
+                self.talk()
         elif text[0] == "a" and (kind or item):
             if item and not is_word:
                 return self.begin(item, text[1:], "question" if step else "")

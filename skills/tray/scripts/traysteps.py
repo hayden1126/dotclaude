@@ -168,6 +168,6 @@ def filled(command: str, steps: list[dict]) -> tuple[str, str]:
 
 
 def blocks(body: dict) -> list[str]:
-    """What there is to copy, one by one."""
+    """What there is to copy, one by one. An empty one is none, though a store may still hold it."""
     copy = body.get("copy", [])
-    return [copy] if isinstance(copy, str) else list(copy)
+    return [command for command in ([copy] if isinstance(copy, str) else copy) if command.strip()]

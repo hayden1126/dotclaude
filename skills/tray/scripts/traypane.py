@@ -159,14 +159,14 @@ class Layers(NamedTuple):
         return cls(*map(int, words))
 
 
-def client_of(pane: str) -> str | None:
-    """The terminal he sees this pane's tab on: of those that show it, the one he used last. The window has to
-    be told, since tmux would take the last one used anywhere."""
+def client_of(pane: str, was: str = "") -> str | None:
+    """The terminal he sees this pane's tab on: of those that show it, `was`, or else the one he used last. The
+    window has to be told, since tmux would take the last one used anywhere."""
     window, *clients = tmux("display-message", "-p", "-t", pane, "#{window_id}", ";", "list-clients", "-F",
                             "#{window_id} #{client_control_mode} #{client_activity} #{client_name}").splitlines()
     shown = [(int(activity), name) for shows, control, activity, name in (c.split(" ", 3) for c in clients)
              if shows == window and control != "1"]
-    return max(shown)[1] if shown else None
+    return max(shown, key=lambda client: (client[1] == was, client))[1] if shown else None
 
 
 def plan(place: Place, wish: str | None, width: int, has_items: bool) -> tuple[int, str]:
@@ -324,11 +324,12 @@ class Pane(Program):
     def do_window(self, guide: int | None) -> None:
         self.open_window(Layers(guide is None, guide or 0, self.view.steps.get(guide, 0)))
 
-    def open_window(self, layers: Layers) -> None:
-        """The focus goes to the Tray first and stays there for as long as the window is open: what he
-        presses before it is there, or after it has gone, mustn't reach Claude."""
+    def open_window(self, layers: Layers, client: str = "") -> None:
+        """client: the terminal it was on, when it opens again. The focus goes to the Tray first and stays there
+        for as long as the window is open: what he presses before it is there, or after it has gone, mustn't
+        reach Claude."""
         with contextlib.suppress(TmuxFailed):
-            if not (client := client_of(self.me)):
+            if not (client := client_of(self.me, client)):
                 return
             if self.window:  # on a different terminal, and there is one at a time
                 with contextlib.suppress(TmuxFailed, subprocess.TimeoutExpired):
@@ -349,7 +350,7 @@ class Pane(Program):
         self.window, self.ended = None, time.monotonic()
         with contextlib.suppress(TmuxFailed, ValueError, TypeError):
             if (said := self.window_says()) and said != UP:
-                self.open_window(Layers.read(said.split()))
+                self.open_window(Layers.read(said.split()), self.client)
 
     def window_says(self) -> str:
         return tmux("show-options", "-p", "-q", "-v", "-t", self.me, AGAIN).strip()

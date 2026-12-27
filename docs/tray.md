@@ -64,11 +64,12 @@ counts there. The store refuses a tick or
 value on a paused step. The pause ends when the session answers under the step (`reply`), edits it, or when
 he takes it back. "Didn't work" and a question pause nothing.
 
-**A session** can add a step in the middle (`parent` with `after`), edit one, or answer under it. After an
-edit he sees the old commands above the new ones until he does something on the step. It brings a finished
-step back with `again` and the reason, and the steps that need it wait until he has done it once more. When
-it has dealt with everything, it withdraws the guide. That closes the steps too, and an undo opens them as
-they were.
+**A session** can add a step in the middle (`parent` with `after`), edit one, or answer under it. After
+an edit he sees the old commands above the new ones until he does something on the step. The details of
+an edit replace the old ones whole, and a value he had given goes back into his field if the step still
+asks for one. It brings a finished step back with `again` and the reason, and the steps that need it
+wait until he has done it once more. When it has dealt with everything, it withdraws the guide. That
+closes the steps too, and an undo opens them as they were.
 
 The store refuses to withdraw:
 
@@ -160,17 +161,19 @@ right when there is one.
 Ctrl-C and Ctrl-D never close it, and Alt with a key does nothing. A click that finishes something gives
 the focus back to Claude, and so does Enter on a text he began with a click. The letters that change an
 item do nothing until a row is selected with the arrows, so words meant for Claude don't tick or remove
-anything. For the same reason a letter counts for nothing within 0.4 seconds of a different one, unless an
-arrow or Tab came between them (`w` and `m` may follow each other, and `a` a Space or `x`). After a letter
-that is no key, or a paste, he is taken to be typing to Claude: the selected row is given up, no letter
-counts at any pace, and the last row says so, until an arrow, Tab, Enter, Esc or a click, or until he
-leaves the Tray. An arrow goes back to that row, and Esc to Claude. Only what is on the screen can be
-selected. A click counts for nothing where the rows moved less than 0.4 seconds ago, and a click or key
-does on an item that came or changed that recently. A key held down or pressed twice ticks, removes or
-takes back one item, not the next one too, unless the keyboard starts repeating later than those 0.4
-seconds. `a` on a row with no open item says that there is nothing to write on, and what follows counts as
-words for Claude as well. The selection moves on once the store has taken a tick or removal, so when that
-fails, a second try is for the same item.
+anything. For the same reason a letter counts for nothing within 0.4 seconds of a different one, unless
+an arrow or Tab came between them (`w` and `m` may follow each other, and `a` a Space or `x`). After a
+letter that is no key, or a paste, he is taken to be typing to Claude: the selected row is given up, no
+letter counts at any pace, and the last row says so, until an arrow, Tab, Enter, Esc or a click, or
+until he leaves the Tray. An arrow goes back to that row, and Esc to Claude. Nor does a letter count
+within 0.4 seconds after a session's change brought a guide to a different step. A guide stays at the
+step he has begun to write on. Only what is on the screen can be selected. A click counts for nothing
+where the rows moved less than 0.4 seconds ago, and a click or key does on an item that came or changed
+that recently. A key held down or pressed twice ticks, removes or takes back one item, not the next one
+too, unless the keyboard starts repeating later than those 0.4 seconds. `a` on a row with no open item
+says that there is nothing to write on, and what follows counts as words for Claude as well. The
+selection moves on once the store has taken a tick or removal, so when that fails, a second try is for
+the same item.
 
 **What he types** is stored with each key, so it outlives the pane. When the item changes meanwhile, Enter
 first shows him that, and sends only when pressed again after 0.4 seconds. The same goes for the Enter

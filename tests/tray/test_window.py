@@ -2,6 +2,7 @@
 a store of its own, and its life in a tmux server of the test's own. There a second tmux server is the
 terminal he sits at, since only a terminal shows what a popup draws. That part needs the Bash sandbox
 off, and skips without."""
+import json
 import os
 import re
 import subprocess
@@ -285,12 +286,111 @@ class TheGuide(OnAStore):
         self.does("d")
         self.assertEqual(self.item(self.steps[1])["state"], "ticked")
 
+    def replaced(self, view=None):
+        """A session puts a different step in the place of the one he is at."""
+        if view:
+            view.clock, self.program.view = self.clock, view
+
+        def show():
+            self.program.stamp = None
+            self.program.read_store(True)
+            view.rows(self.program.board, 60, 44) if view else self.look()
+        show()
+        self.clock.now += 1
+        if view:
+            view.on(Key("down"))
+        show()
+        self.clock.now += 1
+        show()
+        self.op("withdraw", id=self.steps[0], rev=1, reason="replaced")
+        show()
+        return show
+
+    def test_nor_are_the_letters_after_it(self):
+        """In the window and in the pane."""
+        for words in ("add ", "dddddddd", " d", "d ", "look", "p d"):
+            for is_pane in (False, True):
+                with self.subTest(words=words, is_pane=is_pane):
+                    self.setUp()
+                    show = self.replaced(traywindow.View(traylife.Settings()) if is_pane else None)
+                    for char in words:
+                        self.clock.now += 0.11
+                        self.program.on(Text(char))
+                        show()
+                    self.assertEqual((self.item(self.steps[1])["state"], self.program.view.field), ("open", None))
+
     def test_u_takes_back_nothing_outside_the_guide(self):
         traystore.hayden(self.d, KEY, {"do": "tick", "id": self.loose, "rev": 1, "text": None})
         self.look()
         self.does("u")
         self.assertEqual(self.item(self.loose)["state"], "ticked")
         self.assertIn("nothing to take back", self.text)
+
+    def test_he_goes_on_writing_when_the_session_answers_a_different_step(self):
+        self.does("d", "d", "l", "enter", "down", "a", Text("why ", True))
+        self.op("reply", id=self.steps[2], rev=self.rev(self.steps[2]), text="It is under DNS.")
+        self.look()
+        self.assertEqual((self.shown(), self.view.field, self.view.cut), (self.steps[3], self.steps[3], None))
+        self.does(Text("now", True), "enter")
+        self.assertEqual(self.d.execute("select data from event where what='question'").fetchone()[0], "why now")
+
+    def test_he_stays_at_a_step_he_began_to_write_on(self):
+        self.does("d", "d", "l", "enter", "down", "a", "esc")
+        self.op("reply", id=self.steps[2], rev=self.rev(self.steps[2]), text="It is under DNS.")
+        self.look()
+        self.assertEqual(self.shown(), self.steps[3])
+
+    def test_the_last_row_says_that_his_words_go_nowhere(self):
+        self.does("a", Text("why", True))
+        self.op("withdraw", id=self.steps[0], rev=1, reason="replaced")
+        self.look()
+        self.assertIsNotNone(self.view.cut)
+        self.assertIn("your words are kept", self.text)
+        self.assertNotIn("d done", self.text)
+
+    def test_an_empty_command_from_an_older_store_is_no_command(self):
+        for copy, there in (("", 0), ([""], 0), (["", "ls"], 1)):
+            with self.subTest(copy=copy):
+                self.d.execute("update item set body=? where id=?", (json.dumps({"copy": copy}), self.steps[0]))
+                copied = []
+                self.program.do_text = lambda text, target: copied.append(text)
+                self.look()
+                found = {hit[2] for row in self.view.hits for hit in row if hit[2] and hit[2][0] == "copy"}
+                self.assertEqual((len(found), "c copy" in self.text), (there, bool(there)))
+                self.does("c")
+                self.assertEqual(copied, ["ls"] * there)
+
+    def test_a_double_click_on_a_part_ticks_it_once(self):
+        ticked = lambda: self.d.execute("select count(*) from part").fetchone()[0]
+        for event in (Mouse, Key):
+            with self.subTest(event=event):
+                y = next(n for n, row in enumerate(self.rows) if "Starter plan" in row)
+                self.view.selected = "part", self.steps[0], "Starter plan"
+                was = ticked()
+                self.clock.now += 1
+                for _ in range(4):
+                    self.program.on(Mouse("press", self.rows[y].index("Starter plan") + 1, y) if event is Mouse
+                                    else Key("enter"))
+                    self.look()
+                    self.clock.now += 0.3
+                self.assertEqual(ticked(), 1 - was)
+
+    def test_no_key_reaches_a_step_that_does_not_show(self):
+        self.columns = 19
+        self.look()
+        self.does("d", " ", "a", "p", "l")
+        self.assertEqual((self.states(), self.view.field), ("." * 12, None))
+        self.columns = 150
+        self.look()
+        self.does("up", "d")
+        self.assertEqual(self.states()[0], "x")
+
+    def test_a_file_keeps_its_label_when_the_store_is_read_again(self):
+        self.op("edit", id=self.steps[0], rev=1, body={"file": "/a/b"})
+        self.look()
+        for _ in range(2):
+            self.assertEqual([i["id"] for i in self.view.open_files(self.program.board)], [self.steps[0]])
+            self.program.read_store(True)
 
     def test_space_is_for_a_part_and_never_for_the_step_that_has_them(self):
         for lost in (Mouse("move", 75, 20), Key("page down")):
@@ -299,6 +399,15 @@ class TheGuide(OnAStore):
                 self.view.selected = None
                 self.does(" ")
                 self.assertEqual(self.states(), "." * 12)
+
+    def test_space_with_something_else_of_the_step_selected(self):
+        self.op("edit", id=self.steps[0], rev=1, body={"parts": ["one"], "copy": "ls"})
+        self.look()
+        self.does("a", "esc", " ", "tab", "tab", " ")
+        self.assertEqual(self.states(), "." * 12)
+        self.clock.now += 1
+        self.type(" did it")  # a Space that ticks nothing is still the start of words
+        self.assertEqual(self.states(), "." * 12)
 
     def test_it_draws_at_any_size(self):
         """With each step in turn, one of them paused and one done again."""
@@ -343,6 +452,15 @@ class TheGuide(OnAStore):
 
 class TheWhole(OnAStore):
     is_whole = True
+
+    def test_what_he_answers_stays_in_sight(self):
+        item = self.op("add", kind="waiting", title="Which?", body={"text": "Starter or Pro"})["id"]
+        self.look()
+        self.click("Answer")
+        self.assertEqual(self.view.field, item)
+        self.assertIn("Starter or Pro", self.text)
+        self.does("esc")
+        self.assertIn("Starter or Pro", self.text)
 
     def test_a_guide_opens_over_it_and_closes_to_it(self):
         self.assertIn("Look at the page", self.text)
@@ -423,6 +541,19 @@ class Behind(unittest.TestCase):
 
 class ItsLife(unittest.TestCase):
     """What the two programs do around their loop, with no tmux."""
+
+    def test_it_opens_again_on_the_terminal_it_was_on(self):
+        said = "@1\n@1 0 50 /dev/pts/1\n@1 0 90 /dev/pts/2\n@2 0 99 /dev/pts/3\n"
+        with mock.patch.object(traypane, "tmux", lambda *a: said):
+            self.assertEqual(traypane.client_of("%2"), "/dev/pts/2")
+            self.assertEqual(traypane.client_of("%2", "/dev/pts/1"), "/dev/pts/1")
+            self.assertEqual(traypane.client_of("%2", "/dev/pts/3"), "/dev/pts/2")  # it shows a different tab now
+        pane = self.program(traypane.Pane)
+        pane.me, pane.client, pane.window = "%2", "/dev/pts/1", mock.Mock(poll=lambda: 0)
+        with mock.patch.object(traypane, "tmux", lambda *a: "1 0 0 0 0"), \
+                mock.patch.object(traypane, "client_of", return_value=None) as client_of:
+            pane.look_at_window()
+        client_of.assert_called_once_with("%2", "/dev/pts/1")
 
     def program(self, kind=traylife.Program):
         out = kind.__new__(kind)
