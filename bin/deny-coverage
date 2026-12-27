@@ -30,8 +30,8 @@ checkout, or one with a checkout below it, stays out of that list, since a deny 
 from the project's own sessions: the fix is to install the tool outside it. A link counts as what it
 points at. It prints per checkout, with the rule for one no session
 works in (a cloned SDK) or one an excluded command runs from. The checkout setup runs from, and
-~/dotclaude, are skipped: denyWrite covers sandboxed Bash there, and a rule would take the tree from
-its own sessions.
+~/dotclaude, are skipped: settings.json and merge-settings.py give their code its own denyWrite
+lines and Edit deny rules, and a rule on the whole tree would take the docs from their sessions.
 
 Known limit: it follows a script's commands only at a command position (a line's start, after `;`,
 `&`, `|`, `then` or `do`), and only when the path is literal, under $HOME or ~, or relative to the

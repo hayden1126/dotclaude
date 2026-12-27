@@ -239,7 +239,7 @@ The plugin, `tray-store`, `tray-pane`, `tray-hook` and the modules beside them, 
 `stop_check.py` they import run outside the Bash sandbox, as the hooks do. Sandboxed Bash can write neither those files, nor the store, nor the
 switch: the skills link and the state dir are under Edit deny rules and the sandbox's `denyWrite`
 (`tests/delegation/test_settings.py`, `test_the_tray_needs_no_deny_rule_of_its_own`). An install from a
-lane is protected by the install hold (`docs/lanes.md`, S3).
+lane adds the same rules for that lane's copies while it is live (`docs/lanes.md`, S3).
 
 `tray-store` has no command that ticks or answers. The function that does is `hayden()` in
 `traystore.py`, for the pane. A command that runs outside the sandbox could call it, or send keys to the

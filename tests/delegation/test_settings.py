@@ -940,8 +940,8 @@ class Baseline(unittest.TestCase):
 
     def test_lane_sync_main_s_store_is_write_protected_both_ways(self):
         # lane sync-main checks a merge out from its store (DA15/DA16) and refuses to build one
-        # unless the live settings hold both rules (store_guard), so this is the one path that
-        # is an Edit deny and a denyWrite line at once.
+        # unless the live settings hold both rules (store_guard), so like dotclaude's own guard
+        # code it is an Edit deny and a denyWrite line at once.
         self.assertIn("Edit(~/.local/state/dotclaude/verified/**)", S["permissions"]["deny"])
         self.assertIn("~/.local/state/dotclaude/verified",
                       S["sandbox"]["filesystem"]["denyWrite"])
@@ -1029,6 +1029,28 @@ class Baseline(unittest.TestCase):
                      "~/.cache/claude-sandbox/npm/x", "~/dotclaude/README.md",
                      "~/dotclaude-lanes/x/README.md", "~/code/x/.claude/notes.md",
                      "~/code/x/settings.json", "~/code/x/data.jsonl", "~/scratch/x", "~/Downloads/x", "~/.claude/settings.machine.json"):
+            self.assertFalse(self.edit_denied(path), path)
+
+    def test_every_dotclaude_deny_write_path_is_edit_denied_too(self):
+        # A denyWrite line binds sandboxed Bash only, and these run outside the sandbox. The
+        # denyWrite lines stay beside the rules: pass-respawn reads only those. A dir's rule ends
+        # in /**, the one form excluded_guard reads.
+        deny = S["permissions"]["deny"]
+        paths = [p for p in S["sandbox"]["filesystem"]["denyWrite"] if p.startswith("~/dotclaude/")]
+        self.assertIn("~/dotclaude/hooks", paths)
+        want = {f"Edit({p}/**)" if os.path.isdir(os.path.join(REPO, p[len("~/dotclaude/"):]))
+                else f"Edit({p})" for p in paths}
+        self.assertEqual({r for r in deny if r.startswith("Edit(~/dotclaude/")}, want)
+        for path in ("hooks/new.py", "skills/x/scripts/y", "tests/setup/test_x.py", "setup.sh"):
+            self.assertTrue(self.edit_denied("~/dotclaude/" + path), path)
+
+    def test_the_guard_code_rules_leave_other_checkouts_and_the_docs_open(self):
+        # Work goes on in lanes and agent worktrees, and the lead writes the status docs.
+        for path in ("~/dotclaude/STATUS.md", "~/dotclaude/PLAN.md", "~/dotclaude/README.md",
+                     "~/dotclaude/docs/lanes.md", "~/dotclaude/templates/PLAN.md",
+                     "~/dotclaude/.claude/worktrees/agent-x/hooks/y.py",
+                     "~/dotclaude/.claude/worktrees/agent-x/setup.sh",
+                     "~/dotclaude-lanes/x/hooks/y.py", "~/dotclaude-lanes/x/setup.sh"):
             self.assertFalse(self.edit_denied(path), path)
 
     def test_project_settings_and_transcripts_are_edit_denied(self):

@@ -35,7 +35,7 @@ fallback() {  # fallback WHY: the module gave no verdict
     local dir=${XDG_STATE_HOME:-${HOME:-}/.local/state}/dotclaude
     { mkdir -p "$dir" && printf '%s deny cannot-run %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" \
         >> "$dir/delete-guard.log"; } 2>/dev/null
-    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "delete-guard could not judge this command (%s), so it refuses a sandbox-off command that names a delete. Run the delete sandboxed, or fix the guard: hooks/delete-guard.sh and delete_guard.py in dotclaude, log delete-guard.log in the dotclaude state dir."}}\n' "$1"
+    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "delete-guard could not judge this command (%s), so it refuses a sandbox-off command that names a delete. Run the delete sandboxed, or fix the guard: hooks/delete-guard.sh and delete_guard.py in dotclaude, in a lane or worktree that is not installed, log delete-guard.log in the dotclaude state dir."}}\n' "$1"
     exit 0
 }
 

@@ -66,7 +66,7 @@ fallback() {  # fallback WHY: the module gave no verdict
     local dir=${XDG_STATE_HOME:-${HOME:-}/.local/state}/dotclaude
     { mkdir -p "$dir" && printf '%s deny cannot-run %s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" \
         "$tool" "$1" >> "$dir/overwrite-guard.log"; } 2>/dev/null
-    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "overwrite-guard could not judge this call (%s), so it refuses one that may overwrite a file. Change an existing file with Edit, create a new one with Write, or append with >>. To fix the guard: hooks/overwrite-guard.sh and overwrite_guard.py in dotclaude, log overwrite-guard.log in the dotclaude state dir."}}\n' "$1"
+    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "overwrite-guard could not judge this call (%s), so it refuses one that may overwrite a file. Change an existing file with Edit, create a new one with Write, or append with >>. To fix the guard: hooks/overwrite-guard.sh and overwrite_guard.py in dotclaude, in a lane or worktree that is not installed, log overwrite-guard.log in the dotclaude state dir."}}\n' "$1"
     exit 0
 }
 

@@ -109,7 +109,7 @@ fallback() {  # fallback WHY: the module gave no verdict
     local dir=${XDG_STATE_HOME:-${HOME:-}/.local/state}/dotclaude
     { mkdir -p "$dir" && printf '%s deny cannot-run %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$1" \
         >> "$dir/lane-guard.log"; } 2>/dev/null
-    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "lane-guard could not judge this write (%s), so it refuses edits to lane records, lanes data and the root STATUS.md. `lane note` still writes your own record. To fix the guard: hooks/lane-guard.sh and lane_guard.py in dotclaude (Edit works on them), log lane-guard.log in the dotclaude state dir."}}\n' "$1"
+    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "lane-guard could not judge this write (%s), so it refuses edits to lane records, lanes data and the root STATUS.md. `lane note` still writes your own record. To fix the guard: hooks/lane-guard.sh and lane_guard.py in dotclaude, in a lane or worktree that is not installed, log lane-guard.log in the dotclaude state dir."}}\n' "$1"
     exit 0
 }
 

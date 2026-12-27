@@ -191,12 +191,14 @@ class MergeCli(unittest.TestCase):
         r = run(MERGE, self.base, os.path.join(self.dir.name, "absent.json"), self.live(""))
         self.assertEqual((r.returncode, r.stdout), (0, '{"a":   [1]}\n'))
 
-    def protect(self, checkout, deny, live=None):
-        """merge-settings --checkout under a fake HOME, with a baseline denyWrite of `deny`."""
+    def protect(self, checkout, deny, live=None, rules=()):
+        """merge-settings --checkout under a fake HOME, with a baseline denyWrite of `deny` and
+        permissions.deny of `rules`."""
         home = os.path.join(self.dir.name, "home")
         os.makedirs(checkout, exist_ok=True)
         with open(self.base, "w") as f:
-            json.dump({"sandbox": {"filesystem": {"denyWrite": deny}}}, f)
+            json.dump({"sandbox": {"filesystem": {"denyWrite": deny}},
+                       **({"permissions": {"deny": list(rules)}} if rules else {})}, f)
         args = [MERGE, "--checkout", checkout, self.base, os.path.join(self.dir.name, "absent.json")]
         return run(*args, *([live] if live else []), env=dict(os.environ, HOME=home))
 
@@ -212,6 +214,96 @@ class MergeCli(unittest.TestCase):
         back = self.protect(main, deny, self.live(installed.stdout))
         self.assertEqual((back.returncode, back.stderr), (0, ""))
         self.assertNotIn(os.path.realpath(lane), back.stdout)
+
+    # What settings.json holds, in small: a dir and a file, each in both lists, among others.
+    DENY = ["~/dotclaude/settings.json", "~/dotclaude/hooks", "~/.claude/hooks"]
+    RULES = ["Bash(git push --force)", "Edit(~/dotclaude/settings.json)", "Edit(~/.config/**)",
+             "Edit(~/dotclaude/hooks/**)", "Edit(//**/.claude/settings.json)"]
+
+    def checkouts(self):
+        """The main checkout and two lanes under this test's fake HOME, as real paths."""
+        home = os.path.realpath(os.path.join(self.dir.name, "home"))
+        return [os.path.join(home, p) for p in ("dotclaude", "dotclaude-lanes/a", "dotclaude-lanes/b")]
+
+    def test_a_lane_install_denies_edits_to_its_own_copies(self):
+        # The Edit and Write tools aren't sandboxed, so denyWrite alone leaves them the live code.
+        _, lane, _ = self.checkouts()
+        r = self.protect(lane, self.DENY, rules=self.RULES)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["permissions"]["deny"],
+                         self.RULES + [f"Edit(/{lane}/settings.json)", f"Edit(/{lane}/hooks/**)"])
+        self.assertEqual(out["sandbox"]["filesystem"]["denyWrite"],
+                         self.DENY + [lane + "/settings.json", lane + "/hooks"])
+        # The refusal itself can't say what to do, so the install does.
+        self.assertRegex(r.stderr, "(?s)Edit.*reinstall from the main checkout")
+
+    def test_the_edit_rules_follow_the_install(self):
+        # Main, lane a, lane b, main: each install names its own checkout only, and none calls
+        # the last one's copies a reset, whose advice would keep them.
+        main, a, b = self.checkouts()
+        live = self.protect(main, self.DENY, rules=self.RULES).stdout
+        self.assertEqual(json.loads(live)["permissions"]["deny"], self.RULES)
+        for checkout, other in ((a, b), (b, a), (main, b)):
+            with self.subTest(checkout):
+                r = self.protect(checkout, self.DENY, self.live(live), self.RULES)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertNotIn("resets", r.stderr)
+                self.assertNotIn(other, r.stdout)
+                self.assertEqual(f"Edit(/{checkout}/hooks/**)" in r.stdout, checkout != main)
+                live = r.stdout
+        with open(self.base) as f:
+            self.assertEqual(live, f.read())
+
+    def test_a_dropped_deny_rule_is_still_a_reset(self):
+        # Only a whole set of copies is a checkout's: a rule added by hand, one that looks like
+        # half a set included, is named when the baseline drops it.
+        main, a, _ = self.checkouts()
+        for rule in ("Edit(~/mine/**)", f"Edit(/{a}/hooks/**)", f"Edit(/{a}/settings.json)",
+                     {"not": "a rule"}):
+            with self.subTest(rule):
+                r = self.protect(main, self.DENY,
+                                 self.live({"permissions": {"deny": [*self.RULES, rule]}}), self.RULES)
+                self.assertIn("the baseline resets permissions", r.stderr)
+
+    def test_a_dotclaude_line_the_baseline_drops_is_a_reset(self):
+        # ~/dotclaude's own lines are never taken for a checkout's copies of themselves.
+        main, _, _ = self.checkouts()
+        live = {"sandbox": {"filesystem": {"denyWrite": [*self.DENY, "~/dotclaude/old"]}}}
+        self.assertIn("the baseline resets sandbox", self.protect(main, self.DENY, self.live(live)).stderr)
+
+    def test_a_checkout_path_a_rule_can_t_name_stops(self):
+        # In a rule these characters are a pattern, so the copy would cover the wrong paths.
+        for name in ("a*", "a?", "a[b", "a]b", "a\\b", "a\nb"):
+            with self.subTest(name):
+                r = self.protect(os.path.join(self.dir.name, name), self.DENY, rules=self.RULES)
+                self.assertEqual((r.returncode, r.stdout), (1, ""))
+                self.assertIn("can't name", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+        for name in ("my copy (2)", "R&D", "Ben's", "a#b", "a!b", "a{b}", "é"):  # literal there
+            with self.subTest(name):
+                r = self.protect(os.path.join(self.dir.name, name), self.DENY, rules=self.RULES)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(f"/{name}/hooks/**)", "".join(json.loads(r.stdout)["permissions"]["deny"]))
+
+    def test_a_windows_checkout_is_spelled_as_claude_code_matches_it(self):
+        # git-bash with a Windows Python: realpath gives C:\\..., and rules match /c/...
+        self.assertEqual(merge_settings.rule_root("C:\\Users\\me\\dotclaude"), "/c/Users/me/dotclaude")
+        self.assertEqual(merge_settings.rule_root("/home/me/dotclaude"), "/home/me/dotclaude")
+
+    def test_an_overlay_rule_that_equals_a_copy_is_no_reset(self):
+        # The live list then holds one string for both, and the next install keeps it.
+        main, a, _ = self.checkouts()
+        overlay = self.overlay(json.dumps({"permissions": {"deny": [f"Edit(/{a}/hooks/**)"]}}))
+        live = ""
+        for checkout in (a, a, main):
+            with self.subTest(checkout):
+                self.protect(checkout, self.DENY, rules=self.RULES)   # writes the baseline
+                r = run(MERGE, "--checkout", checkout, self.base, overlay, self.live(live),
+                        env=dict(os.environ, HOME=os.path.join(self.dir.name, "home")))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertNotIn("resets", r.stderr)
+                live = r.stdout
 
     def test_a_bad_flag_prints_usage(self):
         for args in (["--checkout"], ["--checkout=x", self.base], [self.base, "--checkout", "x"]):
@@ -250,16 +342,20 @@ class MergeCli(unittest.TestCase):
                  if p.startswith("~/dotclaude/")}
         self.assertLessEqual(sources, names)
         lane = os.path.join(self.dir.name, "lane")
-        deny = merge_settings.protect_checkout(base, lane, home=self.dir.name)
-        deny = deny["sandbox"]["filesystem"]["denyWrite"]
-        self.assertLessEqual({os.path.join(os.path.realpath(lane), n) for n in sources}, set(deny))
+        out = merge_settings.protect_checkout(base, lane, home=self.dir.name)
+        lane = os.path.realpath(lane)
+        self.assertLessEqual({os.path.join(lane, n) for n in sources},
+                             set(out["sandbox"]["filesystem"]["denyWrite"]))
+        rules = {r.removesuffix("/**)").removesuffix(")") for r in out["permissions"]["deny"]}
+        self.assertLessEqual({f"Edit(/{lane}/{n}" for n in sources}, rules)
 
     def test_a_lane_install_with_an_overlay_and_a_live_file(self):
         # setup.sh's call shape: the overlay's ~/dotclaude paths get the lane's copies too, and
         # a live-only key is kept.
         lane = os.path.realpath(os.path.join(self.dir.name, "x"))
         overlay = self.overlay(json.dumps(
-            {"sandbox": {"filesystem": {"denyWrite": ["~/dotclaude/local"]}}}))
+            {"sandbox": {"filesystem": {"denyWrite": ["~/dotclaude/local"]}},
+             "permissions": {"deny": ["Edit(~/dotclaude/local/**)", "Edit(~/x/**)"]}}))
         os.makedirs(lane)
         with open(self.base, "w") as f:
             json.dump({"sandbox": {"filesystem": {"denyWrite": ["~/dotclaude/hooks"]}}}, f)
@@ -270,6 +366,8 @@ class MergeCli(unittest.TestCase):
         self.assertEqual(out["sandbox"]["filesystem"]["denyWrite"],
                          ["~/dotclaude/hooks", "~/dotclaude/local", lane + "/hooks",
                           lane + "/local"])
+        self.assertEqual(out["permissions"]["deny"],
+                         ["Edit(~/dotclaude/local/**)", "Edit(~/x/**)", f"Edit(/{lane}/local/**)"])
         self.assertEqual(out["model"], "opus")
 
     def test_a_symlinked_dotclaude_is_the_main_checkout(self):
@@ -770,7 +868,8 @@ PYTHON_NON_CALLS = {
         '"permissionDecision": "deny", "permissionDecisionReason": "delete-guard '
         'could not judge this command (%s), so it refuses a sandbox-off command that '
         'names a delete. Run the delete sandboxed, or fix the guard: '
-        'hooks/delete-guard.sh and delete_guard.py in dotclaude, log delete-guard.log'
+        'hooks/delete-guard.sh and delete_guard.py in dotclaude, in a lane or '
+        'worktree that is not installed, log delete-guard.log'
         ' in the dotclaude state dir."}}\\n\' "$1"',),
     "hooks/overwrite-guard.sh": (  # its deny when the guard can't run
         'printf \'{"hookSpecificOutput": {"hookEventName": "PreToolUse", '
@@ -778,14 +877,16 @@ PYTHON_NON_CALLS = {
         'could not judge this call (%s), so it refuses one that may overwrite a file.'
         ' Change an existing file with Edit, create a new one with Write, or append '
         'with >>. To fix the guard: hooks/overwrite-guard.sh and overwrite_guard.py '
-        'in dotclaude, log overwrite-guard.log in the dotclaude state dir."}}\\n\' "$1"',),
+        'in dotclaude, in a lane or worktree that is not installed, '
+        'log overwrite-guard.log in the dotclaude state dir."}}\\n\' "$1"',),
     "hooks/lane-guard.sh": (  # its deny when the guard can't run
         'printf \'{"hookSpecificOutput": {"hookEventName": "PreToolUse", '
         '"permissionDecision": "deny", "permissionDecisionReason": "lane-guard could '
         'not judge this write (%s), so it refuses edits to lane records, lanes data '
         'and the root STATUS.md. `lane note` still writes your own record. To fix the'
-        ' guard: hooks/lane-guard.sh and lane_guard.py in dotclaude (Edit works on '
-        'them), log lane-guard.log in the dotclaude state dir."}}\\n\' "$1"',),
+        ' guard: hooks/lane-guard.sh and lane_guard.py in dotclaude, in a '
+        'lane or worktree that is not installed, '
+        'log lane-guard.log in the dotclaude state dir."}}\\n\' "$1"',),
     "tmux/pass-last": (  # the reader's paths, run later by a strict call
         'render="${self:+${self%/*}/../hooks/md_render.py}"$\'\\n\'"$HOME/.claude/hooks/md_render.py"',),
 }
