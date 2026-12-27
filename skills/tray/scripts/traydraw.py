@@ -152,6 +152,7 @@ class Line(NamedTuple):
     target: tuple | None = None
     back: str | None = None
     indent: int = 0  # columns before its background starts
+    label: Seg | None = None  # what stands in those
 
 
 def cells(segs: list[Seg]) -> int:
@@ -233,7 +234,7 @@ class Painter:
         return seg._replace(text=seg.text[len(start):])
 
     def line(self, line: Line, columns: int) -> "Painter":
-        self.put([], line.indent)
+        self.put([line.label] if line.label else [], line.indent)
         return self.put(line.segs, columns - line.indent, line.back, line.target)
 
 

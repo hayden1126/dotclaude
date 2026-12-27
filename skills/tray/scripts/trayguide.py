@@ -5,7 +5,7 @@ what he is typing. traysteps.py has the rules."""
 import traysteps
 from traydraw import (
     BLUE, DIM, GREEN, LINK, PAGE, RED, TEXT, WHITE, YELLOW, Line, Seg, body_text, cells, chip, chop,
-    clean, code_of, in_a_row, mix, spread, wrap,
+    clean, code_of, cut, in_a_row, mix, spread, wrap,
 )
 from trayterm import width
 
@@ -36,8 +36,7 @@ def labelled(label: str, rows: list[Line], at: int, colour: str = DIM) -> list[L
     if lead < at + LABELS - 1:
         return [Line([Seg(" " * at), Seg(label, colour, True)]), *rows]
     segs = first.segs if first.indent else [first.segs[0]._replace(text=first.segs[0].text[lead:]), *first.segs[1:]]
-    segs = [seg._replace(back=seg.back or first.back) for seg in segs if seg.text]
-    return [Line([Seg(" " * at), Seg(label.ljust(lead - at), colour, True), *segs], first.target), *rest]
+    return [first._replace(segs=segs, indent=lead, label=Seg(" " * at + label, colour, True)), *rest]
 
 
 def texts(text: str, columns: int, indent: int, colour: str = TEXT) -> list[Line]:
@@ -49,26 +48,26 @@ def turn(view, step: dict, steps: list[dict], columns: int, indent: int) -> list
     who, talk, held = clean(view.author(step)), step["talk"], traysteps.held_by(step, steps)
     has_answer = bool(talk) and talk[-1][0] != "Hayden"
     lead, colour, text = "Your turn", GREEN, ""
-    if traysteps.is_finished(steps):
+    if step["wrong"]:  # also of a finished one
+        lead, colour, text = f"{who}'s turn", YELLOW, "It checks what you wrote. Nothing to do here now."
+    elif traysteps.is_finished(steps):
         lead, text = "All done", f"Now it's {who}'s turn."
     elif traysteps.is_done(step):
         lead = "Done"
-    elif step["wrong"]:
-        lead, colour, text = f"{who}'s turn", YELLOW, "It checks what you wrote. Nothing to do here now."
     elif held:
         lead, colour = f"Waits on step {traysteps.number(held, steps)}", YELLOW
         text = "That one is being checked." if held["wrong"] else "That one has to be done again first."
+    elif step["again"]:
+        text = f"Do this again: {in_a_row(step['again'])}" + (f" ({who} is reading what you wrote.)" if step["asked"] else "")
     elif step["asked"]:
         text = f"{who} is reading what you wrote. You can go on."
-    elif step["again"]:
-        text = f"Do this again: {clean(step['again'])}"
     elif has_answer or step["was"]:
         text = f"{who} {'answered and changed' if has_answer and step['was'] else 'answered' if has_answer else 'changed'}" \
             + (" the step." if step["was"] else ".")
-    first, room = [Seg(" " * indent), Seg(f"● {lead}", colour, True)], columns - indent
-    if text and width(f"● {lead}  {text}") <= room:
-        return [Line([*first, Seg(f"  {text}")])]
-    return [Line(first), *(texts(text, columns, indent + 2) if text else [])]
+    first, here = [Seg(" " * indent), Seg(f"● {lead}", colour, True)], ("at", step["id"])  # so it shows with the title
+    if text and width(f"● {lead}  {text}") <= columns - indent:
+        return [Line([*first, Seg(f"  {text}")], here)]
+    return [Line(first, here), *(row._replace(target=here) for row in (texts(text, columns, indent + 2) if text else []))]
 
 
 def flag(step: dict, steps: list[dict]) -> Seg | None:
@@ -77,10 +76,10 @@ def flag(step: dict, steps: list[dict]) -> Seg | None:
         return Seg("checking", YELLOW)
     if traysteps.is_done(step):
         return None
-    if step["again"]:
-        return Seg("do again", GREEN)
     if held := traysteps.held_by(step, steps):
         return Seg(f"waits on {traysteps.number(held, steps)}", DIM)
+    if step["again"]:
+        return Seg("do again", GREEN)
     if step["asked"]:
         return Seg("asked", DIM)
     return Seg("changed", GREEN) if step["was"] else None
@@ -92,10 +91,9 @@ def last_done(steps: list[dict]) -> dict | None:
 
 def step_row(view, step: dict, steps: list[dict], is_here: bool, columns: int, indent: int) -> Line:
     done = traysteps.is_done(step)
-    if done and not is_here:
-        right = [chip(view.icons.undo, "undo", step["id"])]
-    else:
-        right = [said] if (said := flag(step, steps)) else []
+    marks = [flag(step, steps), Seg("not sent", YELLOW) if view.unsent(step) and not is_here else None,
+             chip(view.icons.undo, "undo", step["id"]) if done and not is_here else None]
+    right = spaced([mark for mark in marks if mark], " ")
     size = width(str(len(steps)))
     return Line(spread(
         [Seg(" " * indent), Seg(f"{view.icons.done} " if done else "  ", GREEN),
@@ -204,15 +202,16 @@ def what_to_do(view, step: dict, steps: list[dict], columns: int, at: int, inden
         parts += [Line([Seg(pad), Seg("  ") if n else box, Seg(row, DIM if is_on else TEXT)],
                        ("part", step["id"], part)) for n, row in enumerate(wrap(part, room - 2))]
     do.append(parts)
-    if step["was"] and not is_done:
-        do.append([Line([Seg(pad), Seg(row, DIM)]) for old in traysteps.blocks(step["was"])
-                   if old not in traysteps.blocks(body)
-                   for row in folded("was: " + traysteps.filled(old, steps)[0], room)])
-    do += commands(view, step, steps, columns, indent)
+    old = [Line([Seg(pad), Seg(row, DIM)]) for block in (traysteps.blocks(step["was"]) if step["was"] and not is_done else [])
+           if block not in traysteps.blocks(body) for row in folded(traysteps.filled(block, steps)[0], room)]
+    paste = commands(view, step, steps, columns, indent)
+    do += [] if old else paste
     if "file" in body:
         do.append(file_rows(view, step, steps, columns, indent))
     do = [group for group in do if group]
     out += [labelled("Do", do[0], at), *do[1:]] if do else []
+    if old:
+        out += [labelled("Was", old, at), *([labelled("Now", paste[0], at), *paste[1:]] if paste else [])]
     if text := body_text(step, "see"):
         out.append(labelled("Check", texts(text, columns, indent), at))
     return out
@@ -240,7 +239,9 @@ def fields(view, step: dict, steps: list[dict], columns: int, at: int, indent: i
         return out
     if step["body"].get("ask") and not traysteps.is_done(step) and (
             writes == "" or view.draft(step) or not traysteps.is_paused(step, steps)):
-        return [*out, labelled("Value", view.typing_rows(step, columns, indent), at)]
+        ask = body_text(step, "ask")
+        hint = texts(ask, columns, indent, DIM) if writes == "" or view.draft(step) or not view.has_room(ask, columns - indent) else []
+        return [*out, labelled("Value", [*hint, *view.typing_rows(step, columns, indent)], at)]
     if view.draft(step):  # a value no field is for now: nothing asks for one any more, or a different one was given
         out.append([line._replace(target=None) for line in view.unsent_rows(step, columns, at, [""])])
     if step["body"].get("ask") and step["answer"]:
@@ -251,40 +252,51 @@ def fields(view, step: dict, steps: list[dict], columns: int, at: int, indent: i
 def buttons(view, step: dict, steps: list[dict], columns: int, indent: int = 0) -> list[Line]:
     """One to press when all went well, and the rest as words beside it, or under it."""
     here, is_paused, pad = step["id"], traysteps.is_paused(step, steps), Seg(" " * indent)
+    if step["wrong"]:
+        return in_rows([chip("take it back", "fine", here), chip("write more", "say", "question", here)], columns, indent, " ")
     if traysteps.is_done(step):
         now = traysteps.current(steps)
-        first = [chip("undo", "undo", here)]
-        if now and not view.is_window:
-            first += [Seg(" "), chip(f"back to step {traysteps.number(now, steps)}", "step", now["id"])]
-        return [Line([pad, *first])]
-    if step["wrong"]:
-        return [Line([pad, chip("take it back", "fine", here), Seg(" "), chip("write more", "say", "question", here)])]
+        back = [chip(f"back to step {traysteps.number(now, steps)}", "step", now["id"])] if now and not view.is_window else []
+        return in_rows([chip("undo", "undo", here), *back], columns, indent, " ")
     first = [] if is_paused or step["body"].get("ask") else [Seg("  done  ", PAGE, True, ("tick", here), GREEN)]
     links = [Seg(name, LINK, target=("say", act, here)) for act, (name, _) in SAYS.items()
              if act != "failed" or not is_paused]
     beside = [pad, *first, Seg("   "), *spaced([Seg("not right?", DIM), *links])]
     if first and cells(beside) <= columns:
         return [Line(beside)]
-    rows, row = [], [Seg("not right?", DIM)]
-    for link in links:
-        if indent + cells(spaced([*row, link])) > columns:
-            rows, row = [*rows, row], []
-        row.append(link)
-    return [*([Line([pad, *first]), Line([])] if first else []), *(Line([pad, *spaced(row)]) for row in [*rows, row])]
+    return [*([Line([pad, *first]), Line([])] if first else []), *in_rows([Seg("not right?", DIM), *links], columns, indent)]
 
 
-def spaced(segs: list[Seg]) -> list[Seg]:
-    return [part for n, seg in enumerate(segs) for part in ([Seg("  ")] if n else []) + [seg]]
+def spaced(segs: list[Seg], gap: str = "  ") -> list[Seg]:
+    return [part for n, seg in enumerate(segs) for part in ([Seg(gap)] if n else []) + [seg]]
+
+
+def in_rows(segs: list[Seg], columns: int, indent: int, gap: str = "  ") -> list[Line]:
+    """In as many rows as they need."""
+    rows: list[list[Seg]] = []
+    for seg in segs:
+        if rows and indent + cells(spaced([*rows[-1], seg], gap)) <= columns:
+            rows[-1].append(seg)
+        else:
+            rows.append([seg])
+    return [Line([Seg(" " * indent), *spaced(row, gap)]) for row in rows]
+
+
+def elsewhere(view, here: dict, steps: list[dict], columns: int, indent: int) -> list[Line]:
+    """Where the other steps don't show: those with a text he hasn't sent, to go back to it."""
+    return [Line([Seg(" " * indent), Seg(cut(f"not sent on step {traysteps.number(s, steps)}: {in_a_row(text)}", columns - indent), YELLOW)],
+                 ("step", s["id"])) for s in steps if s is not here and (acts := view.unsent(s)) and (text := view.draft(s, acts[0]))]
 
 
 def keys(step: dict, steps: list[dict], is_window: bool = False) -> list[str]:
     """What the letters do on it, the most useful first."""
     is_done, is_paused = traysteps.is_done(step), traysteps.is_paused(step, steps)
     out = []
-    if not is_done:
+    if step["wrong"]:
+        out += ["l it's fine", "a ask"]
+    elif not is_done:
         out += [*([] if is_paused or step["body"].get("ask") else ["d done"]),
-                *([] if is_paused else ["p didn't work"]),
-                "l it's fine" if step["wrong"] else "l looks wrong", "a ask"]
+                *([] if is_paused else ["p didn't work"]), "l looks wrong", "a ask"]
     if traysteps.blocks(step["body"]) and not is_paused:
         out.append("c copy")
     return [*out, "u undo"] if is_done or is_window and last_done(steps) else out
@@ -300,7 +312,8 @@ def rows(view, guide: dict, columns: int, indent: int = 0) -> list[Line]:
     steps, target = guide["steps"], ("open", guide["id"])
     is_done, new = traysteps.is_finished(steps), [Seg("new ", YELLOW, True)] if guide["new"] else []
     if not view.is_open(target) or not steps:
-        right = [*new, Seg(f"{'checking' if is_done else progress(steps)} ", DIM)]
+        right = [*new, *([Seg("not sent ", YELLOW)] if any(map(view.unsent, steps)) else []),
+                 Seg(f"{'checking' if is_done else progress(steps)} ", DIM)]
         right += window_chip(view, guide, columns - indent - 4 - cells(right) - 1)
         box = Seg(f"{view.icons.done if is_done else view.icons.box} ", GREEN if is_done else YELLOW, True)
         title = wrap(guide["title"], columns - indent - 4 - cells(right) - 1)
@@ -317,6 +330,8 @@ def rows(view, guide: dict, columns: int, indent: int = 0) -> list[Line]:
         out += [step_row(view, s, steps, s is here, columns, indent) for s in steps]
         if then := body_text(guide, "then"):
             out += [Line([]), *texts(f"Then {clean(view.author(guide))}: {then}", columns, indent, DIM)]
+    else:
+        out += elsewhere(view, here, steps, columns, indent)
     out += [Line([]), *turn(view, here, steps, columns, indent), Line([]), *head(view, here, steps, columns, indent)]
     for group in step_groups(view, here, steps, columns, indent):
         out += [Line([]), *group]
@@ -363,13 +378,16 @@ def steps_list(view, guide: dict, columns: int) -> list[Line]:
     return out
 
 
-def step_page(view, step: dict, steps: list[dict], columns: int, is_low: bool = False) -> tuple[list[Line], list[Line]]:
-    """The right half: what scrolls, and the buttons, which stay. is_low: there are few rows, so what his keys
+def step_page(view, step: dict, steps: list[dict], columns: int, is_alone: bool, is_low: bool = False,
+) -> tuple[list[Line], list[Line]]:
+    """The right half: what scrolls, and the buttons, which stay. is_alone: there is no left half. is_low: there are few rows, so what his keys
     act on comes first, and the buttons take no more than they need."""
     title, whose = head(view, step, steps, columns, 0), turn(view, step, steps, columns, 0)
     top = [*title, *whose] if is_low else [*whose, Line([]), *title]
     for group in step_groups(view, step, steps, columns):
         top += [Line([]), *group]
+    if is_alone and (others := elsewhere(view, step, steps, columns, 0)):
+        top += [Line([]), *others]
     foot = buttons(view, step, steps, columns)
     if is_low:
         return top, [row for row in foot if row.segs]

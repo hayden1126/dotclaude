@@ -69,10 +69,13 @@ sent", to copy or clear.
 - Its number and title, and how long ago a session last wrote it once that is more than a day.
 - His last words on it and the answer, with "2 earlier" to unfold the rest.
 - When to stop, what to do, how to check that it worked, and the value it asks for, each with its name in a
-  column at the left, or above it where a guide has fewer than 30 columns.
+  column at the left, or above it where a guide has fewer than 30 columns. A changed command shows twice, as "Was"
+  and "Now".
 - One button, "done", and beside it what to press when it isn't right: "didn't work", "looks wrong" and "ask".
 
-While a step is paused, what to do on it is folded behind "show the step". A text he hasn't sent always shows.
+While a step is paused, what to do on it is folded behind "show the step". A text he hasn't sent never folds with it.
+One that he left on a different step shows as "not sent", on that step's row in the list or as a line of its own where
+the list isn't there. In a low window the title comes first, so that it is on the screen with the buttons.
 
 **"Looks wrong" pauses the step,** and every step that needs it, at any depth. A withdrawn step no
 longer counts there. The store refuses a tick or value on a paused step. The pause ends when the session
@@ -183,7 +186,7 @@ an arrow or Tab came between them (`w` and `m` may follow each other, and `a` a 
 letter that is no key, or a paste, he is taken to be typing to Claude: the selected row is given up, no
 letter counts at any pace, and the last row says so, until an arrow, Tab, Enter, Esc or a click, or
 until he leaves the Tray. An arrow goes back to that row, and Esc to Claude. Nor does a letter count
-within 0.4 seconds after a session's change brought a guide to a different step. A guide stays at the
+within 0.4 seconds after a session's change brought a guide to a different step, or took away what the letter was for. A guide stays at the
 step he has begun to write on. Only what is on the screen can be selected. A click counts for nothing
 where the rows moved less than 0.4 seconds ago, and a click or key does on an item that came or changed
 that recently. A key held down or pressed twice ticks, removes or takes back one item, not the next one
@@ -229,8 +232,9 @@ sent included.
 **Keys** are those of the pane, but `m` and `w` do nothing. On a guide the letters are for the step that shows,
 with nothing to select first, and Space ticks a step only when it has no parts. In the whole Tray, `d`, `p`, `l`,
 `a`, `c` and `u` are for the step that shows too while nothing is selected, as after a click: that of the one
-guide that is unfolded, or of several the one he last used. The last row lists them. After a letter that is no key, or a
-paste, letters are keys again once he has pressed none for a second. These differ too:
+guide that is unfolded, or of several the one he last used. The last row lists them. They do nothing while a
+different item is lit under the pointer, since that looks selected. After a letter that is no key, or a paste, letters are
+keys again once he has pressed nothing for a second, and Enter and Backspace count as words until then. These differ too:
 
 | Key | What it does |
 |---|---|

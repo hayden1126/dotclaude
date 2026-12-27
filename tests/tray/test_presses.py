@@ -32,6 +32,14 @@ BREAKAGES = {
     "a letter is for the first of several guides": ("traywindow.py", "guides[0] if len(guides) == 1 else None", "guides[0] if guides else None"),
     "a letter with nothing selected is for a step he doesn't see": (
         "traywindow.py", "if not guide or not self.in_sight(self.step_of(guide)):", "if not guide:"),
+    "a letter is for the guide while a different item is lit": (
+        "traywindow.py", 'return guide if not (guide and lit) or', "return guide if True or"),
+    "a letter is for the guide he used first": ("traywindow.py", 'self.used = item.get("parent") or item["id"]',
+                                                'self.used = self.used or item.get("parent") or item["id"]'),
+    "what a session takes away hands its letters on": ("trayview.py", "self.clock() - self.turned < STILL and", "False and"),
+    "Backspace ends his words": ("traywindow.py", "            self.acted = self.clock()  # he is still at it\n", ""),
+    "one letter of his words opens a field": (
+        "trayview.py", "        if self.is_talking:\n            pass\n", "        if self.is_talking and text[0] != 'p':\n            pass\n"),
     "a short pause ends his words": ("traywindow.py", "self.clock() - self.acted >= QUIET", "self.clock() - self.acted >= 0.45"),
     "the letters after a word count": (
         "trayview.py", "        if self.is_talking:\n            pass\n        elif step", "        if step"),
@@ -57,7 +65,7 @@ BREAKAGES = {
     "a pasted key takes the words before it": ("trayview.py", "traysteps.SECRET.search(new):", "False:"),
     "a late key takes the words beside it": ("traystore.py", "where item=? and act=?\", (item, act))", "where item=?\", (item,))"),
     "a value begun on a step that asks for none any more is hidden": (
-        "trayguide.py", "out += [line._replace(target=None) for line in view.unsent_rows(step, columns, at, [\"\"])]", "pass"),
+        "trayguide.py", "out.append([line._replace(target=None) for line in view.unsent_rows(step, columns, at, [\"\"])])", "pass"),
     "unsent words are folded away with a paused step": (
         "trayguide.py", "    out += fields(view, step, steps, columns, at, indent)  # always",
         "    if not is_paused or view.is_open(target):\n        out += fields(view, step, steps, columns, at, indent)  # always"),

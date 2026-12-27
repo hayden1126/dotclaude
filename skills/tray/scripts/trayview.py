@@ -57,7 +57,7 @@ class Frame(NamedTuple):
     latest: int | None
 
 
-ROWS = ("open", "type", "at", "part", "copy", "step")  # the kinds of target that letters act on
+ROWS = ("open", "type", "at", "part", "copy", "step", "fold")  # the kinds of target that letters act on
 LETTERS = set(" xucamwhdpl")  # those that are keys
 STEP_LETTERS = set(" cdpl")  # and of those, what step_letter has for a step
 UNDONE = ("tick", "answer", "value", "remove")  # the acts that `u` takes back
@@ -130,6 +130,8 @@ class View:
         self.moved: dict[int, float] = {}  # when a different one took its place, and not by his doing
         self.led: int | None = None  # the guide he has just gone to a step of
         self.left: tuple | None = None  # the row that words took the selection from
+        self.aimed: int | None = None  # the item or step his letters are for, as drawn
+        self.turned = float("-inf")  # when a different one took its place, and not by his doing
         self.is_from_h = False  # whether `h` selected the row he is on, and no arrow
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
         self.entered = float("-inf")  # when Enter last did something else than sending
@@ -166,6 +168,7 @@ class View:
 
     def saved(self, do: str, number: int) -> list[tuple]:
         """The store took it. An answer he takes back is his to change, as unsent words."""
+        self.led = number  # so what his letters are for changes by his own doing
         if self.answered() in (("tick", number), ("remove", number)):  # step_saved has its own for a step
             self.selected = self.reveal = self.neighbour(number) or (
                 ("checked", "") if do == "tick" else ("closed",))
@@ -367,7 +370,8 @@ class View:
                     *(Line([Seg(" " * start + row, DIM)]) for row in wrap("Enter sends · Esc keeps it for later", room))]
         target = ("type", number, *more)
         if not draft:
-            hint = clean(body_text(item, "ask")) if item.get("parent") else "Answer" if item["kind"] == "waiting" \
+            ask = clean(body_text(item, "ask"))  # which stands over it where it has no room here
+            hint = (ask if self.has_room(ask, room) else "Write it here") if item.get("parent") else "Answer" if item["kind"] == "waiting" \
                 else "Write the session a note"
             text = cut(f"{self.icons.pencil} {hint}", room)
             field = [Seg(text + " " * (room - width(text)), ON_FIELD, target=target, back=FIELD)]
@@ -380,6 +384,9 @@ class View:
         return [Line([*self.before_pencil(start, target),
                       Seg(text + " " * (room - width(text)), WHITE, True, target, FIELD),
                       Seg(FIELD_END, YELLOW, False, target, FIELD), clear], target)]
+
+    def has_room(self, ask: str, room: int) -> bool:
+        return "\n" not in ask and width(clean(ask)) + 2 <= room
 
     def expand_chip(self, guide: int | None = None) -> list[Seg]:
         """Opens the window: the whole Tray, or one guide. A wide icon is trimmed as the pencil is, by a box
@@ -560,11 +567,19 @@ class View:
         if board:
             self.forget(board, is_news)
         rows = draw()
+        aim, self.aimed = self.aimed, self.aim()
+        if is_news and aim != self.aimed and self.led is None:
+            self.turned = self.clock()
         self.look_at_steps()
         self.frames = [f for f in self.frames if last.until - f.until < STILL]
         if (self.hits, self.revs, self.latest) != last[1:]:
             self.frames.append(last)
         return rows
+
+    def aim(self) -> int | None:
+        """What his letters are for: the item of the selected row, or of a guide the step it shows."""
+        item = self.shown_step(self.selected_row())
+        return item["id"] if item else None
 
     def look_at_steps(self) -> None:
         """Notes when a guide goes to a different step by itself, as when a session took the one that showed."""
@@ -736,7 +751,8 @@ class View:
             parts = ["This isn't Claude's pane", "Esc goes there"]
         elif item and item.get("parent") and self.in_sight(item):
             steps = self.item(item["parent"])["steps"]
-            parts = [*(["space tick"] if kind == "part" else []), *trayguide.keys(item, steps)]
+            parts = [*(["space tick"] if kind == "part" else ["Enter open or close"] if kind == "fold" else []),
+                     *trayguide.keys(item, steps)]
             while len(parts) > 1 and width(" · ".join(parts)) > columns:
                 parts.pop()
         elif kind == "open" and (row := self.item(rest[0])) and row["kind"] == "guide":
@@ -757,7 +773,7 @@ class View:
     def on(self, event) -> list[tuple]:
         match event:
             case Mouse("move", x, y):
-                self.hover, self.selected = self.hit(self.hits, x, y), None
+                self.hover, self.selected, self.is_from_h = self.hit(self.hits, x, y), None, False
             case Mouse("press", x, y):
                 return self.press(self.hit(self.hits, x, y), x, y)
             case Mouse(("wheel up" | "wheel down") as way, x, y):
@@ -793,7 +809,7 @@ class View:
     def press(self, target: tuple | None, x: int, y: int) -> list[tuple]:
         """A click. What moved under his pointer a moment ago isn't what he aimed at, and neither
         is what the first click of a double click brought there."""
-        self.cut, self.is_talking = None, False
+        self.cut, self.is_talking, self.is_from_h = None, False, False
         for frame in self.recent():
             if self.hit(frame.hits, x, y) != target:
                 return []
@@ -1059,8 +1075,9 @@ class View:
         self.acted = self.clock()
         if self.is_talking:
             pass
-        elif step and self.clock() - self.moved.get(step["parent"], float("-inf")) < STILL:
-            if text[0] == "a":  # he meant the step that was there, and so do the words he goes on with
+        elif step and self.clock() - self.moved.get(step["parent"], float("-inf")) < STILL \
+                or self.clock() - self.turned < STILL and text not in ("h", "m", "w"):
+            if text[0] == "a":  # he meant what was there, and so do the words he goes on with
                 self.talk()
         elif step and not self.in_sight(step) and text != "x":  # its guide's row is selected, which ends at the edge
             self.reveal = "at", step["id"]
@@ -1099,8 +1116,12 @@ class View:
         return []
 
     def in_sight(self, step: dict) -> bool:
-        """Whether he sees the step that a letter would be for."""
-        return self.selected[0] != "open" or self.is_shown(("at", step["id"]))
+        """Whether he sees the step that a letter would be for: any row of it, such as its buttons, but not its row in
+        the list of steps."""
+        if self.selected and self.selected[0] != "open":
+            return True
+        return any(stop.target[0] != "step" and number_of(stop.target) == step["id"] and self.is_shown(stop.target)
+                   for stop in self.stops)
 
     def selected_row(self) -> dict | None:
         """The item his letters are about. A finished or closed one has a place and no more, but for a
@@ -1115,15 +1136,15 @@ class View:
         if text not in STEP_LETTERS:
             return []
         kind = self.selected[0] if self.selected else ""
-        if kind == "copy" and text == "c" or kind == "part" and text == " ":
+        if kind == "copy" and text == "c" or kind in ("part", "fold") and text == " ":
             return self.act(self.selected)
         if text == "c":
             blocks = traysteps.blocks(step["body"])
             return self.act(("copy", step["id"], 0 if blocks else None)) if blocks or "file" in step["body"] else []
-        if traysteps.is_done(step):
-            return []
         if text == "l" and step["wrong"]:
             return self.act(("fine", step["id"]))
+        if traysteps.is_done(step):
+            return []
         if text != "l" and (why := traysteps.why_paused(step, self.item(step["parent"])["steps"])):
             self.said(step["id"], f"Not saved: {why}")  # and no word to the store, where the pause may have ended
             return []

@@ -14,6 +14,7 @@ GAP = 3
 LOW = 8             # rows for a step, with fewer of which its title comes first
 QUIET = 1.0         # seconds with no key after which letters are keys again
 SILENT = "What you type goes nowhere · Esc close"
+IN_WORDS = ("enter", "backspace", "delete", "left", "right", "home", "end")
 ALONE = set("dplacu")  # the letters that act with nothing selected: not `x`, which would remove the guide
 
 
@@ -30,6 +31,7 @@ class WindowView(View):
         self.is_hidden = False  # whether there is no room for what a key would act on
         self.layered = float("-inf")  # when he last closed the guide over the whole Tray
         self.used: int | None = None  # the guide he last did something in
+        self.is_alone = False  # whether his last letter came with nothing selected
 
     def starts_open(self, target: tuple) -> bool:
         """All that needs him is unfolded, and what is finished is folded."""
@@ -56,6 +58,9 @@ class WindowView(View):
             self.talk()  # he can't see what a letter would be for, also when there is room again
             return []
         guide, is_typing = self.shown_guide(), self.typing_on() is not None
+        if self.is_talking and not is_typing and isinstance(event, Key) and event.name in IN_WORDS:
+            self.acted = self.clock()  # he is still at it
+            return []
         match event:
             case Key("ctrl-f"):
                 return [("shut", "ctrl-f")]
@@ -70,7 +75,7 @@ class WindowView(View):
         return [act for act in super().on(event) if act != ("leave",)]
 
     def rest(self) -> None:
-        """After a pause he is done with the words that were no keys. The pane beside Claude stays silent."""
+        """After a pause he is done with the words that were no keys, Enter and Backspace among them. The pane beside Claude stays silent."""
         if self.is_talking and self.clock() - self.acted >= QUIET:
             self.is_talking = False
 
@@ -110,7 +115,7 @@ class WindowView(View):
     def step_saved(self, do: str, step: dict) -> None:
         super().step_saved(do, step)
         self.is_led = True
-        if self.guide:  # there the step is what his keys act on, with nothing selected
+        if self.guide or self.is_alone:  # then the step is what his keys act on, with nothing selected
             self.selected = None
 
     def to_part(self, way: int) -> list[tuple]:
@@ -133,18 +138,27 @@ class WindowView(View):
 
     def only_guide(self) -> dict | None:
         """In the whole Tray with nothing selected, the guide whose step his letters are for: the one that is
-        unfolded, and of several the one he last used."""
+        unfolded, and of several the one he last used. None while the row of something else is lit under his
+        pointer, since that looks selected."""
         if self.selected or self.shown_guide():
             return None
         guides = [i for i in self.all_items(self.board) if i["kind"] == "guide" and i["state"] == "open" and self.shown_step(i)]
-        return next((g for g in guides if g["id"] == self.used), guides[0] if len(guides) == 1 else None)
+        guide = next((g for g in guides if g["id"] == self.used), guides[0] if len(guides) == 1 else None)
+        number = number_of(self.hover)
+        lit = self.item(number) if number and any(number_of(s.target) == number and self.is_shown(s.target) for s in self.stops) else None
+        return guide if not (guide and lit) or guide["id"] in (lit["id"], lit.get("parent")) else None
+
+    def aim(self) -> int | None:
+        guide = self.only_guide()
+        return self.step_of(guide)["id"] if guide else super().aim()
 
     def in_sight(self, step: dict) -> bool:
-        return bool(self.shown_guide()) or (super().in_sight(step) if self.selected else self.is_shown(("at", step["id"])))
+        return bool(self.shown_guide()) or super().in_sight(step)
 
     def letter(self, text: str) -> list[tuple]:
         """With nothing selected, as after a click, a letter is for the step he sees, as if its guide's row were
         selected."""
+        self.is_alone = not self.selected
         guide = self.only_guide() if text[0] in ALONE else None
         if not guide or not self.in_sight(self.step_of(guide)):
             return self.any_letter(text)
@@ -326,13 +340,13 @@ class WindowView(View):
         listed = LIST if size >= WITH_LIST else 0
         page = size - 6 - (listed + 5 if listed else 0)
         rows = trayguide.steps_list(self, guide, listed) if listed else []
-        pages = {s["id"]: trayguide.step_page(self, s, steps, page) for s in steps}
+        pages = {s["id"]: trayguide.step_page(self, s, steps, page, not listed) for s in steps}
         body, foot = pages[here["id"]]
         # as tall as the tallest step, so that it keeps its size from one to the next
         tall = max(len(rows), *(len(top) + 1 + len(end) for top, end in pages.values()))
         top = picture.bar_rows + 2 if lines > 30 else 0
         if lines - top - 4 - len(foot) - len(self.bands(self.board, size - 6)) < LOW:
-            body, foot = trayguide.step_page(self, here, steps, page, True)
+            body, foot = trayguide.step_page(self, here, steps, page, not listed, True)
         news = self.news(size - 6, lines - top - 4 - len(foot))
         shown = max(len(foot) + 1, min(tall, lines - top - 4 - len(news)))
         self.stops, self.heights = [], {"step": (shown - len(foot), len(body))}

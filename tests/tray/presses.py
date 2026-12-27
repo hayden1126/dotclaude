@@ -57,7 +57,8 @@ class Broken(AssertionError):
 class Story:
     def __init__(self, seed):
         self.random, self.now, self.log = random.Random(seed), 100.0, []
-        self.touched = set()  # the guides he did anything in, or selected a row of
+        self.last = set()  # the guide he did something in last, and those he may have since: clicked or selected in
+        self.aim, self.turned = None, -9.0  # what his letters are for, and when a session last changed that
         self.had, self.but, self.is_due, self.is_clicked = {}, set(), True, False  # see kept(); rule 7
         self.changes = self.texts = 0
         self.d = traystore.connect(":memory:")
@@ -185,7 +186,9 @@ class Story:
             return [Text("u")]
         if self.view.field and kind < .25:
             return [Key(self.random.choice(("enter", "enter", "esc", *NAMES)))]
-        if self.view.field and self.random.random() < .3 and (beside := [
+        if self.is_window and not (self.view.selected or self.view.field or self.view.shown_guide()) and kind > .9:
+            return [Key("page down"), Text(self.random.choice("dplacu"))]  # with the step out of sight, as it may be
+        if self.view.field and self.random.random() < (.6 if self.view.missed else .3) and (beside := [
                 (first, y) for y, row in enumerate(self.view.hits) for first, _, target in row
                 if target and target[0] in ("say", "type") and target[1] == self.view.field]):
             return [Mouse("press", *self.random.choice(beside))]  # to write something else on the same step
@@ -211,6 +214,7 @@ class Story:
 
     def look(self, is_his):
         """What the program does between two events, and which steps came to show by nobody's key."""
+        was = self.aim
         self.is_due = self.random.random() < (.4 if self.view.missed else .8)
         if self.d.total_changes != self.changes:  # as with a store that a different process writes to
             self.program.stamp, self.changes = None, self.d.total_changes
@@ -225,6 +229,9 @@ class Story:
         shown = {i["id"]: self.view.step_of(i)["id"] for i in board["items"] if i["kind"] == "guide" and i["steps"]}
         self.shown = {guide: (step, self.now if not is_his and guide in self.shown and self.shown[guide][0] != step
                               else self.shown.get(guide, (0, 0))[1]) for guide, step in shown.items()}
+        self.aim = (self.view.selected, self.view.aim())
+        if not is_his and was and self.aim != was:
+            self.turned = self.now
         self.kept()
 
     def kept(self):
@@ -257,7 +264,10 @@ class Story:
         is_talking = self.is_talking
         if isinstance(event, Text) and self.view.typing_on() is None:
             self.last_text = self.now
-        if isinstance(event, Mouse) and event.what == "press" or isinstance(event, Key) and event.name in ENDS_TALK:
+        if is_talking and self.is_window and isinstance(event, Key) and event.name in traywindow.IN_WORDS \
+                and self.view.typing_on() is None:
+            self.last_text = self.now
+        elif isinstance(event, Mouse) and event.what == "press" or isinstance(event, Key) and event.name in ENDS_TALK:
             self.is_talking = False
         elif isinstance(event, Text) and self.view.typing_on() is None and (event.is_paste or {*event.text} - {*" xucamwhdpl"}):
             self.is_talking = True
@@ -269,18 +279,26 @@ class Story:
         place = view.hit(view.hits, event.x, event.y) if isinstance(event, Mouse) else None
         items = {i["id"]: dict(i) for i in view.all_items(view.board)}
         shown, text, is_hidden = self.shown, self.text, self.columns < trayview.SMALL
-        there = {trayview.number_of(target) for row in view.hits for *_, target in row}  # the items with a row of theirs on it
+        there = {trayview.number_of(stop.target) for stop in view.stops if stop.target[0] != "step" and view.is_shown(stop.target)}
+        lit = {trayview.number_of(target) for row in view.hits for *_, target in row if target == view.hover}
         if field is not None and (isinstance(event, Text) or event in (Key("backspace"), Key("delete"))):
             self.but.add((field, doing))
         if place and place[0] == "clear":
             self.but.add((place[1], "".join(place[2:])))
         for target in (was, place if isinstance(event, Mouse) and event.what == "press" else None):
             if target and (number := next((n for n in target[1:] if type(n) is int), None)) in items:
-                self.touched.add(items[number].get("parent") or number)
+                self.last.add(items[number].get("parent") or number)
         self.program.on(event)
         if isinstance(event, Text) and field is None and not was:
             for number in {item for _, item, _ in self.acts} | ({view.field} if view.field is not None else set()):
-                self.alone(event, items, number, text, there)
+                self.alone(event, items, number, text, there, lit)
+        opened = isinstance(event, Text) and field is None and view.field
+        self.rule(not opened or not is_talking and (not is_in_a_word or event.text[0] == "a"), "a word opened a field", event)
+        for number in {item for _, item, _ in self.acts} | ({view.field} if opened else set()):
+            if isinstance(event, Text) and field is None:
+                self.rule(self.now - self.turned >= trayview.STILL, "a letter for what has just come", event, number)
+            if (it := items.get(number)) and (it.get("parent") or it["kind"] == "guide"):
+                self.last = {it.get("parent") or number}
         if view.field is not None and view.field != field:
             self.is_clicked = isinstance(event, Mouse)
             if isinstance(event, Text) and len(event.text) > 1:  # "add it" is `a` and the first words
@@ -314,7 +332,7 @@ class Story:
             if do == "untick" and was and was[0] in ("at", "step") and items[was[1]]["state"] in ("ticked", "answered"):
                 self.rule(item == was[1], "u took back something else", item, was)
             if do != "untick" and was and was[0] == "open" and it.get("parent") and self.columns >= 40 and not getattr(view, "guide", None):
-                self.rule(it["title"] in text, "a key on a step below the edge", do, item)
+                self.rule(it["title"] in text or item in there, "a key on a step below the edge", do, item)
             if do != "untick" and it.get("parent"):
                 step, came = shown.get(it["parent"], (None, 0))
                 self.rule(step == item, "a key on a step that doesn't show", do, item, step)
@@ -324,7 +342,7 @@ class Story:
         if isinstance(event, Text) and field is not None:
             self.typed, self.was_typed = (field, before[:at] + event.text + before[at:]), before
 
-    def alone(self, event, items, number, text, there):
+    def alone(self, event, items, number, text, there, lit):
         """A letter did something with nothing selected: only in the window, on the step that shows, and with more than
         one guide unfolded only in one he has used."""
         it, view = items[number], self.view
@@ -334,10 +352,11 @@ class Story:
         if it.get("parent") and not guide:
             others = [i for i in items.values() if i["kind"] == "guide" and i["state"] == "open" and i["steps"]
                       and i["id"] != it["parent"] and view.is_open(("open", i["id"]))]
-            self.rule(not others or it["parent"] in self.touched, "a letter for one of several guides", event, number)
+            self.rule(not others or it["parent"] in self.last, "a letter for one of several guides", event, number)
+            self.rule(not {n for n in lit if n in items} - {number, it["parent"]} - {
+                n for n in lit if n in items and items[n].get("parent") == it["parent"]}, "a letter while something else is lit", event, lit)
             self.rule(event.text == "u" or self.columns < 40 or it["title"] in text or number in there,
                       "a letter for a step that isn't on the screen", event, number)
-        self.touched.add(it.get("parent") or number)
 
     def failing(self, real):
         """A function of the store that finds it locked while it is down."""
@@ -378,10 +397,11 @@ class Story:
             if self.is_window and not self.is_down and not self.view.missed and self.random.random() < (.1 if self.view.field else .01):
                 self.open_again()
             pause = self.random.choice((.05, .2, .5, 1))
-            for n, event in enumerate(self.event(is_changed)):
+            events = self.event(is_changed)
+            for n, event in enumerate(events):
                 self.now += pause
                 self.log.append((round(self.now, 2), event))
-                self.press(event, n > 0 and pause < trayview.STILL)
+                self.press(event, n > 0 and isinstance(events[n - 1], Text) and pause < trayview.STILL)
                 self.look(True)
                 if self.typed and self.view.typing_on() == self.typed[0]:
                     item = self.view.item(self.typed[0]) or {}

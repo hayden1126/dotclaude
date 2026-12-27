@@ -100,6 +100,13 @@ class OnAStore(unittest.TestCase):
             self.program.on(Key(event) if isinstance(event, str) else event)
             self.look()
 
+    def place(self, text):
+        return next((row.index(text), y) for y, row in enumerate(self.rows) if text in row)
+
+    def asked(self):
+        """What he said of any step."""
+        return [tuple(r) for r in self.d.execute("select item, what, data from event where actor='Hayden' and what!='tick'")]
+
     def click(self, text, nth=0):
         found = [(row.index(text) + 1, y) for y, row in enumerate(self.rows) if text in row]
         self.assertGreater(len(found), nth, f"no {text!r}:\n{self.text}")
@@ -792,10 +799,10 @@ class TheGuide(OnAStore):
         self.op("edit", id=self.steps[5], rev=1, body={"copy": ["ls", "hook <domain>"]})
         self.look()
         self.does(*["down"] * 4)
-        self.assertNotIn("was: ", self.text)
+        self.assertNotIn("Was ", self.text)
         self.does("down")
-        self.assertIn("was: hook --dry-run <domain>", self.text)
-        self.assertNotIn("was: hook <domain>", self.text)
+        self.assertRegex(self.text, r"Was +hook --dry-run <domain>")
+        self.assertNotRegex(self.text, r"Was +hook <domain>")
 
     def test_it_draws_at_any_size(self):
         """With each step in turn, one of them paused and one done again."""
@@ -881,6 +888,102 @@ class TheWhole(OnAStore):
         self.look()
         self.does("d")
         self.assertEqual(self.states(), "." * 12)
+
+    def test_not_while_a_different_item_is_lit(self):
+        """A row under the pointer looks like a selected one."""
+        item = self.op("add", kind="waiting", title="Which plan?")["id"]
+        self.look()
+        self.does(Mouse("move", *self.place("Which plan?")))
+        self.assertNotIn("d done", self.text)
+        self.does("a", Text("Starter", True), "enter", "esc", "d", "c")
+        self.assertEqual((self.states()[0], self.item(item)["state"], self.asked()), (".", "open", []))
+        self.does(Mouse("move", *self.place("Open the account")))
+        self.assertIn("d done", self.text)
+        self.does("d")
+        self.assertEqual(self.states()[0], "x")
+
+    def test_what_a_session_takes_away_leaves_its_letters_to_nobody(self):
+        """He meant the item or guide that was there a moment ago."""
+        for which in ("item", "guide"):
+            for is_soon in (True, False):
+                with self.subTest(which=which, is_soon=is_soon):
+                    self.setUp()
+                    other = self.op("add", kind="guide", title="Second", steps=[{"title": "Other 1"}, {"title": "Other 2"}])
+                    self.look()
+                    self.view.used = other["id"]
+                    gone = self.loose if which == "item" else self.guide
+                    self.view.selected = "open", gone
+                    self.clock.now += 1
+                    self.look()
+                    self.op("withdraw", id=gone, rev=1, reason="done")
+                    self.look()
+                    self.clock.now += 0.1 if is_soon else 1
+                    self.program.on(Text("d"))
+                    self.assertEqual(self.item(other["steps"][0])["state"], "open" if is_soon else "ticked")
+
+    def test_any_key_of_his_words_keeps_letters_silent(self):
+        for key in ("backspace", "enter"):
+            self.does("I")
+            for _ in range(4):
+                self.clock.now += 0.3
+                self.program.on(Key(key))
+            self.clock.now += 0.1
+            self.program.on(Text("d"))
+            self.assertEqual(self.states(), "." * 12, key)
+
+    def test_a_letter_leaves_nothing_selected(self):
+        for key in "dddu":
+            self.does(key)
+            self.assertIsNone(self.view.selected)
+            self.assertIn("u undo", self.text)
+        only = self.op("add", kind="guide", title="Second", steps=[{"title": "Only"}])
+        self.look()
+        self.view.used = only["id"]
+        self.does("d", "x")
+        self.assertEqual((self.item(only["steps"][0])["state"], self.item(only["id"])["state"]), ("ticked", "open"))
+
+    def test_the_guide_he_used_last_changes_with_each_use(self):
+        other = self.op("add", kind="guide", title="Second", steps=[{"title": f"Other {n}"} for n in range(3)])
+        self.look()
+        for nth, guide in enumerate((self.guide, other["id"], self.guide)):
+            self.click(" done ", nth % 2)
+            self.assertEqual(self.view.aim(), self.view.step_of(self.view.item(guide))["id"])
+
+    def test_each_letter_that_the_last_row_lists_does_something(self):
+        def called_wrong(): self.does("l", "enter")
+        def after_h(): self.does("d", "h", Mouse("move", 0, 0))
+        def on_a_fold(): self.does("l", "enter"); self.view.selected = "fold", self.steps[0], "step"
+        def to_copy(): self.view.act(("step", self.steps[4]))
+        def finished(): self.does("d"); self.view.act(("step", self.steps[0]))
+        for case in (lambda: None, called_wrong, after_h, on_a_fold, to_copy, finished):
+            for self.is_whole in (True, False):
+                for key in "dplacu":
+                    with self.subTest(case=case.__name__, is_whole=self.is_whole, key=key):
+                        self.setUp()
+                        self.op("withdraw", id=self.loose, rev=1, reason="done")
+                        self.look()
+                        case()
+                        self.look()
+                        self.clock.now += 1
+                        if f" {key} " not in self.rows[max(y for y, row in enumerate(self.rows) if "╰" in row)]:
+                            continue
+                        acts = self.view.on(Text(key))
+                        self.assertTrue(acts or self.view.field)
+
+    def test_the_buttons_in_sight_are_enough(self):
+        """A step longer than the window, scrolled to its end."""
+        self.does("d", "d", "d")
+        self.view.act(("step", self.steps[5]))
+        self.op("edit", id=self.steps[5], rev=1, body={"copy": [f"run {n}" for n in range(30)]})
+        self.lines = 14
+        self.look()
+        self.view.offsets["left"] = 45
+        self.look()
+        self.assertNotIn("Turn on the reports", self.text)
+        self.assertIn("run ", self.text)
+        self.assertIn("d done", self.text)
+        self.does("l")
+        self.assertEqual((self.view.field, self.view.doing), (self.steps[5], "problem"))
 
     def test_of_two_guides_letters_are_for_the_one_he_last_used(self):
         other = self.op("add", kind="guide", title="Second", steps=[{"title": f"Other {n}"} for n in range(3)])
@@ -1101,7 +1204,61 @@ class ItsLook(OnAStore):
         self.op("edit", id=step, rev=self.rev(step), body={"copy": "read -r K"})
         self.look()
         self.assertRegex(self.text, r"● Your turn +lane-a changed the step\.")
-        self.assertRegex(self.text, r"(?s)was: read -rs K.*read -r K +copy")
+        self.assertRegex(self.text, r"(?s)Was +read -rs K.*Now[ │]+read -r K +copy")
+
+    def test_why_to_do_it_again_stays_while_he_writes_about_it(self):
+        step = self.steps[0]
+        self.does("d")
+        self.op("edit", id=step, rev=self.rev(step), again="use the shop account")
+        self.look()
+        self.does("p", "enter")
+        self.assertIn("use the shop account", self.text)
+        self.assertRegex(self.text, r"lane-a is[ │\n]+reading what you wrote|lane-a is reading")
+
+    def test_words_left_on_a_step_that_does_not_show_leave_a_mark(self):
+        self.does("a", Text("Which plan", True), "esc", "d")
+        self.assertIn("not sent on step 1: Which plan", self.text)
+        self.click("step 2 of 12")
+        self.assertRegex(self.text, r"Open the account +not sent ")
+        self.click("step 2 of 12")
+        self.view.act(("open", self.guide))
+        self.look()
+        self.assertRegex(self.text, r"Set up the mail +.*not sent 1 of 12")
+        self.view.act(("open", self.guide))
+        self.look()
+        self.click("not sent on step 1")
+        self.assertRegex(self.text, r"(?s)1\. Open the account.*Which plan +not sent")
+        self.does("esc")
+        self.view.guide = self.guide  # its own window, wide with the list of steps and narrow without
+        self.view.go_to(self.view.item(self.guide)["steps"][1])
+        for self.columns, text in ((150, r"Open the account +not sent "), (60, "not sent on step 1: Which plan")):
+            self.look()
+            self.assertRegex(self.text, text)
+
+    def test_a_finished_step_he_calls_wrong_is_being_checked(self):
+        self.does("l", Text("no such menu", True), "esc", "d")
+        self.click("not sent on step 1")
+        self.click("no such menu")
+        self.does("enter")
+        self.assertIn("● lane-a's turn", self.text)
+        self.click("take it back")
+        self.assertIn("● Done", self.text)
+
+    def test_a_long_ask_shows_whole_also_while_he_types(self):
+        ask = "Paste the project ref from Settings, General: the 20 letters that stand under its name there, not its title"
+        self.op("edit", id=self.steps[3], rev=1, body={"fills": "<domain>", "ask": ask})
+        self.view.act(("step", self.steps[3]))
+        self.look()
+        whole = lambda: " ".join(re.sub(r"[│╭╮╰╯─]", " ", self.text).split())
+        self.assertIn("not its title", whole())
+        self.does("d", Text("abc", True))
+        self.assertIn("not its title", whole())
+
+    def test_going_to_a_step_shows_whose_turn_it_is(self):
+        self.op("edit", id=self.steps[1], rev=1, body={"text": "\n".join(f"line {n}" for n in range(80))})
+        self.look()
+        self.does("d")
+        self.assertIn("● Your turn", self.text)
 
     def test_how_old_it_is_shows_once_that_matters(self):
         self.assertNotIn("written", self.text)
