@@ -1081,7 +1081,7 @@ sonnet sessions a day. The checks therefore split by cost (Hayden's call, 2026-0
 
 | Check | What it runs | When |
 |---|---|---|
-| Quick canary (`canary --quick`, about 7 s, no model calls) | the command inventory's tests (`test_settings.Inventory`) against the installed `claude`, tmux and git, so a new `claude` flag or subcommand fails it; `claude sandbox status` (the sandbox on, Bash auto-allow off); the strings our hooks read (`CANARY_STRINGS`), searched in the `claude` binary; the installed `watch-guard.sh`, run with a no-op main-thread payload and a throwaway state dir, which must exit 0 and log nothing (proving the link and the import) | by itself, in the background, on the first session of a new version |
+| Quick canary (`canary --quick`, about 7 s, no model calls) | the command inventory's tests (`test_settings.Inventory`) against the installed `claude`, tmux and git, so a flag or subcommand new in `claude --help` fails it; `claude sandbox status` (the sandbox on, Bash auto-allow off); the strings our hooks read (`CANARY_STRINGS`), searched in the `claude` binary; the installed `watch-guard.sh`, run with a no-op main-thread payload and a throwaway state dir, which must exit 0 and log nothing (proving the link and the import) | by itself, in the background, on the first session of a new version |
 | Audit (`audit`) | the enforcement audit above, over the window since the last one | by itself, once a day |
 | Full canary (`canary`) | the quick tier, then the whole live harness (`run.py --runner claude`, all stages) | a reminder, when no green run is on record or the version has moved and the last green run is 7 or more days old, and after a failed run until one passes |
 | Monthly audit (`audit --monthly`) | the audit over 30 days, plus the usage sections (A6) | a reminder, once the ledger and the last monthly run are both a month old |
@@ -1091,8 +1091,8 @@ sonnet sessions a day. The checks therefore split by cost (Hayden's call, 2026-0
 in about 50 ms, and fails open:
 - Its settings entry has no matcher, so every source reaches it. It does nothing on `clear` and
   `compact` (one nudge per session).
-- It names a source that `SESSION_START_SOURCES` lacks, in the first session that starts with one:
-  hooks whose matcher lists sources skip a new one without an error. The canary can't see it
+- It records a source that `SESSION_START_SOURCES` lacks, and every session start names it until it
+  is listed: hooks whose matcher lists sources skip a new one without an error. The canary can't see it
   earlier, because the `claude` binary no longer holds the list as text (seen on 2.1.356).
 - It reads `canary.json`, `audit.json`, `due.toml` and the ledger's first row.
 - It starts the cheap checks as a detached job, so the session doesn't wait for them.
@@ -1137,7 +1137,8 @@ renamed or gone.
 **What a string check proves.** Not much, either way:
 - A missing string means an upgrade renamed something we read, and that is worth stopping for.
 - The binary holds a text with any character past Latin-1 (an em dash) as UTF-16, so the check
-  looks for both encodings. A list in the code is compiled, so it can't be searched for.
+  looks for a phrase in both encodings. It looks for an identifier as 8-bit text only, since a
+  help text that names it would hide a rename. A list in the code is compiled, so it can't be searched for.
 - A present one proves little: `agent_id` could still exist in the binary and no longer reach
   PreToolUse. The live tier is what checks behavior, which is why it still runs weekly.
 

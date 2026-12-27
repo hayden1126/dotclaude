@@ -490,11 +490,12 @@ class Baseline(unittest.TestCase):
         # every matcher listed only the other four, so a fork ran none of these hooks: its Bash kept the display and the shared caches.
         # Each hook either has no matcher (a new source can't skip it) or lists exactly the
         # sources not skipped below. A new source in delegation_checks' SESSION_START_SOURCES
-        # fails here until each listing hook is decided; delegation-due.sh names one when a
-        # session first starts with it.
+        # fails here until each listing hook is decided; delegation-due.sh nudges once a
+        # session has started with one that isn't there.
         skips = {
-            "pass-banner.sh": set(SOURCES) - {"startup"},  # a /pass respawn starts as startup
-            "context-watch.sh": set(SOURCES) - {"compact"},  # only a compact has a stale count
+            # a /pass respawn starts as startup; only a compact has a stale count
+            "pass-banner.sh": {"resume", "clear", "compact", "fork"},
+            "context-watch.sh": {"startup", "resume", "clear", "fork"},
             "disk-free.sh": {"clear", "compact"},  # one C: warning per session
             "improver-due.sh": {"clear", "compact"},  # one check per session
             "excluded-check.sh": {"compact"},  # nothing it reads changes there
@@ -1376,6 +1377,9 @@ def excluded_by(command):
     return [p for p in S["sandbox"]["excludedCommands"] if glob_match(p, command)]
 
 
+FLAG_LINE = r"^  (?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?"  # an option in claude's --help
+
+
 def help_text(*argv):
     p = subprocess.run(["claude", *argv, "--help"], capture_output=True, text=True, timeout=30)
     return p.stdout
@@ -1538,8 +1542,14 @@ class Inventory(unittest.TestCase):
         for argv in leaves:
             text = help_text(*argv)
             self.assertIn("Usage: claude", text, argv)
-            for short, *longs in re.findall(r"^  (?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?",
-                                            text, re.M):
+            # A layout the pattern below can't read must fail, not pass with no flag seen.
+            for line in re.findall(r"^ {1,8}-\S.*", text, re.M):
+                self.assertRegex(line, FLAG_LINE, f"can't read an option of {argv}")
+            if argv:
+                self.assertNotIn("\nCommands:\n", text, f"classify the commands under {argv}")
+            else:
+                self.assertIn("\n  --settings ", text)
+            for short, *longs in re.findall(FLAG_LINE, text, re.M):
                 for flag in filter(None, longs):
                     self.assertIn(flag, known, f"classify claude {' '.join(argv)} {flag}")
                 if short:

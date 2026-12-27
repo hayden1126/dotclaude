@@ -1,8 +1,9 @@
 """delegation_checks: the canary tiers and the due rules (no model calls, no real claude).
 
-The units step and the live tier are replaced in every test, so nothing here recurses into the
-suite or launches `claude -p`; a fake `claude` on PATH stands in for the binary. Every test also
-runs with DELEGATION_CHECKS_CHILD set, so even a missed stub can't start a background job."""
+The live tier is replaced in every test, and the inventory check runs only on a stand-in checkout,
+so nothing here recurses into the suite or launches `claude -p`; a fake `claude` on PATH stands in
+for the binary. Every test also runs with DELEGATION_CHECKS_CHILD set, so even a missed stub can't
+start a background job."""
 import ast
 import datetime
 import fcntl
@@ -81,6 +82,17 @@ class Strings(unittest.TestCase):
             ok, detail = checks.check_strings(f.name)
         self.assertTrue(ok, detail)
 
+    def test_an_identifier_held_only_as_utf_16_is_missing(self):
+        # A help text with an em dash still names an identifier the code has renamed.
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(b"\0".join(s.encode() for s, _ in checks.CANARY_STRINGS
+                               if s != "excludedCommands"))
+            f.write(b"\0" + "set excludedCommands \u2014 a list".encode("utf-16-le"))
+            f.flush()
+            ok, detail = checks.check_strings(f.name)
+        self.assertFalse(ok)
+        self.assertIn("excludedCommands", detail)
+
     def test_every_string_names_its_consumer(self):
         for s, who in checks.CANARY_STRINGS:
             self.assertTrue(s and who, s)
@@ -128,7 +140,9 @@ class InventoryCheck(StateTest):
             return checks.check_inventory()
 
     def test_a_passing_inventory_is_green_with_its_count(self):
-        self.assertEqual(self.check(self.PASSING), (True, "1 inventory test passed"))
+        body = (self.PASSING + "    @unittest.skip('no tmux')\n"
+                "    def test_tmux(self):\n        pass\n")
+        self.assertEqual(self.check(body), (True, "inventory tests: 1 passed, 1 skipped"))
 
     def test_a_failing_inventory_test_is_red_and_named(self):
         ok, detail = self.check(self.PASSING + "    def test_flags(self):\n"
@@ -186,8 +200,10 @@ class InventoryCheck(StateTest):
         body = (f"    def {checks.INSTALLED_TEST}(self):\n"
                 f"        self.assertEqual(os.environ[{checks.CHILD_ENV!r}], '1')\n"
                 f"        self.assertNotEqual(os.environ['XDG_STATE_HOME'], {self.tmp.name!r})\n"
-                "        self.assertNotIn('DELEGATION_DUE', os.environ)\n")
-        ok, detail = self.check(body)
+                "        self.assertNotIn('DELEGATION_DUE', os.environ)\n"
+                "        self.assertEqual(os.environ['NO_COLOR'], '1')\n")
+        with mock.patch.dict(os.environ, {"FORCE_COLOR": "1"}):
+            ok, detail = self.check(body)
         self.assertTrue(ok, detail)
 
     def test_the_real_inventory_still_holds_the_installed_claude_test(self):
@@ -606,14 +622,25 @@ class Hook(StateTest):
             with self.subTest(source=source):
                 self.assertIsNone(self.start(source=source))
 
-    def test_an_unknown_or_missing_source_is_named(self):
+    def test_an_unknown_source_is_named_until_it_is_listed(self):
         self.settled()
-        for payload, said in (({"source": "teleport"}, "'teleport'"), ({"source": 5}, "5"),
-                              ({}, "None")):
+        self.assertIn("source 'teleport'", self.start(source="teleport"))
+        self.assertIn("SESSION_START_SOURCES", self.start(source="startup"))
+        listed = checks.SESSION_START_SOURCES + ("teleport",)
+        with mock.patch.object(checks, "SESSION_START_SOURCES", listed):
+            self.assertIsNone(self.start(source="startup"))
+
+    def test_a_source_only_a_headless_session_met_is_named_in_the_next_attended_one(self):
+        self.settled()
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ATTENDED": "0"}):
+            self.assertIsNone(self.start(source="teleport"))
+        self.assertIn("source 'teleport'", self.start(source="startup"))
+
+    def test_a_source_that_is_no_string_or_is_missing_names_nothing(self):
+        self.settled()
+        for payload in ({}, {"source": 5}, {"source": ["fork"]}, {"source": None}):
             with self.subTest(payload=payload):
-                message = self.start(**payload)
-                self.assertIn(f"source {said}", message)
-                self.assertIn("SESSION_START_SOURCES", message)
+                self.assertIsNone(self.start(**payload))
 
     def test_audit_warnings_are_marked_shown(self):
         checks.update_state("audit.json", ts=checks.dc.now_iso(), warns=["x"], shown=False)

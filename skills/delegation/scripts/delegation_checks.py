@@ -19,7 +19,8 @@ upgraded three times in three days (2.1.284 to 2.1.286), so the checks split by 
 it fails open (it always exits 0; an error goes to delegation-ledger.err). Anything that would
 leave the checks unable to run (an unreadable version, a malformed due.toml, a crashing audit)
 becomes a nudge itself, so the checks can't go quiet. It runs on every SessionStart source, does
-nothing on a clear or a compact, and names a source SESSION_START_SOURCES lacks.
+nothing on a clear or a compact, and nudges about a source SESSION_START_SOURCES lacks from the
+first session that starts with one until it is listed.
 `due --hook` also names, to Hayden, every unresolved watch whose waiter's exit reaches nobody
 (dc.watch_orphaned): the guard marked its waiter unheard, its Claude process has ended, or with
 no process recorded its session has, or with neither its waiter died. It names one even when a
@@ -31,7 +32,8 @@ process's guard says to the model at its next stop.
 State lives in $XDG_STATE_HOME/dotclaude: canary.json (quick, full, green_full), audit.json
 (the last audit's WARN lines, whether a session start has shown them, and when the last
 `audit --monthly` ran), due.json (when the
-background job last started), checks.lock (one background job at a time), state.lock.
+background job last started, and the last SessionStart source that isn't listed), checks.lock
+(one background job at a time), state.lock.
 """
 import contextlib
 import datetime
@@ -72,8 +74,8 @@ VERSION_RE = re.compile(r"\b(\d+\.\d+\.\d+)\b")
 # SessionStart's sources, as the hooks docs list them (code.claude.com/docs/en/hooks, 2026-12-27).
 # settings.json's SessionStart matchers are decided against them, source by source
 # (tests/delegation/test_settings.py), and a matcher that lists sources skips a new one unseen. So
-# hook_main names the first session that starts with one. The binary can't show it earlier: it
-# holds the list compiled, not as text (2.1.356).
+# hook_main records a new one, and evaluate nudges until it is listed here. The binary can't show
+# it earlier: it holds the list compiled, not as text (2.1.356).
 SESSION_START_SOURCES = ("startup", "resume", "clear", "compact", "fork")
 
 # Strings our hooks and scripts depend on, searched in the claude binary. A missing one means
@@ -227,9 +229,9 @@ def cc_binary():
 
 def check_inventory():
     """The command inventory's tests (test_settings.Inventory) against the installed claude, tmux
-    and git: a new claude flag or subcommand, which could loosen the sandbox unasked, fails them.
-    No other test in tests/ was found to run the installed claude, so an upgrade can't change what
-    the rest say; lane trials run those."""
+    and git: a flag or subcommand new in `claude --help`, which could loosen the sandbox unasked,
+    fails them. No other test in tests/delegation or tests/setup was found to run the installed
+    claude, so an upgrade can't change what the rest of them say; lane trials run those."""
     tests = os.path.join(REPO, "tests", "delegation")
     if not os.path.isdir(tests):
         return False, f"no tests at {tests}: the skill isn't linked from a dotclaude checkout"
@@ -238,6 +240,7 @@ def check_inventory():
                if k not in ("DELEGATION_POLICY", "DELEGATION_LEDGER", "DELEGATION_DUE")}
         env["XDG_STATE_HOME"] = tmp  # no test may touch the real ledger
         env[CHILD_ENV] = "1"
+        env["NO_COLOR"] = "1"  # wins over a FORCE_COLOR, which would color 3.14's "ok" below
         p = subprocess.run([sys.executable, "-I", "-m", "unittest", "discover", "-v", "-s", tests,
                             "-t", tests, "-p", "test_settings.py", "-k", "Inventory"], cwd=REPO,
                            env=env, capture_output=True, text=True, timeout=INVENTORY_LIMIT)
@@ -251,8 +254,10 @@ def check_inventory():
         return False, "; ".join(failed[:3] + why[-1:]) or p.stderr.strip()[-300:]
     if not mine or not mine.endswith(" ... ok"):
         return False, f"the installed claude wasn't checked: {mine or INSTALLED_TEST + ' is gone'}"
-    n = int(re.search(r"^Ran (\d+) test", p.stderr, re.M).group(1))
-    return True, f"{n} inventory test{'s' if n > 1 else ''} passed"
+    ran = int(re.search(r"^Ran (\d+) test", p.stderr, re.M).group(1))
+    skips = re.search(r"^OK \(.*skipped=(\d+)", p.stderr, re.M)
+    skipped = int(skips.group(1)) if skips else 0
+    return True, f"inventory tests: {ran - skipped} passed, {skipped} skipped"
 
 
 def check_posture():
@@ -281,9 +286,10 @@ def check_strings(path=None, strings=CANARY_STRINGS):
         return False, "no claude binary on PATH"
     try:
         with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-            # A text with any character past Latin-1 is held as UTF-16, whole.
-            missing = [s for s, _ in strings
-                       if m.find(s.encode()) < 0 and m.find(s.encode("utf-16-le")) < 0]
+            # A text with any character past Latin-1 is held as UTF-16, whole. Only a phrase is
+            # looked for there: help texts name identifiers too, which would hide a renamed one.
+            missing = [s for s, _ in strings if m.find(s.encode()) < 0
+                       and (" " not in s or m.find(s.encode("utf-16-le")) < 0)]
     except (OSError, ValueError) as e:
         return False, f"can't read {path} ({type(e).__name__}: {e})"
     if missing:
@@ -553,6 +559,12 @@ def evaluate(version, canary_st, audit_st, due_st, items, now=None, today=None,
         nudges.append(orphans_nudge(list(orphans), unreadable))
     if unheard:
         nudges.append(unheard_nudge(list(unheard)))
+    new_source = due_st.get("new_source")
+    if new_source and new_source not in SESSION_START_SOURCES:
+        nudges.append(f"Claude Code started a session with source {new_source!r}, which "
+                      "SESSION_START_SOURCES (delegation_checks.py) lacks, so every SessionStart "
+                      "hook whose matcher lists sources skipped it. Add it there, and "
+                      "tests/delegation/test_settings.py names each hook to decide.")
     may_launch = _age(due_st.get("bg_started"), now) > RELAUNCH_MIN * 60
     quick, full, green = (_d(canary_st.get(k)) for k in ("quick", "full", "green_full"))
     if not version:
@@ -638,10 +650,15 @@ def hook_main(stdin_text="", out=print):
     try:
         payload = _d(json.loads(stdin_text or "{}"))
     except (ValueError, RecursionError):
-        payload = {}  # it only spares this session's own watches and names its source
+        payload = {}  # it only spares this session's own watches and gives its source
     session, source = payload.get("session_id"), payload.get("source")
     if source in ("clear", "compact"):
         return 0
+    if isinstance(source, str) and source not in SESSION_START_SOURCES:
+        try:  # recorded, so an attended session names it even if only headless ones meet it
+            update_state("due.json", new_source=source[:40])
+        except Exception:  # noqa: BLE001
+            log_error()
     try:
         orphans, unheard, unreadable = left_watches(session)
     except Exception:  # noqa: BLE001
@@ -658,11 +675,6 @@ def hook_main(stdin_text="", out=print):
     except Exception:  # noqa: BLE001  a reminder must never get in the way of a session
         log_error()
         return 0
-    if payload.get("hook_event_name") == "SessionStart" and source not in SESSION_START_SOURCES:
-        nudges.insert(0, f"Claude Code started this session with source {source!r}, which "
-                         "SESSION_START_SOURCES (delegation_checks.py) lacks, so every "
-                         "SessionStart hook whose matcher lists sources skipped it. Add it there, "
-                         "and tests/delegation/test_settings.py names each hook to decide.")
     # A headless `claude -p` (CLAUDE_CODE_SESSION_ATTENDED=0, probed on 2.1.286) still starts
     # the cheap checks, but nobody reads its screen: it neither prints nor uses up warnings.
     attended = os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") != "0"
