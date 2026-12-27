@@ -1377,8 +1377,8 @@ def excluded_by(command):
     return [p for p in S["sandbox"]["excludedCommands"] if glob_match(p, command)]
 
 
-# An option in claude's --help: its names, then a value, its text or the line's end.
-OPTION = re.compile(r"\s*(?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?(?: [<\[]|  |$)")
+# An option in claude's --help: its names, any values, then its text or the line's end.
+OPTION = re.compile(r"\s*(?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?(?: <[^>]+>| \[[^]]+\])*(?:  |$)")
 
 
 def help_options(text):
@@ -1428,7 +1428,7 @@ class HelpOptions(unittest.TestCase):
 
     def test_a_layout_it_cant_read_raises(self):
         for line in ("  --debug, -x  text", "  --model|--zap <v>", "  --a, --b, --c  text",
-                     "  --[no-]foo  text", "  -xy, --foo  text",
+                     "  --[no-]foo  text", "  -xy, --foo  text", "  --a <v>, --b <v>  text",
                      "                    --far  text", "--flush  text", ""):
             with self.subTest(line=line), self.assertRaises(AssertionError):
                 help_options(f"Usage: claude x\n\nOptions:\n{line}\n")
