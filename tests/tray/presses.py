@@ -166,7 +166,7 @@ class Story:
             return self.op(action="add", kind="step", parent=row["parent"] or row["id"], title=f"Step{self.n}", body=self.body())
         if what == "him":
             do = self.random.choice(("tick", "untick", "problem", "fine", "value", "answer", "question", "remove"))
-            self.but |= {(row["id"], do), (row["id"], "")}  # his words there are the ones he sent
+            self.but |= {(row["id"], do), *([(row["id"], "")] if do in ("value", "answer", "untick") else [])}  # sent there
             try:
                 return traystore.hayden(self.d, KEY, {"do": do, "id": row["id"], "rev": row["rev"], "text": None if do in (
                     "tick", "untick", "fine", "remove") else "yes"})

@@ -109,6 +109,9 @@ def folded(text: str, columns: int) -> list[str]:
     return out
 
 
+HIS_ROWS = 8  # of a text of his, such as a log he pasted, so that the answer to it stays in sight
+
+
 def split_at(text: str, names: list[str]) -> list[str]:
     parts = [text]
     for name in names:
@@ -122,9 +125,13 @@ def talk(view, step: dict, columns: int, indent: int) -> list[Line]:
     out = []
     for who, text in step["talk"]:
         name, colour = ("You: ", GREEN) if who == "Hayden" else (f"{clean(who)}: ", BLUE)
-        for n, row in enumerate(wrap(name + text, columns)):
+        rows = wrap(name + text, columns)
+        shown = HIS_ROWS if who == "Hayden" and len(rows) > HIS_ROWS + 1 else len(rows)
+        for n, row in enumerate(rows[:shown]):
             lead = name if n == 0 else ""
             out.append(Line([Seg(" " * indent), Seg(lead, colour, True), Seg(row[len(lead):])]))
+        if shown < len(rows):
+            out.append(Line([Seg(f"{' ' * indent}{len(rows) - shown} more rows of yours, which the session has", DIM)]))
     if step["asked"] and not step["wrong"]:
         out.append(Line([Seg(f"{' ' * indent}{clean(view.author(step))} is reading it. You can go on.", DIM)]))
     return out
@@ -192,7 +199,7 @@ def fields(view, step: dict, steps: list[dict], columns: int, indent: int) -> li
             writes == "" or view.draft(step) or not traysteps.is_paused(step, steps)):
         return [*out, *view.typing_rows(step, columns, indent)]
     if view.draft(step):  # a value no field is for now: nothing asks for one any more, or a different one was given
-        out += view.unsent_rows(step, columns, indent, [""])
+        out += [line._replace(target=None) for line in view.unsent_rows(step, columns, indent, [""])]
     if step["body"].get("ask") and step["answer"]:
         out.append(Line([Seg(f"{pad}{view.icons.done} ", GREEN), Seg(in_a_row(step["answer"]), WHITE)]))
     return out

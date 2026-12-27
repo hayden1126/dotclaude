@@ -315,6 +315,57 @@ class TheGuide(OnAStore):
         self.assertEqual([r[0] for r in self.d.execute("select text from draft")], ["the log: "])
         self.assertIn("the log:", self.text)
 
+    def test_an_answer_shows_after_a_long_log(self):
+        self.does("p", Text("\n".join(f"line {n}" for n in range(200)), True), "enter")
+        self.op("reply", id=self.steps[0], rev=self.rev(self.steps[0]), text="Run it as root.")
+        self.look()
+        self.assertIn("Run it as root.", self.text)
+        self.assertIn("You: line 0", self.text)
+        self.assertRegex(self.text, r"\d+ more rows")
+
+    def test_down_gets_past_a_value_that_is_not_sent(self):
+        step = self.steps[0]
+        self.op("edit", id=step, rev=1, body={"copy": "ls"})
+        traystore.keep_draft(self.d, step, "dom_1")
+        pane, draw = self.pane()
+        draw()
+        seen = []
+        for _ in range(12):
+            self.clock.now += 1
+            pane.on(Key("down"))
+            draw()
+            seen.append(pane.selected)
+        self.assertIn(("fold", self.guide, "after"), seen)
+
+    def test_enter_copies_no_command_that_has_just_changed(self):
+        copied = []
+        self.program.do_text = lambda text, target: copied.append(text)
+        self.does(*["down"] * 4, "tab")
+        self.assertEqual(self.view.selected, ("copy", self.steps[4], 0))
+        self.op("edit", id=self.steps[4], rev=1, body={"copy": "other"})
+        self.look()
+        self.clock.now += .1
+        self.program.on(Key("enter"))
+        self.assertEqual(copied, [])
+        self.clock.now += 1
+        self.look()
+        self.program.on(Key("enter"))
+        self.assertEqual(copied, ["other"])
+
+    def test_a_lane_that_closes_while_the_lead_writes_on_its_step(self):
+        lead = self.at._replace(scope=f"{KEY}/main")
+        pane = traywindow.View(traylife.Settings())
+        pane.clock = self.clock
+        draw = lambda: pane.rows(traystore.board(self.d, lead), 52, 60)
+        draw()
+        for target in ("lane", "lane-a"), ("open", self.guide), ("say", "question", self.steps[0]):
+            pane.act(target)
+            draw()
+        self.assertEqual(pane.field, self.steps[0])
+        traystore.give_to_lead(self.d, KEY, "lane-a")
+        draw()
+        self.assertEqual(pane.field, self.steps[0])
+
     def test_a_key_never_reaches_the_store(self):
         self.does(*["down"] * 3)
         for step in self.steps[1:2]:

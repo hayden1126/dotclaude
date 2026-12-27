@@ -109,7 +109,8 @@ class View:
         self.lanes = 0      # how many lanes there are, for the lead's Tray
         self.dialogs: dict[str, Dialog] = {}  # by lane, for the lead's Tray too
         self.files: dict = {}  # item -> trayfile.Seen, of each open item with a file
-        self.opened: set = set()  # targets that are unfolded
+        self.opened: set = set()  # targets that are unfolded, or folded for those that start open
+        self.starts: dict[int, bool] = {}  # whether each guide starts open, as drawn
         self.steps: dict[int, int] = {}  # the step each guide is open at, where he chose one
         self.drafts: dict = {}  # slot -> what he typed, before the store's word for it
         self.field: int | None = None  # the item he is typing on
@@ -549,6 +550,10 @@ class View:
         self.hits, self.revs = [], {i["id"]: i["rev"] for i in self.all_items(board)}
         if is_news:  # one that is open again has nothing left to take back
             self.did = [n for n in self.did if not (item := self.item(n)) or item["state"] != "open"]
+            starts = {i["id"]: self.starts_open(("open", i["id"])) for i in self.all_items(board) if i["kind"] == "guide"}
+            # one that he unfolded on a lane, and that is the lead's own now, stays unfolded
+            self.opened -= {("open", n) for n, is_open in starts.items() if is_open and not self.starts.get(n, True)}
+            self.starts = starts
         done = [n for n in self.did if self.item(n)] or [i["id"] for i in being_checked(self.all_items(board))]
         self.latest = done[-1] if done else None
         if board:
@@ -1015,6 +1020,8 @@ class View:
             case "enter" if self.selected:
                 self.entered = self.clock()
                 item = self.item(self.selected[1]) if self.selected[0] == "type" else None
+                if not item and self.has_new_words(self.selected):  # a field says so itself (begin)
+                    return []
                 return self.begin(item, "", *self.selected[2:]) if item else [] if self.selected[0] in PLACES else self.act(self.selected)
             case ("left" | "right") if self.selected and self.selected[0] in (
                     "open", "checked", "closed", "lane", "fold"):

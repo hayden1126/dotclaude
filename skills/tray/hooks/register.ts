@@ -46,6 +46,8 @@ async function useTool($: EngineInterface, e: Record<string, unknown>) {
     return { result: `Not done: kind must be one of ${words.KINDS.join(', ')}` }
   const beside = words.DETAILS.find(name => name in e)
   if (beside) return { result: `Not done: ${beside} goes inside body` }
+  const unseen = words.NOT_SHOWN.find(name => name in e)
+  if (unseen) return { result: `Not done: the Tray shows no ${unseen}. Put them in body.text` }
   try {
     const answer = await call($, input)
     if (answer.error) return { result: `Not done: ${answer.error}` }

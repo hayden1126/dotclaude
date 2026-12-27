@@ -17,6 +17,8 @@ export const FIELDS = ['action', 'id', 'rev', 'kind', 'title', 'body', 'parent',
   'after', 'again', 'text']
 /** What goes in an item's body: beside it, the store would never see it. `text` is a field of reply too. */
 export const DETAILS = ['copy', 'file', 'then', 'parts', 'stop', 'see', 'ask', 'fills', 'needs']
+/** What a session may think that the Tray shows. Left out without a word, it would go on as if he saw it. */
+export const NOT_SHOWN = ['options']
 
 export const DOWN = 'The Tray is not working. List what waits on the user in your reply, as you '
   + 'would without it.'

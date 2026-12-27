@@ -1406,9 +1406,11 @@ def board(d: sqlite3.Connection, at: At) -> dict:
             whose = (f"({whose} or item.scope like '{at.key}/%' and ({UNSENT} or exists("
                      "select 1 from event where event.item=id and actor='Hayden')))")
         # A guide's steps don't show beside it, but for one he typed on: his words must be found.
-        closed = shown_items(d, f"state='closed' and {whose} and ({UNSENT} or reason<>? and (select max(t) "
-                             f"from event where event.item=id)>?) order by not {UNSENT}, seq desc limit ?",
-                             at.scope, WITH_ITS_GUIDE, time.time() - RECENT, CLOSED_SHOWN)
+        # And all of those, or the oldest would be lost to him: only the others have a limit.
+        closed = [*shown_items(d, f"state='closed' and {whose} and {UNSENT} order by seq desc", at.scope),
+                  *shown_items(d, f"state='closed' and {whose} and not {UNSENT} and reason<>? and (select max(t) from event "
+                               "where event.item=id)>? order by seq desc limit ?",
+                               at.scope, WITH_ITS_GUIDE, time.time() - RECENT, CLOSED_SHOWN)]
         for item in closed:
             item["steps"] = []
         lanes = {}

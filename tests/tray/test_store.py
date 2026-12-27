@@ -235,6 +235,17 @@ class Guides(Store):
         with self.assertRaisesRegex(traystore.Refused, why):
             self.him(do, item, text)
 
+    def test_unsent_words_show_however_many_there_are(self):
+        for n in range(traystore.CLOSED_SHOWN + 1):
+            item = self.file(f"n{n}")
+            traystore.keep_draft(self.d, item, f"w{n}")
+            self.op("withdraw", id=item, rev=1, reason="done")
+        last = self.file("no words")
+        self.op("withdraw", id=last, rev=1, reason="done")
+        closed = traystore.board(self.d, self.at())["closed"]
+        self.assertEqual([i["draft"] for i in closed][-2:], ["w0", ""])
+        self.assertEqual(len(closed), traystore.CLOSED_SHOWN + 2)
+
     def test_an_old_answer_does_not_come_back_with_an_undone_removal(self):
         draft = lambda i: (self.d.execute("select text from draft where item=?", (i,)).fetchone() or [None])[0]
         item = self.file("Which region?", kind="waiting")
