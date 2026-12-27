@@ -709,7 +709,7 @@ class View:
 
     def deselect_hidden(self) -> None:
         if self.selected and not self.is_shown(self.selected):
-            self.selected, self.turned = None, self.clock()
+            self.selected, self.turned, self.is_from_h = None, self.clock(), False
 
     def is_shown(self, target: tuple) -> bool:
         """Whether any row of it is on the screen."""

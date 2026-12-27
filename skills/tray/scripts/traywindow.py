@@ -333,9 +333,9 @@ class WindowView(View):
         guide = self.only_guide() if self.typing_on() is None else None
         if guide and self.in_sight(step := self.step_of(guide)):
             keys = trayguide.keys(step, guide["steps"], True)
-            return self.keys_of(["Tab box", *keys, *(["u undo"] if self.last_did() and "u undo" not in keys else [])], columns)
+            return self.keys_of(["Tab box", *keys, *(["u undo"] if self.last_did() and not self.is_chosen() and "u undo" not in keys else [])], columns)
         text = super().hints(columns).replace("w width", "Esc close")
-        if not self.selected and self.field is None and self.is_free_to_undo():
+        if not self.selected and self.typing_on() is None and self.is_free_to_undo():
             return self.keys_of([text.replace(" · Esc close", ""), "u undo"], columns)
         return text if "Esc" in text or width(text) + 12 > columns else f"{text} · Esc close"
 

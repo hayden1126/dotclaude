@@ -1103,6 +1103,33 @@ class TheWhole(OnAStore):
         self.does("u")
         self.assertEqual(self.item(self.loose)["state"], "open")
 
+    def test_the_last_row_offers_no_undo_while_his_keys_are_text(self):
+        item = self.op("add", kind="waiting", title="Which?")["id"]
+        self.look()
+        self.does("d")
+        self.click("Answer")
+        self.does(Text("Pro", True))
+        self.op("withdraw", id=item, rev=self.rev(item), reason="done")
+        self.look()
+        self.assertIn("your words are kept", self.text)
+        self.assertNotIn("u undo", self.text)
+
+    def test_the_last_row_offers_no_undo_where_there_is_none(self):
+        self.click(self.view.icons.box, sum(self.view.icons.box in row for row in self.rows) - 1)
+        self.assertEqual(self.item(self.loose)["state"], "ticked")
+        self.view.act(("step", self.steps[3]))
+        self.look()
+        self.assertNotIn("u undo", self.text)
+
+    def test_u_once_the_closed_ones_are_out_of_sight(self):
+        self.op("withdraw", id=self.loose, rev=1, reason="done")
+        self.columns, self.lines = 100, 14
+        self.look()
+        self.does("d", "h", "page up")
+        self.assertIn("u undo", self.text)
+        self.does("u")
+        self.assertEqual(self.states()[0], ".")
+
     def test_u_after_an_answer(self):
         self.op("withdraw", id=self.guide, rev=1, reason="done")
         item = self.op("add", kind="waiting", title="Which?")["id"]
