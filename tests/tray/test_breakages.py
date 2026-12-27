@@ -16,8 +16,7 @@ CLEAN = 60   # stories the unbroken store passes as the control
 # name: (the text it replaces, what with)
 BREAKAGES = {
     "only the newest event is told": (
-        '        if not news or f["item"] in busy:',
-        '        news = news[-1:]\n        if not news or f["item"] in busy:'),
+        '        if f["item"] in busy:', '        news = news[-1:]\n        if f["item"] in busy:'),
     "a confirmation settles everything since": (
         "max(told,:last), told), heard", "max(told,:last+99), told), heard"),
     "a confirmation is ignored": (

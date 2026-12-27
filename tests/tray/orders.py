@@ -13,6 +13,7 @@ ending or dying, restarts, lanes parked, left and closed. After each event the s
     heard, waits for it. An answer, value, problem or question, and that something didn't work, waits
     as a wake. So does a tick or a removal of an item the lane needs, the tick that ends a guide, the
     undo of a tick any session was told of, and the end of a problem one was told of.
+    What he said of a step that a closing lane never answered waits for the lead again.
  4. An item still ticked or answered is told to each new session, whatever the last one heard. A
     guide's step: to each that starts once every step is done.
  5. The lead's text names, in lanes of its repo with nobody there, exactly what he did since the
@@ -422,6 +423,9 @@ class Story:
                 item.lane, item.heard, item.is_owed = f"{key}/main", set(), False
                 if not item.guide:
                     item.since = []
+                elif item.state != "closed" and (
+                        item.is_wrong or any(act.kind in ("question", "failed") for act in item.since)):
+                    item.ended -= {act.number for act in item.since}  # nobody answered, so the lead hears it all
 
     # ---- the rules
     def check(self):
