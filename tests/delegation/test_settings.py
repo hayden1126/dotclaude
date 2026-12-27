@@ -229,9 +229,9 @@ class Baseline(unittest.TestCase):
     def test_due_checks_run_at_session_start_and_fail_open(self):
         (entry,) = [e for e in S["hooks"]["SessionStart"]
                     if any("delegation-due.sh" in h["command"] for h in e["hooks"])]
-        # Not on clear or compact: one nudge per session, not one per context reset. A fork
-        # (/branch, --fork-session) is a new session.
-        self.assertEqual(entry["matcher"], "startup|resume|fork")
+        # Every source, so it can name one SESSION_START_SOURCES lacks; hook_main itself skips
+        # clear and compact (tests/delegation/test_checks.py, Hook).
+        self.assertNotIn("matcher", entry)
         (h,) = entry["hooks"]
         self.assertNotIn("exit 2", h["command"])
         self.assertLessEqual(h["timeout"], 10)  # the first reply waits for SessionStart hooks
@@ -488,13 +488,13 @@ class Baseline(unittest.TestCase):
     def test_every_session_start_hook_decides_every_source(self):
         # SessionStart has a fork source (/branch, --fork-session; seen firing on 2.1.316), and
         # every matcher listed only the other four, so a fork ran none of these hooks: its Bash kept the display and the shared caches.
-        # Each hook either has no matcher (it acts the same on any source, so a new one can't
-        # skip it) or lists exactly the sources not skipped below. A new source in the canary's
-        # SESSION_START_SOURCES fails here until each listing hook is decided.
+        # Each hook either has no matcher (a new source can't skip it) or lists exactly the
+        # sources not skipped below. A new source in delegation_checks' SESSION_START_SOURCES
+        # fails here until each listing hook is decided; delegation-due.sh names one when a
+        # session first starts with it.
         skips = {
             "pass-banner.sh": set(SOURCES) - {"startup"},  # a /pass respawn starts as startup
             "context-watch.sh": set(SOURCES) - {"compact"},  # only a compact has a stale count
-            "delegation-due.sh": {"clear", "compact"},  # one nudge per session
             "disk-free.sh": {"clear", "compact"},  # one C: warning per session
             "improver-due.sh": {"clear", "compact"},  # one check per session
             "excluded-check.sh": {"compact"},  # nothing it reads changes there

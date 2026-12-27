@@ -4,8 +4,9 @@ Delegation enforcement leans on Claude Code internals that change without notice
 fails silently: the policy hook fires only when hook input carries "agent_id", a teammate's
 role sits in meta.json `customAgentType`, and an unknown settings value is ignored. Claude Code
 upgraded three times in three days (2.1.284 to 2.1.286), so the checks split by cost:
-- the quick canary tier (unit tests, sandbox posture, strings in the binary; about 20 s, no
-  model calls) runs itself in the background on the first session of a new version;
+- the quick canary tier (the command inventory against the installed claude, sandbox posture,
+  strings in the binary, the watch-guard shim; seconds, no model calls) runs itself in the
+  background on the first session of a new version;
 - `audit` runs itself once a day;
 - the full tier (the live harness, about 15 sonnet `claude -p` sessions) is nudged when the
   version has moved and the last green full run is 7 or more days old, and again after any
@@ -17,7 +18,8 @@ upgraded three times in three days (2.1.284 to 2.1.286), so the checks split by 
 `due --hook` is the SessionStart body: it prints one line only when something needs Hayden, and
 it fails open (it always exits 0; an error goes to delegation-ledger.err). Anything that would
 leave the checks unable to run (an unreadable version, a malformed due.toml, a crashing audit)
-becomes a nudge itself, so the checks can't go quiet.
+becomes a nudge itself, so the checks can't go quiet. It runs on every SessionStart source, does
+nothing on a clear or a compact, and names a source SESSION_START_SOURCES lacks.
 `due --hook` also names, to Hayden, every unresolved watch whose waiter's exit reaches nobody
 (dc.watch_orphaned): the guard marked its waiter unheard, its Claude process has ended, or with
 no process recorded its session has, or with neither its waiter died. It names one even when a
@@ -59,14 +61,19 @@ FULL_EVERY_DAYS = 7
 AUDIT_EVERY_HOURS = 24
 RELAUNCH_MIN = 10
 FULL_COST = "about 16 sonnet `claude -p` sessions and 6 minutes"  # 65 checks in 6 min, 2.1.287
+# The inventory test that reads the installed claude's own --help (tests/delegation/
+# test_settings.py). It skips without a claude on PATH, which must not read as green.
+INSTALLED_TEST = "test_installed_claude_flags_and_subcommands_are_classified"
+INVENTORY_LIMIT = 120  # seconds; the 13 tests took 6 s at load 14 to 20, 2.1.358
 # Set in the quick tier's own test run, so nothing under it can start another background job.
 CHILD_ENV = "DELEGATION_CHECKS_CHILD"
 VERSION_RE = re.compile(r"\b(\d+\.\d+\.\d+)\b")
 
-# SessionStart's source enum as the binary lists it (fork is in it by 2.1.314). settings.json's
-# SessionStart matchers are decided against it, source by source (tests/delegation/
-# test_settings.py), so the canary searches for the whole list: a source added or renamed fails it
-# on the first session of that version, before a matcher that lists sources skips it unseen.
+# SessionStart's sources, as the hooks docs list them (code.claude.com/docs/en/hooks, 2026-12-27).
+# settings.json's SessionStart matchers are decided against them, source by source
+# (tests/delegation/test_settings.py), and a matcher that lists sources skips a new one unseen. So
+# hook_main names the first session that starts with one. The binary can't show it earlier: it
+# holds the list compiled, not as text (2.1.356).
 SESSION_START_SOURCES = ("startup", "resume", "clear", "compact", "fork")
 
 # Strings our hooks and scripts depend on, searched in the claude binary. A missing one means
@@ -78,8 +85,6 @@ CANARY_STRINGS = [
     ("SubagentStop", "settings.json: delegation-ledger, report-check"),
     ("PostToolUse", "settings.json: delegation-ledger hook (deadline nudge)"),
     ("SessionStart", "settings.json: delegation-due"),
-    (",".join(f'"{x}"' for x in SESSION_START_SOURCES) + "]",
-     "settings.json SessionStart matchers: SESSION_START_SOURCES, the whole enum"),
     ("SubagentHandback", "report-check; delegation-ledger handback_message"),
     ("agent_id", "the policy hook's filter in settings.json"),
     ("agent_transcript_path", "delegation-ledger stop rows"),
@@ -220,31 +225,34 @@ def cc_binary():
 
 # --- the quick tier ------------------------------------------------------------------------
 
-def check_units():
-    tests = os.path.join(REPO, "tests")
-    if not os.path.isdir(os.path.join(tests, "delegation")):
+def check_inventory():
+    """The command inventory's tests (test_settings.Inventory) against the installed claude, tmux
+    and git: a new claude flag or subcommand, which could loosen the sandbox unasked, fails them.
+    No other test in tests/ was found to run the installed claude, so an upgrade can't change what
+    the rest say; lane trials run those."""
+    tests = os.path.join(REPO, "tests", "delegation")
+    if not os.path.isdir(tests):
         return False, f"no tests at {tests}: the skill isn't linked from a dotclaude checkout"
-    done = []
     with tempfile.TemporaryDirectory() as tmp:
         env = {k: v for k, v in os.environ.items()
                if k not in ("DELEGATION_POLICY", "DELEGATION_LEDGER", "DELEGATION_DUE")}
         env["XDG_STATE_HOME"] = tmp  # no test may touch the real ledger
         env[CHILD_ENV] = "1"
-        for suite in ("delegation", "setup"):
-            d = os.path.join(tests, suite)
-            if not os.path.isdir(d):
-                continue
-            p = subprocess.run([sys.executable, "-I", "-m", "unittest", "discover", "-s", d,
-                                "-t", d], cwd=REPO, env=env, capture_output=True, text=True, timeout=600)
-            if p.returncode:
-                lines = p.stderr.splitlines()
-                failed = [ln for ln in lines if ln.startswith(("FAIL:", "ERROR:"))]
-                why = [ln for ln in lines if re.match(r"\w+(Error|Exception): ", ln)]
-                return False, f"tests/{suite}: " + ("; ".join(failed[:3] + why[-1:])
-                                                    or p.stderr.strip()[-300:])
-            ran = re.search(r"Ran (\d+) test", p.stderr)
-            done.append(f"tests/{suite} {ran.group(1) if ran else '?'}")
-    return True, ", ".join(done) + " passed"
+        p = subprocess.run([sys.executable, "-I", "-m", "unittest", "discover", "-v", "-s", tests,
+                            "-t", tests, "-p", "test_settings.py", "-k", "Inventory"], cwd=REPO,
+                           env=env, capture_output=True, text=True, timeout=INVENTORY_LIMIT)
+    lines = p.stderr.splitlines()
+    mine = next((ln for ln in lines if ln.startswith(f"{INSTALLED_TEST} (")), None)
+    if p.returncode and (mine or "FAILED" in p.stderr):
+        failed = [ln for ln in lines if ln.startswith(("FAIL:", "ERROR:"))]
+        # assertIn prints the whole set of known flags between the new one and its message
+        why = [ln if len(ln) <= 240 else f"{ln[:110]} ... {ln[-110:]}" for ln in lines
+               if re.match(r"\w+(Error|Exception): ", ln)]
+        return False, "; ".join(failed[:3] + why[-1:]) or p.stderr.strip()[-300:]
+    if not mine or not mine.endswith(" ... ok"):
+        return False, f"the installed claude wasn't checked: {mine or INSTALLED_TEST + ' is gone'}"
+    n = int(re.search(r"^Ran (\d+) test", p.stderr, re.M).group(1))
+    return True, f"{n} inventory test{'s' if n > 1 else ''} passed"
 
 
 def check_posture():
@@ -273,7 +281,9 @@ def check_strings(path=None, strings=CANARY_STRINGS):
         return False, "no claude binary on PATH"
     try:
         with open(path, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
-            missing = [s for s, _ in strings if m.find(s.encode()) < 0]
+            # A text with any character past Latin-1 is held as UTF-16, whole.
+            missing = [s for s, _ in strings
+                       if m.find(s.encode()) < 0 and m.find(s.encode("utf-16-le")) < 0]
     except (OSError, ValueError) as e:
         return False, f"can't read {path} ({type(e).__name__}: {e})"
     if missing:
@@ -315,7 +325,7 @@ def check_guard_shim(shim=None):
 
 def run_quick(version):
     results = []
-    for name, fn in (("units", check_units), ("posture", check_posture),
+    for name, fn in (("inventory", check_inventory), ("posture", check_posture),
                      ("strings", check_strings), ("guard", check_guard_shim)):
         try:
             ok, detail = fn()
@@ -624,11 +634,14 @@ def mark_shown(displayed):
 def hook_main(stdin_text="", out=print):
     """The SessionStart body. Fails open: it always returns 0, and an error is logged. A
     watch file that can't be read is counted in the watch nudge; any other error reading the
-    watches drops only that nudge."""
+    watches drops only that nudge. A clear or a compact does nothing: one nudge per session."""
     try:
-        session = _d(json.loads(stdin_text or "{}")).get("session_id")
+        payload = _d(json.loads(stdin_text or "{}"))
     except (ValueError, RecursionError):
-        session = None  # the payload only spares this session's own watches
+        payload = {}  # it only spares this session's own watches and names its source
+    session, source = payload.get("session_id"), payload.get("source")
+    if source in ("clear", "compact"):
+        return 0
     try:
         orphans, unheard, unreadable = left_watches(session)
     except Exception:  # noqa: BLE001
@@ -645,6 +658,11 @@ def hook_main(stdin_text="", out=print):
     except Exception:  # noqa: BLE001  a reminder must never get in the way of a session
         log_error()
         return 0
+    if payload.get("hook_event_name") == "SessionStart" and source not in SESSION_START_SOURCES:
+        nudges.insert(0, f"Claude Code started this session with source {source!r}, which "
+                         "SESSION_START_SOURCES (delegation_checks.py) lacks, so every "
+                         "SessionStart hook whose matcher lists sources skipped it. Add it there, "
+                         "and tests/delegation/test_settings.py names each hook to decide.")
     # A headless `claude -p` (CLAUDE_CODE_SESSION_ATTENDED=0, probed on 2.1.286) still starts
     # the cheap checks, but nobody reads its screen: it neither prints nor uses up warnings.
     attended = os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") != "0"

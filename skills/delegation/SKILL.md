@@ -175,8 +175,8 @@ validated (`report_ok`).
   retuning; `due` asks for it monthly. After a probe run by hand in a live session,
   `delegation-ledger exclude --id <id> --why probe` keeps it out of those numbers.
 - **After a Claude Code upgrade,** the first session runs the quick canary in the background:
-  the unit tests, the sandbox posture, the strings our hooks read from the binary, and a run of
-  the installed watch-guard shim. A failure shows in the session-start line, which only Hayden
+  the command inventory against the installed `claude`, the sandbox posture, the strings our hooks
+  read from the binary, and a run of the installed watch-guard shim. A failure shows in the session-start line, which only Hayden
   sees. Run `delegation-ledger due` to see what is pending, including the dated items in
   `due.toml`. When it says the full canary is due (weekly, once the version has moved), run
   `delegation-ledger canary` outside the sandbox and with `run_in_background`: it takes about
