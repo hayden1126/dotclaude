@@ -41,8 +41,11 @@ BREAKAGES = {
         "trayview.py", '                self.doing = rest[1] if rest[1:] else ""\n', ""),
     "a letter in a field is lost": ("trayview.py", "        text = text[:self.at] + new + text[self.at:]",
                                     "        text = text[:self.at] + new.replace('e', '') + text[self.at:]"),
-    "a letter acts on a step below the edge": ("trayview.py", "elif step and not self.in_sight(step):", "elif False:"),
+    "a letter acts on a step below the edge": ("trayview.py", "elif step and not self.in_sight(step) and text != \"x\":", "elif False:"),
     "words the store couldn't take are forgotten": ("trayview.py", "elif n in self.missed or not is_news:", "elif not is_news:"),
+    "a late key takes the words beside it": ("traystore.py", "and not is_asked and rev in (None, row[\"rev\"]))", "and not is_asked)"),
+    "words the store missed go with the question": ("trayview.py", "            if value in self.missed:", "            if False:"),
+    "Enter after a click stays on the Tray": ("trayview.py", 'self.is_clicked = target[0] in ("type", "say")', 'self.is_clicked = target[0] == "type"'),
     "a click on undo ticks": (
         "trayview.py", "        kind, *rest = target\n        match kind:", "        kind, *rest = target\n        "
         'kind = "tick" if kind == "undo" else kind\n        match kind:'),
