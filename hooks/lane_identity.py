@@ -183,7 +183,7 @@ def lane_context(lane: dict, source: str, where: str, serving: str = "",
                      "Hayden can do, or a value you need from him, there and not in a list, and end "
                      "a turn that stops for it with `Waiting on you: T7, T9`, ids only. An approval "
                      "stays in the chat, as an entry of its own on that same list. Questions go in "
-                     "the dialog.")
+                     "the dialog. What a different lane asks him stays with that lane.")
     if plans_start:
         lines.append("Plan start is on in this repo: a plan with a complete `## Start` section "
                      "(`Wants:`, `Spend:`, `Open choices:`, `Picks:`) starts without Hayden's "

@@ -8,11 +8,14 @@ Prints a PASS or FAIL line per check and ends with `LIVE exit N`. Needs tmux and
 with the Bash sandbox off. test_live.py runs the same cases under unittest."""
 import contextlib
 import os
+import re
+import shutil
 import subprocess
 import sys
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from rig import REFUSE, Session, World, bash, call, hold, lanelib, no_real_state, say, traystore
 
@@ -694,7 +697,13 @@ def rewound(world, check):
 def compacted(world, check):
     s = world.session()
     s.file(kind="note", title="KEEP-THIS")
+    ticked = s.file(kind="step", title="HEARD-EARLY")
     s.start().reads().play("hello")
+    s.he("tick", ticked)
+    s.play("carries it")
+    s.settle()
+    check("control: it heard the tick, and nothing waits", s.count('"HEARD-EARLY": Hayden ticked') == 1
+          and s.untold() == 0)
     s.script.replies = [[say("SUMMARY")]]
     s.type("/compact")
     time.sleep(6)
@@ -702,7 +711,8 @@ def compacted(world, check):
     now = s.requests[-1].text
     check("control: the conversation before it is gone", "OK-hello" not in now, now[-600:])
     check("after /compact the open items are listed again",
-          OPEN in now and "KEEP-THIS" in now, now[-600:])
+          "On the Tray:" in now and "KEEP-THIS" in now, now[-600:])
+    check("the tick it hadn't dealt with too", re.search(r'ticked, rev 2\) "HEARD-EARLY"', now), now[-600:])
 
 
 @case
@@ -772,6 +782,34 @@ def restarts(world, check):
     check("after /clear it still comes, with the open items, listed once",
           s.requests[-1].text.count(OPEN) == 1)
     check("nothing is left untold", s.untold() == 0)
+
+
+@case
+def installed_again(world, check):
+    """An install links a different checkout while a session runs, so Claude Code loads the plugin again: no
+    call of the tool fails or asks for a permission, and the bell, the pane and his ticks go on."""
+    link = world.home / ".claude/skills/tray"
+    old, new = world.root / "old", world.root / "new"
+    link.rename(old)
+    shutil.copytree(old, new, symlinks=True)
+    with (new / "hooks/words.ts").open("a") as f:
+        f.write("// new\n")
+    link.symlink_to(old)
+    s = world.session().start().reads()
+    item = s.file(kind="step", title="ONE", waits=True)
+    tray, reader = s.shows("open"), s.sql("select session from reader")
+    listed = [call(action="list")]
+    before = s.begin("go", [bash(2)], *[listed] * 30, [say("end")])
+    (world.root / "next").symlink_to(new)
+    (world.root / "next").replace(link)
+    s.wait(lambda: len(s.requests) >= before + 32 and s.requests[-1].done, 30, "all the calls")
+    check("it was loaded again", s.sql("select session from reader") != reader)
+    results = s.requests[-1].text.split("[tool_result]")[2:]
+    check("every call is answered", len(results) == 30 and all('"title":"ONE"' in r for r in results),
+          [r[:200] for r in results if '"title":"ONE"' not in r][:2])
+    s.he("tick", item)
+    s.hears('"ONE": Hayden ticked it')
+    check("a tick arrives, and the pane is the same one", s.tray == tray, s.tray)
 
 
 @case
@@ -1109,6 +1147,79 @@ def pane(world, check):
           s.requests[-1].text.count("can't see the Tray now") == 2, s.requests[-1].text[-600:])
 
 
+def write_plan(s: Session):
+    """ExitPlanMode reads the plan from the file that the session's first request names."""
+    plan = Path(re.search(r"/\S+/\.claude/plans/[\w-]+\.md", s.requests[0].text)[0])
+    plan.parent.mkdir(exist_ok=True)
+    plan.write_text("1. Do it.\n")
+
+
+@case
+def plan_a_hook_accepts(world, check):
+    """With no dialog of its own (hooks/plan_start.py), so the lane goes on, and never shows as stopped."""
+    accept = world.root / "accept.py"
+    accept.write_text("""import json, sys
+print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {
+    "behavior": "allow", "updatedInput": json.load(sys.stdin)["tool_input"]}}}))""")
+    world.write_settings(hooks={"PermissionRequest": [{"matcher": "ExitPlanMode", "hooks": [
+        {"type": "command", "command": f"{sys.executable} {accept}"}]}]})
+    lead = world.session("lead").start().reads()
+    tray = lead.shows("empty")
+    lane = world.session("lane-d").start("--permission-mode", "plan").reads()
+    lane.play("hello")
+    write_plan(lane)
+    lane.begin("now the plan", [("tool", "ExitPlanMode", {"plan": "1. Do it."})], [bash(9)], [say("done")])
+    lane.wait(lambda: len(lane.requests) >= 3, 10, "the step after the plan")
+    lane.wait(lambda: lane.stopped == "no", 5, "the store to hear that it goes on")
+    seen, end = [], time.monotonic() + 8
+    while time.monotonic() < end:
+        seen.append(world.tmux("capture-pane", "-p", "-t", tray).strip())
+        time.sleep(0.5)
+    check("the lead's Tray never shows it as stopped", not any("1" in s for s in seen), seen[-1])
+    check("control: the plan was accepted, and the turn went on", lane.requests[2].reply == [bash(9)],
+          lane.requests[-1].text[-600:])
+
+
+@case
+def dialogs_of_lanes(world, check):
+    """A lane stops on each kind of dialog. The lead's Tray says which, and in what tab, until it is
+    answered."""
+    lead = world.session("lead").start().reads()
+    tray = lead.shows("empty")
+    lane = world.session("lane-d").start("--permission-mode", "plan").reads()
+    home = world.tmux("display", "-p", "-t", lead.pane, "#{session_name}")
+    world.tmux("move-window", "-d", "-s", lane.pane, "-t", f"{home}:7", check=True)
+    screen = lambda: world.tmux("capture-pane", "-p", "-t", tray)
+    question = {"question": "Which look?", "header": "Look", "multiSelect": False, "options": [
+        {"label": "Plain", "description": "a"}, {"label": "Bold", "description": "b"}]}
+    is_open = False
+    for kind, tool, yes in (
+            ("question", ("tool", "AskUserQuestion", {"questions": [question]}), ["Enter"]),
+            ("permission", ("tool", "Bash", {"command": "touch made-by-the-test"}), ["Down", "Enter"]),
+            ("plan", ("tool", "ExitPlanMode", {"plan": "1. Do it."}), ["Enter"])):
+        if kind == "plan":
+            write_plan(lane)
+        lane.script.replies = [[tool], [say("done")]]
+        lane.type(f"now the {kind}")
+        if not is_open:
+            lead.wait(lambda: "\n 1" in screen(), 15, "the count on the strip")
+            check("a dialog alone leaves the Tray a strip, with the count",
+                  world.tmux("display", "-p", "-t", tray, "#{pane_width}") == "3", screen())
+            time.sleep(0.5)
+            world.tmux("send-keys", "-t", tray, "m")
+            is_open = True
+        row = f"lane-d      tab 7 {kind} "
+        with contextlib.suppress(TimeoutError):
+            lead.wait(lambda: row in screen(), 15, row)
+        check(f"{kind}: it shows, with its tab", row in screen(), f"{screen()}\n{lane.screen()}")
+        lane.press(*yes)
+        with contextlib.suppress(TimeoutError):
+            lead.wait(lambda: "lane-d" not in screen(), 10, "its end")
+        check(f"{kind}: it goes once answered", "lane-d" not in screen(), f"{screen()}\n{lane.screen()}")
+        lane.wait(lambda: lane.requests[-1].done, 10, "the end of the turn")
+        time.sleep(1)
+
+
 @case
 def pane_after_a_pass(world, check):
     """The Tray stays while Claude restarts in its pane, and goes with it when he exits."""
@@ -1244,7 +1355,7 @@ def lists_in_chat(world, check):
     check("a list in the reply is sent back once, and gets filed",
           len(s.requests) == 3 and "it will scroll away" in now, len(s.requests))
     check("an approval stays in chat",
-          "yes to push" not in now.split("it will scroll away")[1].split("Put each")[0])
+          "yes to push" not in now.split("it will scroll away")[1].split("First drop")[0])
     s.play("two", [say("Same.\n\n**Waiting on you:** T1")])
     time.sleep(1.5)
     check("ids only: passes", len(s.requests) == 4)
@@ -1269,37 +1380,26 @@ def says_it_waits(world, check):
     stops, some_day = s.file(kind="step", title="STOPS-HERE"), s.file(kind="step", title="SOME-DAY")
     need = lambda item: s.sql("select need from follow where item=?", item) == [(1,)]
     s.start().reads().play("hello")
-    before = len(s.requests)
-    s.script.replies = [[say("Waiting on you: T1")], [call(action="edit", id="T1", rev=1, waits=True)],
-                        [say("Waiting on you: T1")]]
-    s.type("go")
-    s.wait(lambda: need(stops), 20, "the mark")
-    time.sleep(2.5)
-    check("it names an item it didn't mark: sent back once, then marked",
-          len(s.requests) == before + 3 and "a tick would not wake you" in s.requests[-1].text)
+
+    def replies(prompt, text):
+        before = len(s.requests)
+        s.play(prompt, [say(text)])
+        time.sleep(2.5)
+        return len(s.requests) - before
+
+    n = replies("go", f"Waiting on you: T{stops}")
+    check("it names an item it didn't mark: that is marked, with no second reply",
+          n == 1 and need(stops), n)
     s.he("tick", stops)
     s.hears('"STOPS-HERE": Hayden ticked')
     check("and his tick wakes it", True)
-    third = s.file(kind="step", title="THIRD")
-    before = len(s.requests)
-    s.script.replies = [[say(f"Waiting on you: T{third}")],
-                        [say(f"Waiting on you:\n- T{third}\n- pick a name")], [say("ok")]]
-    s.type("two reasons")
-    s.wait(lambda: len(s.requests) == before + 3, 20, "both send-backs")
-    now = s.requests[-1].text.split("two reasons")[1]
-    check("sent back twice for two reasons, each said once",
-          now.count("a tick would not wake you") == 1 and now.count("it will scroll away") == 1, now)
-    time.sleep(1)
-    before = len(s.requests)
-    s.script.replies = [[say("Waiting on you: T2")]] * 2
-    s.type("again")
-    s.wait(lambda: need(some_day), 20, "the plugin's mark")
-    time.sleep(1)
-    check("it ignores that: the plugin marks the item itself, and lets it stop",
-          len(s.requests) == before + 2, len(s.requests) - before)
-    s.he("tick", some_day)
-    s.hears('"SOME-DAY": Hayden ticked')
-    check("so that tick wakes it too", True)
+    n = replies("later", f"Waiting on you: T{some_day}, no rush: it doesn't block me")
+    check("one it says it doesn't stop for: not marked, no second reply",
+          n == 1 and not need(some_day), n)
+    n = replies("lanes", "Waiting on you:\n- **lane-q (tab 16):** answer its two questions\n"
+                "- Shall I open a lane now, or straight to PR 3?")
+    check("a different lane's ask and a question: no second reply, and nothing filed",
+          n == 1 and s.sql("select count(*) from item") == [(2,)], n)
 
 
 @case
@@ -1325,18 +1425,20 @@ def names_what_cant_wake(world, check):
                   [say("Waiting on you: T1")])
     check("it waits on an item he has ticked already: sent back to reopen it", n == 3
           and "already ticked or answered T1" in s.requests[-1].text and s.state(again) == "open", n)
-    sent_back("and", [say(f"Waiting on you: T{theirs}")], [say("Lane q has it.")])
-    check("it waits on a lane's item: told that nothing there reaches it",
-          f"don't wait there: T{theirs}." in s.requests[-1].text)
+    n = sent_back("and", [say(f"Waiting on you: T{theirs}")])
+    check("the lead names a lane's item: no second reply", n == 1, n)
+    shut = s.file(kind="step", title="SHUT")
+    s.he("remove", shut)
+    s.play("hm", [say("ok")])
+    sent_back("then", [say(f"Waiting on you: T{shut}, no rush")], [say("Right, it is closed.")])
+    check("it waits on a closed one: told that nothing there reaches it",
+          f"don't wait there: T{shut}." in s.requests[-1].text)
     once = s.file(kind="step", title="DONE-ONCE", waits=True)
     s.he("tick", once)
     s.hears('"DONE-ONCE": Hayden ticked')
     n = sent_back("redo", [say("Waiting on you:\n- run 012 again, on prod")],
-                  [say(f"Waiting on you: T{once}")],
-                  [call(action="edit", id=f"T{once}", rev=2, title="DONE-ONCE, now on prod")],
                   [say(f"Waiting on you: T{once}")])
-    check("sent back to file it, it names a ticked item: sent back for that too, then it stops",
-          n == 4 and s.state(once) == "open", n)
+    check("a reply that went back once isn't sent back again in that turn", n == 2, n)
     n = sent_back("push?", [say(f"Waiting on you:\n- your yes to push (T{again} is done)")])
     check("an approval that mentions an item passes", n == 1, n)
 

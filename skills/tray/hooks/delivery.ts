@@ -21,13 +21,12 @@ type Sent = {
   /** It carries the lead's text: session.shown before and after. */
   alone?: { before: string | null; after: string }
   /** It says whether he can see the Tray: session.toldHidden before and after. */
-  sight?: { before: boolean; after: boolean }
+  sight?: { before: boolean | null; after: boolean }
   typed: boolean  // it went along with a prompt, which he may take back out of the queue
-  /** A summary came before it got in: what it says besides the news counts once it is in. */
-  isLater?: boolean
 }
-/** How the session stopped, until its next turn. The pane says so: a tick may start nothing then. */
-type Stopped = 'no' | 'esc' | 'error'
+/** How the session stopped, until its next turn. The pane says so: a tick may start nothing then.
+ *  plan: it waits for his yes to one, which the lead's Tray shows. */
+type Stopped = 'no' | 'esc' | 'error' | 'plan'
 type Text = { mark: string; text: string }
 /** One that Claude has seen. */
 type Heard = Sent & { mark: string }
@@ -47,7 +46,8 @@ const session = {
   fresh: true,  // the session has no list of the open items in its context
   shown: null as string | null,  // what the lead was last shown of lanes with nobody there
 
-  toldHidden: false,  // what Claude goes by: whether he can't see the Tray
+  /** What Claude goes by: whether he can't see the Tray. null: it isn't known. */
+  toldHidden: false as boolean | null,
 
   marks: 0,
   sent: new Map<string, Sent>(),
@@ -71,9 +71,10 @@ export const isOn = () => session.isOn
 
 // ---- the session's start, the bell, switching off
 
-/** Turn the Tray on for this session, at its place in the store (whereAmI's answer). */
-export async function start($: EngineInterface, at: string) {
-  session.me.at = at
+/** Turn the Tray on for this session, at its place in the store (whereAmI's answer). pid: Claude's, by
+ *  which the Stop hook knows that this is its session (trayhooks.py). */
+export async function start($: EngineInterface, at: string, pid: string) {
+  session.me = { at, session: `${pid}.${session.me.session}` }
   session.dispose = (await $.tool.register(words.TOOL)).dispose
   session.isOn = true  // only now: with no tool, nothing else of the Tray either
   // No prompt came: an answer that waits starts the turn itself.
@@ -300,7 +301,7 @@ export async function seen($: EngineInterface) {
   back(...untold.map(x => x.mark))  // looked at again with the next request
   for (const x of got) {
     if (untold.includes(x)) continue
-    if (session.loose.has(x.mark) || x.isLater) {
+    if (session.loose.has(x.mark)) {
       if (x.listed) session.fresh = false
       if (x.alone) session.shown = x.alone.after
       if (x.sight) session.toldHidden = x.sight.after
@@ -346,6 +347,8 @@ async function recheck($: EngineInterface): Promise<boolean> {
     if (seqs.length) await call($, { action: 'again', seqs })
     session.heard = session.heard.filter(x => !gone.includes(x))
     gone.reverse().forEach(unsaid)
+    // A summary may have taken it out, and then what was said of the pane since isn't known here.
+    if (gone.some(x => x.sight)) session.toldHidden = null
     return seqs.length > 0
   } catch (err) {
     session.doubt = true  // until it could be checked, nothing heard counts as finished
@@ -445,24 +448,12 @@ function allBack() {
   back(...session.sent.keys())
 }
 
-/** The context holds a summary: list the open items again, and say the rest again too. What Claude knew
- *  before the summary doesn't count any more, so none of it is put back if a text turns out gone. */
-export function compacted() {
-  session.fresh = true
-  session.shown = null
-  session.toldHidden = false
-  for (const x of [...session.sent.values(), ...session.loose.values()]) {
-    x.isLater = true
-    if (x.sight) x.sight.before = false
-    if (x.alone) x.alone.before = null
-  }
-  session.heard = session.heard.map(({ mark, seqs, typed }) => ({ mark, seqs, typed, listed: false }))
-}
-
 /** A clear, a resume or a rewind: a turn that ends in this conversation says nothing about what is
  *  no longer in it. */
 export async function replaced($: EngineInterface) {
-  compacted()
+  session.fresh = true
+  session.shown = null
+  session.toldHidden = false
   session.sent.clear()
   session.loose.clear()
   broke()
@@ -471,9 +462,15 @@ export async function replaced($: EngineInterface) {
   await inLine(() => recheck($)).catch(err => debug($, 'recheck', err))
 }
 
-export function toolStarted($: EngineInterface) {
+export function toolStarted($: EngineInterface, tool: string) {
   session.tools++
+  // Claude Code's own files don't tell a plan from a permission prompt while it is open.
+  if (tool === 'ExitPlanMode') stoppedBy($, 'plan')
   if (session.rang) look($)
 }
 
-export function toolEnded() { session.tools = Math.max(0, session.tools - 1) }
+export function toolEnded($: EngineInterface, tool: string) {
+  session.tools = Math.max(0, session.tools - 1)
+  // An Esc on the plan may have said its own.
+  if (tool === 'ExitPlanMode' && session.stopped === 'plan') stoppedBy($, 'no')
+}

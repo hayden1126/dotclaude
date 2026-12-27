@@ -2542,8 +2542,8 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   lanes live, and `lane done --abandon` closes unmerged work. The push guard's PR adds
   `lane init --push-ok`, which turns on the standing push OKs, and the coordination PR adds
   `lane init --coord-repo`, which names where `lane sync` pushes this device's ledger. The size
-  check's PR adds `lane init --status-limit`, so no session lifts its own size limit unasked. The
-  rest of `lane` asks nothing.
+  check's PR adds `lane init --status-limit`, so no session lifts its own size limit unasked.
+  `lane init --tray` and `lane init --plan-start` ask too. The rest of `lane` asks nothing.
   The excluded-command guard (docs/delegation.md) then let `ls`, `port`, `new`, `adopt`, `open`, `done`,
   `park`, `handover`, `go`, `sync`, `sync-main`, `addr` and `lead` take allow rules, so the classifier never refuses them: an allow rule skips the
   classifier, and the guard checks each call's git config, PATH and cwd first. The asks

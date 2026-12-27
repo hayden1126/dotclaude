@@ -57,7 +57,7 @@ KINDS = ("step", "waiting", "guide", "note", "question")
 REASONS = ("answered elsewhere", "replaced", "no longer applies", "done")
 NOT_FOR_THE_TRAY = "not for the Tray"  # his own reason, when he removes one
 SHOWN = ("open", "strip", "empty")  # what the pane shows: all of it, a count, or nothing to show
-STOPPED = ("no", "esc", "error")
+STOPPED = ("no", "esc", "error", "plan")
 CLAUDES = ("add", "edit", "withdraw", "list", "show")
 TITLE_MAX = 120
 BODY_MAX = 20_000  # characters of an item's details, as JSON
@@ -612,7 +612,7 @@ def marks(value, name: str) -> list[str]:
 FIELDS = {"action": string, "id": item_id, "rev": whole_number, "kind": one_of(KINDS),
           "title": one_line, "body": details, "parent": item_id, "waits": yes_or_no,
           "reason": one_of(REASONS), "skip": marks, "seqs": marks, "list": yes_or_no,
-          "lead": yes_or_no, "text": string, "stopped": one_of(STOPPED)}
+          "lead": yes_or_no, "stopped": one_of(STOPPED)}
 
 
 def checked(request) -> dict:
@@ -656,11 +656,24 @@ def in_short(said: list[str]) -> list[str]:
 def open_items(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
     """The lane's open items; the lead's are all of its repo's, unless own. His words in short."""
     whole_repo = at.is_lead and not own
+    return in_a_list(d, "state<>'closed' and (item.scope=? or ? and item.scope like ?) "
+                        "order by item.scope<>?, item.scope, id",
+                     at.scope, whole_repo, f"{at.key}/%", at.scope)
+
+
+def taken_off(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
+    """The items of the same lanes that he took off the Tray, until their lane has ended a turn on that."""
+    found = in_a_list(d, "state='closed' and reason=? and (item.scope=? or ? and item.scope like ?) and "
+                         "done<(select max(seq) from event where event.item=id) "
+                         "order by item.scope<>?, item.scope, id",
+                      NOT_FOR_THE_TRAY, at.scope, at.is_lead and not own, f"{at.key}/%", at.scope)
+    return [{**item, "reason": NOT_FOR_THE_TRAY} for item in found]
+
+
+def in_a_list(d: sqlite3.Connection, where: str, *args) -> list[dict]:
     rows = d.execute("select id, item.scope, kind, title, state, rev, answer, words, need as waits "
-                     "from item join follow on item=id and follow.scope=item.scope "
-                     "where state<>'closed' and (item.scope=? or ? and item.scope like ?) "
-                     "order by item.scope<>?, item.scope, id",
-                     (at.scope, whole_repo, f"{at.key}/%", at.scope)).fetchall()
+                     f"from item join follow on item=id and follow.scope=item.scope where {where}",
+                     args).fetchall()
     return [{**dict(row), "scope": lane_name(row["scope"]), "waits": bool(row["waits"]),
              "answer": row["answer"] and in_short([row["answer"]])[0],
              "he_said": in_short(his_words(d, row["id"], row["words"]))}
@@ -787,62 +800,11 @@ def mark_as(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
 
 
 def set_stopped(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
-    """The session's turn broke off, or a new one started: the pane shows which."""
+    """The session's turn broke off, it asks for his yes to a plan, or it goes on: the panes show which."""
     if not take(d, at.scope, session):
         return {"reader": False}
     d.execute("update reader set stopped=? where scope=?", (needed(request, "stopped"), at.scope))
     return {"ok": 1}
-
-
-def waiting_entries(reply: str) -> list[str]:
-    """The entries of a reply's last Waiting on you list that belong on the Tray: not `nothing`,
-    and no request for an approval, which stays in the chat. hooks/stop_check.py reads the list,
-    so the two never disagree on what one is.
-    limit: it knows an approval by its wording, most of them seen in real replies. One worded otherwise goes back
-    to Claude once, with a text that says approvals stay in the chat (words.ts, objections)."""
-    if HOOKS not in sys.path:
-        sys.path.insert(0, HOOKS)
-    import stop_check
-    act = r"(?:push|merge|deploy|release|publish|delete|drop|remove|spend|buy)"
-    drop = re.compile(r"^[\W_]*(?:nothing|none|n/a|neither of (?:these|those|them))\b"
-                      r"|\b(?:approv\w*|go-?ahead|your (?:yes|ok|okay|permission|go))\b"
-                      r"|\bmay I\b|\bif I may\b|\b(?:(?:can|shall|should) I|want me to) " + act +
-                      r"|\bsay[\W_]+(?:yes|go)\b(?! to (?:its|any|each|every)\b)"
-                      r"|\byes or no\b(?:[^.:?]*\bto\b|[\W_]*" + act + r"\b)"
-                      r"|\bok(?:ay)?[ *_`\"']+(?:if I|and I|to (?!you|me|us|him|her|them))\b"
-                      r"|^[\W_]*(?:push|merge|deploy|delete)\b", re.IGNORECASE)
-    # One that opens or closes with an id is that item in words, whatever it asks: "T7: approve the
-    # app", "Approve the app (T7)".
-    return [entry for entry in stop_check.hayden_waits(reply)
-            if re.search(r"^[\W_]*T[0-9]+\b|\(T[0-9]+\)[\W_]*$", entry)
-            or re.search(r"[^\W_]", entry) and not drop.search(entry)]
-
-
-def judge(d: sqlite3.Connection, at: At, session: str, entries: list[str]) -> dict:
-    """What is wrong with a reply's list. unfiled: entries with no item. deaf: items it stops for
-    whose tick wouldn't wake it. stale: ones he has ticked or answered already, with nothing on its
-    way that would wake it. foreign: ones that are no open item of this lane, so it would wait there
-    for nothing. One he has just taken off the Tray is neither if that is on its way to wake it."""
-    out = {"reader": True, "unfiled": [], "deaf": [], "stale": [], "foreign": []}
-    if not entries:  # reader says nothing here: the store wasn't asked
-        return out
-    if not take(d, at.scope, session):
-        return {**out, "reader": False}
-    mine = {item["id"]: item for item in open_items(d, at, own=True)}
-    waking = {w.item for w in waits_for(d, at.scope) if w.how == "wake"}
-    out["unfiled"] = [entry for entry in entries if not re.search(r"\bT[0-9]+\b", entry)]
-    for number in dict.fromkeys(int(n) for entry in entries
-                                for n in re.findall(r"\bT([0-9]{1,18})\b", entry)):
-        item = mine.get(number)
-        if item is None:
-            if number not in waking:
-                out["foreign"].append(number)
-            continue
-        if not item["waits"]:
-            out["deaf"].append({"id": number, "rev": item["rev"]})
-        if item["state"] != "open" and number not in waking:
-            out["stale"].append(number)
-    return out
 
 
 def op(d: sqlite3.Connection, at: At, session: str, request) -> dict:
@@ -856,10 +818,8 @@ def op(d: sqlite3.Connection, at: At, session: str, request) -> dict:
             return mark_as(d, at, session, request)
         if action == "state":
             return set_stopped(d, at, session, request)
-        if action == "reply":
-            return judge(d, at, session, waiting_entries(needed(request, "text")))
         if action == "list":
-            return {"items": open_items(d, at, own=False)}
+            return {"items": [*open_items(d, at, own=False), *taken_off(d, at, own=False)]}
         if action == "show":
             return show(d, at, request)
         if action in ("add", "edit", "withdraw"):
@@ -946,6 +906,12 @@ def board(d: sqlite3.Connection, at: At) -> dict:
     return {"lane": lane_name(at.scope), "items": items, "closed": closed,
             "lanes": [{"lane": lane, "items": its} for lane, its in lanes.items()],
             "attended": 0 <= ago <= LEASE, "stopped": reader["stopped"] if reader else "no"}
+
+
+def planning(d: sqlite3.Connection, at: At) -> set[str]:
+    """The lanes whose session asks for his yes to a plan. One that was killed there still says so."""
+    rows = d.execute("select scope from reader where stopped='plan' and scope like ?", (f"{at.key}/%",))
+    return {lane_name(row["scope"]) for row in rows}
 
 
 # ---- the pane's own row -----------------------------------------------------------------------
@@ -1138,9 +1104,6 @@ def run_op(at: At, session: str, raw: bytes) -> dict:
             request = json.loads(raw)
         except (ValueError, RecursionError):  # json recurses on nesting
             raise Refused("the request must be JSON")
-        entries = checked(request)
-        if entries.get("action") == "reply" and not waiting_entries(needed(entries, "text")):
-            return judge(None, at, session, [])  # most replies: no list, so no store
         with contextlib.closing(connect(store_path())) as d:
             return op(d, at, session, request)
     except Refused as e:
@@ -1156,6 +1119,7 @@ def main(argv: list[str]) -> int:
         p = sub.add_parser(name)
         p.add_argument("at", type=At.read)
         p.add_argument("session")
+    sub.add_parser("hook")
     args = ap.parse_args(argv)
     if args.command == "who":
         found = locate(args.root)
@@ -1169,6 +1133,10 @@ def main(argv: list[str]) -> int:
                 raise
             print(f"the store is locked: {e}", file=sys.stderr)
             return LOCKED
+    elif args.command == "hook":
+        import trayhooks  # which imports this module
+        if answer := trayhooks.answer(json.load(sys.stdin), os.environ):
+            say(answer)
     else:
         with contextlib.closing(connect(store_path())) as d:
             follow(d, args.at, args.session)

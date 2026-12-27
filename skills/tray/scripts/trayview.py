@@ -17,6 +17,8 @@ TITLE_ROWS = 2   # rows of a title until its item is opened
 WHEEL = 3        # rows a box scrolls for one step of the wheel
 STILL = 0.4      # seconds after something moved in which a click where it was counts for nothing
 FIELD_END = " not sent"
+EDGE = 2         # columns at the left of an open Tray that minimize it, all the way down
+GRIP = "›"       # halfway down it, with a brighter cell above and below
 LOOKS = re.compile("[\ufe0e\ufe0f\U0001f3fb-\U0001f3ff]")
 
 # ---- colours ----------------------------------------------------------------------------------
@@ -209,8 +211,9 @@ def chip(text: str, *target, colour: str = ON_CHIP) -> Seg:
 class Painter:
     """One row from left to right: its text with colours, and which cells have which target."""
 
-    def __init__(self, hover: tuple | None, selected: tuple | None):
-        self.hover, self.selected = hover, selected
+    def __init__(self, hover: tuple | None, selected: tuple | None, edge: str = ""):
+        """edge: on a row that begins with the edge, what is there: GRIP, two spaces beside it, or one."""
+        self.hover, self.selected, self.edge = hover, selected, edge
         self.out, self.x, self.hits = [], 0, []
 
     def put(self, segs: list[Seg], columns: int, back: str = PANE, target: tuple | None = None):
@@ -221,6 +224,10 @@ class Painter:
         for seg in [*segs, Seg(" " * (columns - cells(segs)))]:
             if not seg.text:
                 continue
+            if self.edge and self.x < EDGE:
+                seg = self.on_edge(seg, back)
+                if not seg.text:
+                    continue
             colour, own = seg.colour or back, seg.back
             if seg.target and seg.target == self.hover:
                 colour, own = (colour, mix(own, WHITE, 0.45)) if own else (WHITE, own)
@@ -230,6 +237,22 @@ class Painter:
                 self.hits.append((self.x, self.x + size, hit))
             self.x += size
         return self
+
+    def on_edge(self, seg: Seg, back: str) -> Seg:
+        """Draws the start of seg that is on the edge, and returns the rest. Its first cell is always
+        one of the Tray's own blanks."""
+        start = head(seg.text, EDGE - self.x)
+        is_hot, is_grip = self.hover == ("small",), self.edge != " "
+        for c in start:
+            shade = back if self.x and not is_hot else mix(PANE, BLUE, (
+                0.62 if is_grip else 0.42) if is_hot else 0.5 if is_grip else 0.14)
+            colour = seg.colour or back
+            if self.x == 0:
+                c, colour = self.edge[0], WHITE
+            self.out.append(sgr(colour, seg.is_bold, shade) + c)
+            self.hits.append((self.x, self.x + 1, ("small",)))
+            self.x += 1
+        return seg._replace(text=seg.text[len(start):])
 
     def line(self, line: Line, columns: int) -> "Painter":
         self.put([], line.indent)
@@ -261,12 +284,28 @@ def being_checked(items: list[dict]) -> list[dict]:
                   key=lambda i: i["seq"])
 
 
+class Dialog(NamedTuple):
+    """What a lane has stopped on, which only its own tab can answer."""
+    kind: str  # question, plan, permission
+    tab: int | None  # the number the tab bar shows, where it is known
+
+    @property
+    def short(self) -> str:
+        return f"tab {self.tab} {self.kind}" if self.tab is not None else self.kind
+
+    @property
+    def long(self) -> str:
+        where = f"tab {self.tab}" if self.tab is not None else "its own tab"
+        return f"{self.kind.capitalize()}: answer it in {where}"
+
+
 class View:
     def __init__(self, settings):
         self.icons = PLAIN if settings.is_plain else NERD
         self.board: dict | None = None  # as last drawn, and so as he sees it
         self.trouble = ""   # why the store can't be read, for as long as it can't
         self.lanes = 0      # how many lanes there are, for the lead's Tray
+        self.dialogs: dict[str, Dialog] = {}  # by lane, for the lead's Tray too
         self.files: dict = {}  # item -> trayfile.Seen, of each open item with a file
         self.opened: set = set()  # targets that are unfolded
         self.drafts: dict[int, str] = {}  # what he typed, before the store's word for it
@@ -338,7 +377,8 @@ class View:
 
     def has_items(self, board: dict | None) -> bool:
         """Whether there is anything the Tray should be wide for. What he typed and never sent
-        counts, also on an item that was closed since."""
+        counts, also on an item that was closed since. A lane's dialog doesn't: many come and go in a
+        day, and each would move Claude's text. The strip counts them."""
         if not board:
             return False
         return bool(board["items"] or any(map(self.draft, board["closed"]))
@@ -521,20 +561,26 @@ class View:
         return [Seg(f" · {count} not sent", YELLOW)] if count else []
 
     def lane_rows(self, lanes: list[dict], columns: int) -> list[Line]:
-        shown = [lane for lane in lanes
-                 if needs_him(lane["items"]) or ("lane", lane["lane"]) in self.opened]
+        stopped = self.dialogs.keys() - {lane["lane"] for lane in lanes}
+        lanes = sorted([*lanes, *({"lane": name, "items": []} for name in stopped)],
+                       key=lambda lane: lane["lane"])
+        shown = [lane for lane in lanes if needs_him(lane["items"]) or lane["lane"] in self.dialogs
+                 or ("lane", lane["lane"]) in self.opened]
         if not shown:
             return []
         size = min(18, max(12, *(width(lane["lane"]) + 2 for lane in shown)))
         out = []
         for lane in shown:
             target, need = ("lane", lane["lane"]), needs_him(lane["items"])
-            is_open = target in self.opened
+            is_open, dialog = target in self.opened, self.dialogs.get(lane["lane"])
             name = cut(clean(lane["lane"]), size - 2)
-            first = "" if is_open or not need else clean(need[0]["title"])
+            first = Seg("") if is_open else Seg(dialog.short, YELLOW) if dialog \
+                else Seg(clean(need[0]["title"]), DIM) if need else Seg("")
             out.append(Line(spread(
                 [Seg(f"{self.fold(is_open)} ", DIM), Seg(name + " " * (size - width(name)), WHITE, True),
-                 Seg(first, DIM)], [Seg(f" {len(need)} ", PAGE, True, back=YELLOW)], columns), target))
+                 first], [Seg(f" {len(need) + bool(dialog)} ", PAGE, True, back=YELLOW)], columns), target))
+            if is_open and dialog:
+                out.append(Line([Seg("    "), Seg(dialog.long, YELLOW)]))
             if is_open:
                 out += [*self.for_him(lane["items"], columns, 2),
                         *self.checked_rows(lane["items"], lane["lane"], columns, 2), Line([])]
@@ -555,7 +601,8 @@ class View:
         if notes:
             out.append(Box("notes", notes, GRAY, "Keep at hand"))
         if lanes := self.lane_rows(board["lanes"], columns):
-            count = sum(bool(needs_him(lane["items"])) for lane in board["lanes"])
+            count = len(self.dialogs.keys()
+                        | {lane["lane"] for lane in board["lanes"] if needs_him(lane["items"])})
             out.append(Box("lanes", lanes, PURPLE, "Lanes", right=f"{count} need you"))
         if closed := self.closed_rows(board["closed"], columns):
             out.append(Box("closed", closed))
@@ -605,7 +652,7 @@ class View:
     def small(self, columns: int, lines: int) -> list[str]:
         board = self.board or {"items": [], "lanes": []}
         count = sum(len(needs_him(items)) for items in
-                    (board["items"], *(lane["items"] for lane in board["lanes"])))
+                    (board["items"], *(lane["items"] for lane in board["lanes"]))) + len(self.dialogs)
         text = str(count) if count < 100 else "99+"
         self.selected = None  # nothing to see of it here, so no key may reach it
         self.cut_off()
@@ -619,6 +666,11 @@ class View:
     def painter(self) -> Painter:
         return Painter(self.hover, self.selected)
 
+    def edged(self, y: int, lines: int) -> Painter:
+        """For row y of an open Tray, which begins with the edge."""
+        away = abs(y - lines // 2)
+        return Painter(self.hover, self.selected, GRIP if away == 0 else "  " if away == 1 else " ")
+
     def add(self, out: list[str], row: Painter, box: str | None = None) -> None:
         out.append("".join(row.out))
         self.hits.append(row.hits)
@@ -627,12 +679,12 @@ class View:
     def full(self, board: dict | None, columns: int, lines: int) -> list[str]:
         out, inner = [], columns - 6
         name = clean(board["lane"]) if board else ""
-        self.add(out, self.painter().put(spread(
+        self.add(out, self.edged(len(out), lines).put(spread(
             [Seg(f" Tray · {name}" if name else " Tray", WHITE, True)],
-            [Seg(f" {self.icons.wider} ", DIM, True, ("width",)), Seg(" – ", DIM, True, ("small",))],
+            [Seg(f" {self.icons.wider} ", DIM, True, ("width",))],
             columns), columns))
         for band in self.bands(board, columns):
-            self.add(out, self.painter().line(band, columns))
+            self.add(out, self.edged(len(out), lines).line(band, columns))
         boxes = self.content(board, inner) if board else []
         if board and not boxes:
             boxes = [Box("none", [Line([Seg("Nothing for you right now.", DIM)])])]
@@ -652,13 +704,13 @@ class View:
         if self.selected and not self.is_shown(self.selected):
             self.selected = None
         for box, size in zip(boxes, sizes):
-            self.box(out, box, size, columns)
+            self.box(out, box, size, columns, lines)
         while len(out) < lines - 1:
-            self.add(out, self.painter().put([], columns))
+            self.add(out, self.edged(len(out), lines).put([], columns))
         for rest in (out, self.hits, self.boxes):
             del rest[max(0, lines - 1):]
         if lines > 0:
-            self.add(out, self.painter().put([Seg(" " + self.hints(columns - 2), DIM)], columns))
+            self.add(out, self.edged(len(out), lines).put([Seg(" " + self.hints(columns - 2), DIM)], columns))
         return out
 
     @staticmethod
@@ -704,10 +756,10 @@ class View:
     def stop_of(self, target: tuple | None) -> Stop | None:
         return next((s for s in self.stops if s.target == target), None) if target else None
 
-    def box(self, out: list[str], box: Box, size: int, columns: int) -> None:
+    def box(self, out: list[str], box: Box, size: int, columns: int, lines: int) -> None:
         colour, there, offset = box.colour, len(box.body), self.offsets[box.key]
         hidden = there - size
-        self.add(out, self.painter().put([], columns))
+        self.add(out, self.edged(len(out), lines).put([], columns))
         if colour:
             more = f"↓{hidden - offset} more " if offset < hidden else f"↑{offset} more "
             right = [Seg(f"{more}", DIM)] * bool(hidden) + [Seg(f"{box.right} ", colour)] * bool(box.right)
@@ -716,11 +768,11 @@ class View:
                 left += [Seg(" "), Seg(f" {box.count} ", PAGE, True, back=colour)]
             left.append(Seg(" ", colour))
             line = "─" * (columns - 4 - cells(left) - cells(right)) + (" " if right else "─")
-            self.add(out, self.painter().put([], 1).put([*left, Seg(line, colour), *right,
+            self.add(out, self.edged(len(out), lines).put([], 1).put([*left, Seg(line, colour), *right,
                                                          Seg("╮", colour)], columns - 2).put([], 1),
                      box.key)
         for n in range(size):
-            row = self.painter().put([], 1)
+            row = self.edged(len(out), lines).put([], 1)
             row.put([Seg("│ ", colour)] if colour else [], 2)
             row.line(box.body[offset + n], columns - 6)
             is_thumb = hidden and offset * size // there <= n < -(-(offset + size) * size // there)
@@ -728,7 +780,7 @@ class View:
             row.put([Seg(" "), Seg(edge, colour)] if colour else [], 2).put([], 1)
             self.add(out, row, box.key)
         if colour:
-            self.add(out, self.painter().put([], 1).put(
+            self.add(out, self.edged(len(out), lines).put([], 1).put(
                 [Seg("╰" + "─" * (columns - 4) + "╯", colour)], columns - 2).put([], 1), box.key)
 
     def hints(self, columns: int) -> str:

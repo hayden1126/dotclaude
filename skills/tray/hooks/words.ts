@@ -1,7 +1,7 @@
 // Everything the plugin says to Claude. The store's lines arrive with titles and Hayden's words
 // quoted. What this file puts together itself goes through quoted(), so text inside an item can't
 // pass for a line of ours.
-import type { Item, Verdict } from './store.ts'
+import type { Item } from './store.ts'
 
 /** As JSON on one line. Whatever doesn't print is escaped too, as traystore.quoted does: a U+2028
  *  would read as a new line. */
@@ -30,7 +30,9 @@ export const TOOL = {
   description: 'The Tray: a list for the user, kept outside the chat, that survives restarts. A '
     + 'reply scrolls away; the Tray does not. As you learn it, before you write the reply, put there what they must still see later: a step only they can do (with what to '
     + 'paste or open), and what they will need again or that limits what they can do next (a '
-    + 'path, link, command, value, deadline). Unsure: add it. One thing per item; edit the item '
+    + 'path, link, command, value, deadline). Unsure whether they will need it later: add it. Only '
+    + 'what is for this session or outside any lane: never file or list what a different lane asks '
+    + 'them. One thing per item; edit the item '
     + 'you have rather than add a second. Then name it by id in the reply and do not repeat it. '
     + 'Not for progress, results or explanations. A tick is never an approval: ask for a push, '
     + 'merge, deploy, delete or spend in the chat. Never put a password, key or token there. You '
@@ -106,36 +108,3 @@ export const PHONE = 'The user wrote this on their phone, which doesn\'t show th
   + 'reply with the open items, each with its id and what it asks, under a heading of its own: On '
   + 'the Tray. Under Waiting on you, put only those you stop for, and any approval you need. This goes before a rule to '
   + 'name items by id only, for this reply.'
-
-const names = (ids: number[]) => ids.map(n => `T${n}`).join(', ')
-
-/** Why a reply goes back, by reason. A reply goes back at most once for each. */
-export function objections(v: Verdict): Map<string, string> {
-  const why = new Map<string, string>()
-  if (v.unfiled.length) why.set('unfiled',
-    'Your reply lists things that wait on the user, and it will scroll away: '
-    + `${v.unfiled.map(x => quoted(x.slice(0, 120))).join('; ')}. Put each on the Tray, `
-    + 'or find the item it already has, with waits: true if you stop for it. Two things never go '
-    + 'there: ask a question in the question dialog, and a request to push, merge, deploy, delete '
-    + 'or spend stays in the chat, on the list.')
-  if (v.deaf.length) why.set('deaf',
-    `You say you wait on ${names(v.deaf.map(i => i.id))}, but not marked waits, so a tick would `
-    + 'not wake you. If you stop for it, edit it with waits: true. If not, leave it out: it '
-    + 'stays on the Tray anyway.')
-  if (v.stale.length) why.set('stale',
-    `The user has already ticked or answered ${names(v.stale)}, so there is nothing left there `
-    + 'for them to do. Withdraw it, or if it has to be done again, edit its text to say what is '
-    + 'still wrong: that opens it again.')
-  if (v.foreign.length) why.set('foreign',
-    `Not an open item of this session, so don't wait there: ${names(v.foreign)}. It is closed, `
-    + 'maybe because the user has just taken it off the Tray, or belongs to a different lane. If '
-    + 'you need something from that lane, message it.')
-  return why
-}
-
-export const sendBack = (why: Iterable<string>, isHidden: boolean) =>
-  `[tray] ${[...why].join(' ')} Then, only if you stop for open items, end with `
-  + (isHidden ? 'a list under Waiting on you: the id and what each asks, since the user can\'t see '
-    + 'the Tray now.' : 'one line, ids only: Waiting on you: T7, T9.')
-  + ' If your list also asks for an approval, end with that list again: each approval as it was, '
-  + 'and the items as one more entry. Do not repeat the rest of the reply.'
