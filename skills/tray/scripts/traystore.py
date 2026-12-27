@@ -861,6 +861,8 @@ def file(d: sqlite3.Connection, at: At, kind: str, name: str, body: dict, waits:
 def add(d: sqlite3.Connection, at: At, request: dict) -> dict:
     kind, name, parent = needed(request, "kind"), needed(request, "title"), request.get("parent")
     body, waits = request.get("body", {}), request.get("waits", False)
+    if "text" in request:
+        raise Refused("text is for reply. What he reads on the item goes in body.text")
     if parent is not None:
         check_parent(d, at, parent, kind)
     elif "after" in request:
@@ -1055,6 +1057,8 @@ def edit(d: sqlite3.Connection, at: At, request: dict) -> dict:
         raise Refused(f"{strange[0]}: edit takes title, body, waits and again. add puts a step in a guide, and reply "
                       "answers under one")
     row, again = own_item(d, at, request), request.get("again")
+    if fixed := [key for key in ("kind", "parent") if request.get(key, row[key]) != row[key]]:
+        raise Refused(f"{fixed[0]}: an edit can't change that. Withdraw it and add a new one")
     guide = row["parent"]
     if guide and is_closed(d, guide):
         raise Refused(f"its guide T{guide} is closed: edit that one first, which opens it with its steps")
@@ -1239,16 +1243,17 @@ def check_act(d: sqlite3.Connection, row: sqlite3.Row, do: str, text: str | None
             raise Refused("a step goes with its guide. Ask on it if it doesn't belong there")
         if do in GIVES:
             check_unpaused(steps_of(d, row["parent"]), row["id"])
-        if do == "tick" and "ask" in json.loads(row["body"]):
+        is_asked = "ask" in json.loads(row["body"])
+        if do == "tick" and is_asked:
             raise Refused("it asks for a value")
+        if do == "value" and not is_asked:
+            raise Refused("it asks for no value now")
 
 
 def check_unpaused(steps: list[dict], item: int) -> None:
     step = next(step for step in steps if step["id"] == item)
-    if step["wrong"]:
-        raise Refused("it is being checked. Don't do it yet")
-    if held := traysteps.held_by(step, steps):
-        raise Refused(f"it waits on step {traysteps.number(held, steps)}")
+    if why := traysteps.why_paused(step, steps):
+        raise Refused(why)
 
 
 def check_secret(value: str) -> None:

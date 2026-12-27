@@ -88,6 +88,7 @@ class Item:
     was: str | None = None    # its state before it closed with its guide
     is_wrong: bool = False
     is_again: bool = False
+    asks: bool = False        # a step that asks for a value
     parts: set = field(default_factory=set)  # those he ticked
     is_owed: bool = False     # a step of a guide that was done as the present session started
     acts: list = field(default_factory=list)
@@ -156,12 +157,14 @@ class Story:
         self.items[i] = Item(lane, need)
 
     def guide(self, lane, _, n):
-        """Three steps, the second on the first and the third on the second. The first has parts."""
+        """Three steps, the second on the first and the third on the second. The first has parts, the second
+        asks for a value."""
         got = self.op(lane, action="add", kind="guide", title=f"g{n}.", steps=[
-            {"title": f"s{n}-1.", "body": {"parts": [*PARTS]}}, *({"title": f"s{n}-{k}.", "body": {"needs": [k - 1]}} for k in (2, 3))])
+            {"title": f"s{n}-1.", "body": {"parts": [*PARTS]}}, {"title": f"s{n}-2.", "body": {"needs": [1], "ask": "?"}},
+            {"title": f"s{n}-3.", "body": {"needs": [2]}}])
         self.items[got["id"]] = Item(lane, False, kind="guide")
         for k, i in enumerate(got["steps"]):
-            self.items[i] = Item(lane, False, guide=got["id"], needs=tuple(got["steps"][k - 1:k]) if k else ())
+            self.items[i] = Item(lane, False, guide=got["id"], needs=tuple(got["steps"][k - 1:k]) if k else (), asks=k == 1)
 
     def steps(self, guide):
         return [item for item in self.items.values() if item.guide == guide]
@@ -185,6 +188,8 @@ class Story:
 
     def may(self, item, do):
         """Whether he can do it to the item as it is: rule 7, and what goes on which kind."""
+        if item.guide and do in ("tick", "answer", "value") and item.asks != (do != "tick"):
+            return False
         if self.is_shut(item) or item.guide and do == "remove" or item.kind == "guide" and do in (
                 "tick", "answer", "value", "problem", "fine", "failed"):
             return False

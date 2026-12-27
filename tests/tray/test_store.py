@@ -755,6 +755,23 @@ class Guides(Store):
         self.op("edit", id=a, rev=self.rev(a), body={"ask": "and now?"})
         self.assertEqual(self.drawn()[a]["draft"], "dom_2")
 
+    def test_a_value_goes_only_where_one_is_asked_for(self):
+        """One he was typing when the session took the question away is no sign that he did the step."""
+        guide, (a, b) = self.guide({"ask": "?"}, {"needs": [1]})
+        self.op("edit", id=a, rev=1, body={"text": "Click Deploy"})
+        for do in ("value", "answer"):
+            self.refused("asks for no value", do, a, "dom_1")
+        self.assertEqual(self.drawn()[a]["state"], "open")
+        self.him("tick", a)
+
+    def test_no_field_is_dropped_without_a_word(self):
+        guide, (a, b) = self.guide("A", "B")
+        loose = self.file()
+        self.assertIn("body", self.op("add", kind="note", title="x", text="postgres")["error"])
+        for item, field in ((loose, {"parent": guide}), (loose, {"kind": "note"})):
+            self.assertIn([*field][0], self.op("edit", id=item, rev=1, title="other", **field)["error"])
+        self.assertEqual(self.op("edit", id=a, rev=1, title="other", kind="step", parent=guide)["rev"], 2)
+
     def test_an_edit_says_which_fields_it_does_not_take(self):
         guide, (a, b) = self.guide("A", "B")
         for item, field in ((b, {"after": guide}), (guide, {"steps": [{"title": "new"}]}), (a, {"text": "x"})):

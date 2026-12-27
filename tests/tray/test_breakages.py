@@ -34,9 +34,11 @@ BREAKAGES = {
     "the end of a second problem hides the first": (
         ' or facts_of(d, news[0]["item"], news[0]["seq"])["wrong"]', ""),
     "a step that is wrong can be finished": (
-        '    if step["wrong"]:\n        raise', "    if False:\n        raise"),
+        "    if why := traysteps.why_paused(step, steps):",
+        '    if why := "" if step["wrong"] else traysteps.why_paused(step, steps):'),
     "a step that builds on a wrong one can be finished": (
-        "if held := traysteps.held_by(step, steps):", "if held := None:"),
+        "    if why := traysteps.why_paused(step, steps):",
+        '    if why := traysteps.why_paused(step, []) if step["wrong"] else "":'),
     "steps stay when he takes their guide off": (
         'and do == "remove":\n            close_steps(d, row["id"], GUIDE)',
         'and do == "remove":\n            pass'),

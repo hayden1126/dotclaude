@@ -123,6 +123,14 @@ def held_by(step: dict, steps: list[dict]) -> dict | None:
     return None
 
 
+def why_paused(step: dict, steps: list[dict]) -> str:
+    """What he is told when he wants to do it all the same, or ""."""
+    if step["wrong"]:
+        return "it is being checked. Don't do it yet"
+    held = held_by(step, steps)
+    return f"it waits on step {number(held, steps)}" if held else ""
+
+
 def is_paused(step: dict, steps: list[dict]) -> bool:
     return step["wrong"] or held_by(step, steps) is not None
 
