@@ -120,7 +120,7 @@ class OnAStore(unittest.TestCase):
         self.pane.beat = float("-inf")  # the next look is the one that tries again
         self.pane.look()
         self.pane.draw()
-        self.assertEqual(self.pane.view.missed, set())
+        self.assertEqual(self.pane.view.missed, {})
         self.does(trayterm.Text("!"), trayterm.Key("enter"))
         self.assertEqual([r["data"] for r in self.d.execute("select data from event where what='note'")],
                          ["run it on staging!"])

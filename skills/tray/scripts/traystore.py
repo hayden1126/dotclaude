@@ -70,13 +70,13 @@ TITLE_MAX = 120
 BODY_MAX = 20_000  # characters of an item's details, as JSON
 STEPS_MAX = 60  # of a guide
 # What an item's details may hold. What the Tray wouldn't draw is refused, or he would never see it.
-BODY_KEYS = ("text", "copy", "file", "options")
+BODY_KEYS = ("text", "copy", "file")
 GUIDE_KEYS = ("then",)  # what the session does after the last step
 # parts: what he ticks off one by one. stop: when not to go on. see: what it looks like when it worked.
 # ask: the value he gives there. fills: what stands for it in the guide's commands, such as <domain>.
 # needs: the steps it builds on.
 STEP_KEYS = ("text", "copy", "file", "parts", "stop", "see", "ask", "fills", "needs")
-LISTS = ("copy", "options", "parts")  # those that may be a list of texts
+LISTS = ("copy", "parts")  # those that may be a list of texts
 PATH_MAX = 4096
 # Claude Code cuts what goes along with a prompt at 100,000 characters, and the plugin's mark, which
 # says that the text got in, is at its end.
@@ -667,7 +667,10 @@ def is_text(value, may_be_list: bool) -> bool:
 def details(value, name: str) -> dict:
     """An item's details, each of its type. Which of them a kind takes is check_details'."""
     known = dict.fromkeys((*BODY_KEYS, *STEP_KEYS, *GUIDE_KEYS))
-    if not (isinstance(value, dict) and value.keys() <= known.keys() and all(
+    if isinstance(value, dict) and (strange := [key for key in value if key not in known]):
+        raise Refused(f"{name}: the Tray shows no {json.dumps(strange[0])[:40]}. An item takes {', '.join(BODY_KEYS)}, and a "
+                      f"step of a guide {', '.join(STEP_KEYS)}. What fits none of them goes in text")
+    if not (isinstance(value, dict) and all(
             is_text(part, key in LISTS) for key, part in value.items() if key != "needs")):
         texts = [key for key in known if key not in (*LISTS, "needs")]
         raise Refused(f"{name} must be an object. {', '.join(texts)} are texts, {', '.join(LISTS)} are a text or "
@@ -1110,7 +1113,8 @@ def edit(d: sqlite3.Connection, at: At, request: dict) -> dict:
         if "title" in request or "body" in request:
             raise Refused(note)
         return {**out, "note": note}
-    check_details(body, row["kind"], bool(guide))
+    if "body" in request:  # an older item may hold what is refused by now
+        check_details(body, row["kind"], bool(guide))
     if guide:
         check_filled(d, row, body.get("fills"))
         keep_parts(d, row, old[1].get("parts", []), body.get("parts", []), again)
@@ -1251,7 +1255,7 @@ def hayden(d: sqlite3.Connection, scope_key: str, act: dict) -> dict:
         elif row["kind"] == "guide" and do == "untick":
             open_steps(d, row["id"], GUIDE)
         add_event(d, row, "Hayden", do, text)
-        if state == "open" and do == "untick":
+        if state == "open" and do == "untick" and row["answer"] is not None:  # one that still stood
             offer_value(d, row["id"])
         if row["parent"] and row["state"] == "closed" and flaw_of(d, row["parent"]):
             raise Refused("the session has changed its guide since, and it fits there no more")
@@ -1297,7 +1301,7 @@ def check_unpaused(steps: list[dict], item: int) -> None:
 
 def check_secret(value: str) -> None:
     if traysteps.SECRET.search(value):
-        raise Refused("that looks like a key or a token, and those never go on the Tray. It wasn't kept")
+        raise Refused(traysteps.NO_SECRETS)
 
 
 def tick_part(d: sqlite3.Connection, scope_key: str, item: int, rev: int, text: str, is_on: bool) -> None:

@@ -16,7 +16,7 @@ export const KINDS = ['step', 'waiting', 'note', 'guide']
 export const FIELDS = ['action', 'id', 'rev', 'kind', 'title', 'body', 'parent', 'waits', 'reason', 'steps',
   'after', 'again', 'text']
 /** What goes in an item's body: beside it, the store would never see it. `text` is a field of reply too. */
-export const DETAILS = ['copy', 'file', 'options', 'then', 'parts', 'stop', 'see', 'ask', 'fills', 'needs']
+export const DETAILS = ['copy', 'file', 'then', 'parts', 'stop', 'see', 'ask', 'fills', 'needs']
 
 export const DOWN = 'The Tray is not working. List what waits on the user in your reply, as you '
   + 'would without it.'

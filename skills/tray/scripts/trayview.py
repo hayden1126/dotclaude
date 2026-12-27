@@ -117,7 +117,9 @@ class View:
         self.is_clicked = False  # whether he began with a click
         self.cut: int | None = None  # the item he was typing on when the field went away under him
         self.at = self.rev = 0  # where in his text, and the item's rev as he began
-        self.missed: set = set()  # the slots whose words the store couldn't take
+        # slot -> words the store couldn't take. Only their saving, sending or refusal removes them (keep, saved and
+        # the program's do_draft), so no board, field or closing may touch them.
+        self.missed: dict = {}
         self.acted = float("-inf")  # when a letter last came, or the store's answer to one
         self.letter_was = ""  # which one
         self.was_key = False  # whether it counted as a key
@@ -169,7 +171,9 @@ class View:
         if do in UNDONE or do == "untick":
             self.did = [n for n in self.did if n != number] + [number] * (do != "untick")
         if do in ("answer", "note", "value", *trayguide.SAYS):
-            self.drafts[slot(number, do if do in trayguide.SAYS else "")] = ""
+            at = slot(number, do if do in trayguide.SAYS else "")
+            self.drafts[at] = ""
+            self.missed.pop(at, None)
         item = self.item(number)
         if item and item.get("parent"):
             self.step_saved(do, item)
@@ -270,8 +274,8 @@ class View:
         return next((i for i in self.all_items(self.board) if i["id"] == number), None)
 
     def draft(self, item: dict, act: str = "") -> str:
-        kept = item.get("asides", {}).get(act, "") if act else item["draft"]
-        return self.drafts.get(slot(item["id"], act), kept)
+        at, kept = slot(item["id"], act), item.get("asides", {}).get(act, "") if act else item["draft"]
+        return self.missed.get(at, self.drafts.get(at, kept))
 
     def unsent(self, item: dict) -> list[str]:
         """What his unsent words on it are for, each by its act."""
@@ -280,7 +284,8 @@ class View:
     def words(self, number: int) -> str:
         """What he is typing there, also on an item that is no longer on the board."""
         item = self.item(number)
-        return self.draft(item, self.doing) if item else self.drafts.get(slot(number, self.doing), "")
+        at = slot(number, self.doing)
+        return self.draft(item, self.doing) if item else self.missed.get(at, self.drafts.get(at, ""))
 
     # ---- an item
     def item_rows(self, item: dict, columns: int, indent: int = 0) -> list[Line]:
@@ -884,8 +889,7 @@ class View:
     def unsaved(self) -> list[tuple[int, str, str]]:
         """What he typed that the store couldn't take, as when it was locked: item, text, what for. Not all that
         differs from the store: he may have gone on with the same text in a different Tray."""
-        return [(at[0], text, at[1]) if type(at) is tuple else (at, text, "")
-                for at, text in self.drafts.items() if at in self.missed]
+        return [(at[0], text, at[1]) if type(at) is tuple else (at, text, "") for at, text in self.missed.items()]
 
     @staticmethod
     def row_of(item: dict) -> tuple:
@@ -896,6 +900,7 @@ class View:
         act = self.doing if act is None else act
         self.reveal = ("typing", item)
         self.drafts[slot(item, act)] = text
+        self.missed.pop(slot(item, act), None)  # the program saves the new text at once, or it is missed again
         return [("draft", item, text, *((act,) if act else ()))]
 
     # ---- the field
@@ -909,8 +914,8 @@ class View:
             self.cut, self.field = self.field, None
 
     def forget(self, board: dict, is_news: bool) -> None:
-        """The store's word counts again for what he typed, unless it couldn't take that or hasn't been
-        read since. The item he is typing on may have gone meanwhile."""
+        """The store's word counts again for what he typed, unless it hasn't been read since. What it couldn't
+        take is no part of this. The item he is typing on may have gone meanwhile."""
         there = {slot(i["id"], act): text for i in self.all_items(board) for act, text in (
             ("", i["draft"]), *((act, i.get("asides", {}).get(act, "")) for act in trayguide.SAYS))}
         kept, number = {}, None if self.typing_on() is None else slot(self.typing_on(), self.doing)
@@ -918,21 +923,21 @@ class View:
             if n not in there:
                 if n == number:
                     kept[n] = text
-            elif n in self.missed or not is_news:
+            elif not is_news or n in self.missed:
                 kept[n] = text
             elif n == number:
                 kept[n] = there[n]
                 if there[n] != text:  # he went on with it in a different Tray
                     self.at = len(there[n])
-        self.drafts, self.missed = kept, self.missed & kept.keys()
+        self.drafts = kept
         if self.field is None:
             return
         item = self.item(self.field)
         is_about = item and item.get("parent") and self.doing and item["state"] != "closed"
         is_unasked = item and item.get("parent") and not self.doing and "ask" not in item["body"]
         if item is None or is_unasked or item["state"] != "open" and not is_about:  # he can ask about a finished step too
-            why = "it is gone" if item is None else "it was closed while you wrote." if item["state"] != "open" \
-                else "it asks for no value any more."
+            why = "it is gone" if item is None else "it asks for no value any more." if item["state"] == "open" \
+                else f"it was {item['state']} while you wrote."
             kept = item and self.draft(item, self.doing)
             self.said(self.field, why + (" Your words are kept with it, not sent." if kept else ""))
             self.cut_off()
@@ -964,6 +969,10 @@ class View:
 
     def typed(self, new: str) -> list[tuple]:
         number = self.typing_on()
+        item = self.item(number)
+        if item and not self.doing and (item.get("parent") or item["kind"] == "waiting") and traysteps.SECRET.search(new):
+            self.said(number, f"Not taken: {traysteps.NO_SECRETS}")  # here, so that what he had typed before it stays
+            return []
         text = self.words(number)
         text = text[:self.at] + new + text[self.at:]
         self.at += len(new)

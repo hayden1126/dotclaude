@@ -213,7 +213,8 @@ class TheGuide(OnAStore):
     def test_a_key_that_the_store_missed_is_refused_before_it_closes(self):
         self.does(*["down"] * 3, "d")
         with mock.patch.object(traystore, "keep_draft", side_effect=traystore.sqlite3.OperationalError("locked")):
-            self.program.on(Text("sk-" + "ant-" + "a1" * 20, True))
+            for part in "sk-" + "ant-", "a1" * 20:  # as when he types it by hand
+                self.program.on(Text(part, True))
         self.program.warned = self.program.closed_by = None
         traypopup.Window.do_shut(self.program, "esc")
         self.assertIn("never go on the Tray", self.view.message)
@@ -253,7 +254,8 @@ class TheGuide(OnAStore):
         self.look()
         self.does(*["down"] * 3, "d")
         with mock.patch.object(traystore, "keep_draft", side_effect=traystore.sqlite3.OperationalError("locked")):
-            self.program.on(Text("sk-" + "ant-" + "a1" * 20, True))
+            for part in "sk-" + "ant-", "a1" * 20:  # as when he types it by hand
+                self.program.on(Text(part, True))
         self.op("edit", id=self.steps[3], rev=1, body={"text": "Click"})
         self.program.stamp = None
         self.program.read_store(False)
@@ -261,6 +263,57 @@ class TheGuide(OnAStore):
         self.look()
         self.assertNotIn("a1a1", "\n".join(self.d.iterdump()) + self.text)
         self.assertIn("never go on the Tray", self.text)
+
+    def locked(self, *names):
+        return mock.patch.multiple(traystore, **{name: mock.Mock(
+            side_effect=traystore.sqlite3.OperationalError("locked")) for name in names or ("keep_draft",)})
+
+    def test_a_lock_that_has_ended_is_not_on_the_screen(self):
+        with self.locked("opened"):
+            self.does("down")
+        self.look()
+        self.assertEqual(self.view.trouble, "")
+
+    def test_words_the_store_missed_outlive_their_guide(self):
+        p = self.program
+        self.does("a")
+        with self.locked():
+            p.on(Text("why", True))
+            p.on(Key("esc"))
+        self.op("withdraw", id=self.guide, rev=1, reason="done")
+        p.stamp = None
+        p.read_store(False)
+        self.view.draw(p.board, trayback.Picture(150, 44, [], []), 150, 44)
+        self.look()
+        self.assertEqual([r[0] for r in self.d.execute("select text from aside")], ["why"])
+
+    def test_a_text_he_has_sent_is_not_missed_any_more(self):
+        p, step = self.program, self.steps[3]
+        self.does(*["down"] * 3, "d")
+        with self.locked():
+            p.on(Text("dom_1", True))
+        self.clock.now += 1
+        p.on(Key("enter"))
+        self.op("edit", id=step, rev=self.rev(step), title="Give me the new ID")
+        self.look()
+        self.assertEqual([r[0] for r in self.d.execute("select text from draft")], ["dom_1"])
+
+    def test_words_on_a_step_that_was_answered_elsewhere_show(self):
+        step = self.steps[3]
+        self.does(*["down"] * 3, "d", Text("dom", True))
+        traystore.hayden(self.d, KEY, {"do": "value", "id": step, "rev": self.rev(step), "text": "dom_7"})
+        self.look()
+        self.does(Text("later", True))
+        self.assertIn("it was answered while you wrote", self.text)
+        self.does("esc")
+        self.assertRegex(self.text, "not sent: later .* clear ")
+        self.assertIn("dom_7", self.text)
+
+    def test_a_pasted_key_takes_nothing_with_it(self):
+        self.does(*["down"] * 3, "d", Text("the log: ", True), Text("sk-" + "ant-" + "a1" * 20, True))
+        self.assertIn("never go on the Tray", self.text)
+        self.assertEqual([r[0] for r in self.d.execute("select text from draft")], ["the log: "])
+        self.assertIn("the log:", self.text)
 
     def test_a_key_never_reaches_the_store(self):
         self.does(*["down"] * 3)

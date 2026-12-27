@@ -206,7 +206,7 @@ class Program:
         self.stamp = None
 
     def do_opened(self, item: int, rev: int) -> None:
-        with self.trouble("opened"):
+        with contextlib.suppress(sqlite3.Error):  # then it stays marked as new, which harms nothing
             traystore.opened(self.d, self.at.key, item, rev)
         self.stamp = None
 
@@ -218,16 +218,16 @@ class Program:
             traystore.keep_draft(self.d, item, text, act)
         except traystore.Refused as e:
             self.view.drafts[at] = ""
-            self.view.missed.discard(at)
+            self.view.missed.pop(at, None)
             if at == trayview.slot(self.view.typing_on(), self.view.doing):
                 self.view.at = 0
             self.view.said(item, f"Not taken: {e}")
             self.stamp = None
             return False
         except sqlite3.Error:
-            self.view.missed.add(at)
+            self.view.missed[at] = text
         else:
-            self.view.missed.discard(at)
+            self.view.missed.pop(at, None)
         self.stamp = None
         return True
 

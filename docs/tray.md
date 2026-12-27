@@ -91,8 +91,9 @@ store, since `<div>` in something to paste looks the same: it copies as it stand
 it is told so.
 
 A value that looks like a key or token is refused and not kept, not even as a draft. That goes for an answer
-on a `waiting` item outside a guide too. The check knows the marks that common services put in their keys, so it
-misses a password, or a key with no such mark.
+on a `waiting` item outside a guide too. When he pastes one, what he had typed before it stays. When he types one by
+hand, the whole text goes, since its beginning is a part of the key. The check knows the marks that common services
+put in their keys, so it misses a password, or a key with no such mark.
 
 ## When a session files one
 

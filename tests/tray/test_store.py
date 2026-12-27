@@ -133,7 +133,7 @@ class Fields(Store):
                  "title": ["", "  ", 5, ["x"], {}, False], "waits": [1, 0, "true", []],
                  "parent": ["guide", True, [], 10 ** 30], "reason": ["I decided", "", 1, []],
                  "body": ["text", [], 1, {"sql": "x"}, {"text": 1}, {"text": None},
-                          {"options": [1]}, {"options": [["a"]]}, {"copy": {"text": "x"}},
+                          {"parts": [1]}, {"parts": [["a"]]}, {"copy": {"text": "x"}},
                           {"file": "notes.sql"}, {"file": ""}, {"file": ["/a"]},
                           {"file": "/a\nb"}, {"file": "/" + "a" * 5000}],
                  "stopped": ["", "yes", 1, True],
@@ -194,10 +194,10 @@ class Fields(Store):
     def test_details_have_no_hidden_characters_and_a_limit(self):
         for bad, code in (("rm\u202e x", "U+202E"), ("a\x1b[2J", "U+001B"), ("a\r\nb", "U+000D"),
                           ("a\u200b", "U+200B"), ("a\U000e0041", "U+E0041"), ("\ud800", "U+D800")):
-            for body in ({"copy": bad}, {"options": ["fine", bad]}):
+            for body in ({"copy": bad}, {"parts": ["fine", bad]}):
                 with self.subTest(body=body):
                     self.assertIn(code, self.op("add", kind="step", title="x", body=body)["error"])
-        body = {"text": "one\n\ttwo é 語", "copy": "ls -l", "options": ["a", "b"]}
+        body = {"text": "one\n\ttwo é 語", "copy": "ls -l", "file": "/a/b"}
         self.assertEqual(self.op("show", id=self.file(body=body))["body"], body)
         room = traystore.BODY_MAX - len(json.dumps({"text": ""}))
         self.assertNotIn("error", self.op("add", kind="step", title="x", body={"text": "y" * room}))
@@ -234,6 +234,31 @@ class Guides(Store):
     def refused(self, why, do, item, text=None):
         with self.assertRaisesRegex(traystore.Refused, why):
             self.him(do, item, text)
+
+    def test_an_old_answer_does_not_come_back_with_an_undone_removal(self):
+        draft = lambda i: (self.d.execute("select text from draft where item=?", (i,)).fetchone() or [None])[0]
+        item = self.file("Which region?", kind="waiting")
+        self.him("answer", item, "eu-west")
+        self.op("edit", id=item, rev=self.rev(item), title="Which database name?")
+        self.him("remove", item)
+        self.him("untick", item)
+        self.assertIsNone(draft(item))  # it was about a different question
+        self.him("answer", item, "5432")
+        self.him("untick", item)
+        self.assertEqual(draft(item), "5432")
+        traystore.keep_draft(self.d, item, "")  # he clears it
+        self.him("remove", item)
+        self.him("untick", item)
+        self.assertIsNone(draft(item))
+        self.him("answer", item, "5433")
+        self.him("remove", item)  # and one that stood as he took the item off comes back with it
+        self.him("untick", item)
+        self.assertEqual(draft(item), "5433")
+
+    def test_choices_nobody_draws_are_refused(self):
+        got = self.op("add", kind="waiting", title="Which region?", body={"options": ["eu-west", "us-east"]})
+        self.assertIn("options", got["error"])
+        self.assertIn("text", got["error"])
 
     def test_an_edit_with_the_same_words_is_no_answer(self):
         for do in ("problem", "question"):

@@ -20,6 +20,8 @@ SECRET = re.compile(
     r"|\beyJ[\w-]{10,}\.eyJ[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY")
 
 
+NO_SECRETS = "that looks like a key or a token, and those never go on the Tray. It wasn't kept"
+
 NAME = r"<[A-Za-z][A-Za-z0-9 _-]{0,38}>"  # of a placeholder
 ANSWERS = ("edited", "reply", "again", "closed")  # what a session does that settles what he said of a step
 
