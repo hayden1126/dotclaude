@@ -173,7 +173,7 @@ right when there is one.
 | `c` | Copy |
 | `x` | Take it off the Tray |
 | `d`, `p`, `l`, `a` | On a step of a guide: done, didn't work, looks wrong (or it's fine after all), ask |
-| `u` | Take back the last tick, answer or removal, then the one before. Once he has gone to an item or a step since, that one, or else the last of its guide |
+| `u` | Take back the last tick, answer or removal, then the one before, of what he did in this pane or window. Once he has gone to an item or a step since, that one, or else the last of its guide |
 | `h`, `w`, `m` | Recently closed, width, size |
 | Ctrl-F | The big window, also from Claude's pane |
 | Esc | Stops writing, then gives up the selected row, then goes back to Claude |

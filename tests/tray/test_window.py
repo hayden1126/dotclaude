@@ -661,6 +661,34 @@ class TheGuide(OnAStore):
         self.assertRegex("\n".join(map(plain, pane.rows(board, 52, 40))), r"lane-a .* 1 not sent")
         self.assertTrue(pane.has_items(board))
 
+    def test_u_after_the_last_step_that_was_open(self):
+        for n in range(1, 12):
+            do, text = ("value", "dom") if n == 3 else ("tick", None)
+            traystore.hayden(self.d, KEY, {"do": do, "id": self.steps[n], "rev": 1, "text": text})
+        self.look()
+        self.does("d")
+        self.assertIn("All done", self.text)
+        self.does("u")
+        self.assertEqual(self.states(), ".xxvxxxxxxxx")
+
+    def test_an_answer_leaves_no_row_for_his_next_words(self):
+        item = self.op("add", kind="waiting", title="Which?", waits=True)["id"]
+        pane, _ = self.pane()
+        self.program.view = pane
+
+        def draw():
+            self.program.stamp = None
+            self.program.read_store(True)
+            pane.rows(self.program.board, 52, 44)
+        draw()
+        pane.selected = "open", item
+        draw()
+        for event in (Text("a"), Text("Pro", True), Key("enter"), Key("enter"), Text("d")):
+            self.clock.now += 1
+            self.program.on(event)
+            draw()
+        self.assertEqual((self.item(item)["answer"], self.states()[0], pane.is_open(("open", self.guide))), ("Pro", ".", True))
+
     def test_u_after_a_slip_in_the_pane(self):
         self.does("d")
         pane, _ = self.pane()
@@ -1065,6 +1093,15 @@ class TheWhole(OnAStore):
             self.does("down")
         self.does("enter", "a", Text("why", True), "enter", "u")
         self.assertEqual((self.states()[0], self.item(self.loose)["state"]), (".", "ticked"))
+
+    def test_u_after_a_slip_with_no_guide(self):
+        self.op("withdraw", id=self.guide, rev=1, reason="done")
+        self.look()
+        self.assertNotIn("u undo", self.text)
+        self.click(self.view.icons.box)
+        self.assertIn("u undo", self.text)
+        self.does("u")
+        self.assertEqual(self.item(self.loose)["state"], "open")
 
     def test_u_after_an_answer(self):
         self.op("withdraw", id=self.guide, rev=1, reason="done")

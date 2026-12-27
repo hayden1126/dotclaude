@@ -290,7 +290,8 @@ class Story:
 
     def press(self, event, is_in_a_word):
         """is_in_a_word: it came right after a different letter of the same word."""
-        if self.is_window and self.now - self.last_text >= traywindow.QUIET:
+        since = self.now - self.last_text
+        if self.is_window and since >= traywindow.QUIET:
             self.is_talking = False
         is_talking = self.is_talking
         if isinstance(event, Text) and self.view.typing_on() is None:
@@ -300,7 +301,8 @@ class Story:
             self.last_text = self.now
         elif isinstance(event, Mouse) and event.what == "press" or isinstance(event, Key) and event.name in ENDS_TALK:
             self.is_talking = False
-        elif isinstance(event, Text) and self.view.typing_on() is None and (event.is_paste or {*event.text} - {*" xucamwhdpl"}):
+        elif isinstance(event, Text) and self.view.typing_on() is None and (
+                event.is_paste or {*event.text} - {*" xucamwhdpl"} or self.is_window and event.text in ("m", "w")):
             self.is_talking = True
         view = self.view
         self.acts, field, was, self.has_left = [], view.typing_on(), view.selected, False
@@ -328,6 +330,9 @@ class Story:
             if target and (number := next((n for n in target[1:] if type(n) is int), None)) in items:
                 self.last.add(items[number].get("parent") or number)
         did = self.program.on(event)
+        is_due = event == Text("u") and self.is_quiet and since > traywindow.QUIET + .1 and self.is_window and not (is_talking or was or lit or field or view.guide) \
+            and mine and not getattr(view, "is_hidden", False) and not view.is_from_h
+        self.rule(not is_due or did or self.is_down, "u is dead", mine)
         self.rule(not listed or did or view.field is not None or view.message != said or self.is_down, "a listed letter is dead", event, was, view.hover)
         if isinstance(event, Text) and field is None and not was:
             for number in {item for _, item, _ in self.acts} | ({view.field} if view.field is not None else set()):

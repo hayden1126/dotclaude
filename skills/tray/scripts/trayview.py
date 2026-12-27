@@ -173,8 +173,7 @@ class View:
         self.led = number  # so what his letters are for changes by his own doing
         if do in UNDONE:
             self.went = None
-        is_by_key = self.answered() in (("tick", number), ("remove", number)) or do == "answer" and self.selected
-        if is_by_key:  # step_saved has its own for a step
+        if self.answered() in (("tick", number), ("remove", number)):  # step_saved has its own for a step
             self.selected = self.reveal = self.neighbour(number) or (
                 ("closed",) if do == "remove" else ("checked", ""))
         if do in UNDONE or do == "untick":
@@ -1122,7 +1121,7 @@ class View:
             return self.act(("closed",))
         elif self.has_new_words(self.selected) or self.has_new_words(("at", item["id"]) if item else None):
             pass
-        elif text == "u" and (kind or item) and not self.is_from_h:
+        elif text == "u" and (kind or item or self.is_free_to_undo()) and not self.is_from_h:
             number = self.undone_by_u(kind, step)
             if (step or kind == "step") and not number:
                 self.say("There is nothing to take back in this guide.")
@@ -1186,7 +1185,12 @@ class View:
         item = self.item(number_of(self.selected)) if self.selected else self.item(self.aim())
         return bool(item) and self.went == (item.get("parent") or item["id"])
 
+    def is_free_to_undo(self) -> bool:
+        """Whether `u` works with nothing selected. Not in the pane, where he may be typing to Claude."""
+        return False
+
     def last_did(self) -> int | None:
+        """What he ticked, answered or removed here last and hasn't taken back."""
         return next((n for n in reversed(self.did) if self.item(n)), None)
 
     def undone_by_u(self, kind: str, step: dict | None) -> int | None:

@@ -157,9 +157,14 @@ class WindowView(View):
         guide = self.only_guide()
         return self.step_of(guide)["id"] if guide else super().aim()
 
-    def is_chosen(self) -> bool:
+    def is_free_to_undo(self) -> bool:
+        return not self.is_lit() and bool(self.last_did())
+
+    def last_did(self) -> int | None:
         """In a guide's own window `u` takes back nothing outside it."""
-        return bool(self.shown_guide()) or super().is_chosen()
+        if not (guide := self.shown_guide()):
+            return super().last_did()
+        return next((n for n in reversed(self.did) if (item := self.item(n)) and item.get("parent") == guide["id"]), None)
 
     def in_sight(self, step: dict) -> bool:
         return bool(self.shown_guide()) or super().in_sight(step)
@@ -330,6 +335,8 @@ class WindowView(View):
             keys = trayguide.keys(step, guide["steps"], True)
             return self.keys_of(["Tab box", *keys, *(["u undo"] if self.last_did() and "u undo" not in keys else [])], columns)
         text = super().hints(columns).replace("w width", "Esc close")
+        if not self.selected and self.field is None and self.is_free_to_undo():
+            return self.keys_of([text.replace(" · Esc close", ""), "u undo"], columns)
         return text if "Esc" in text or width(text) + 12 > columns else f"{text} · Esc close"
 
     def more(self) -> list[Seg]:
