@@ -215,8 +215,11 @@ class Screen:
         colours in them besides safe() text. In one go, so nothing is seen half drawn."""
         if rows == self.drawn:
             return
+        was = self.drawn if self.drawn and len(self.drawn) == len(rows) else [None] * len(rows)
         self.drawn = list(rows)
-        body = "".join(f"\x1b[{n};1H\x1b[0m\x1b[K{row}" for n, row in enumerate(rows, 1))
+        # The rows that changed alone: a line that is slow, as over ssh, falls behind with all of them at each move
+        # of his mouse. tmux then drops what is waiting, so that rows stay erased and the window seems to hang.
+        body = "".join(f"\x1b[{n};1H\x1b[0m\x1b[K{row}" for n, (row, old) in enumerate(zip(rows, was), 1) if row != old)
         self.write(f"\x1b[?2026h{body}\x1b[0m\x1b[?2026l".encode())
 
     def again(self) -> None:
