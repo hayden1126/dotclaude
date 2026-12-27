@@ -97,12 +97,14 @@ class Story:
                 self.but.add((item, do if do in traystore.ASIDES else ""))
             if do in ("tick", "value", "answer", "remove", "untick"):
                 self.mine = [n for n in self.mine if n != item] + [item] * (do != "untick")
+                self.is_last = self.is_last or do != "untick"
         self.program.do_item = do_item
         tick = self.program.do_part
         self.program.do_part = lambda item, rev, text, is_on: (
             self.acts.append(("part", item, text)), tick(item, rev, text, is_on))
         self.program.do_copy = lambda item, block=None: self.acts.append(("copy", item, block))
         self.mine = []  # what he ticked, answered or removed here, and `u` takes back
+        self.is_last, self.goal = False, None  # whether that is the last he did, and else the step whose row he clicked last
         self.is_talking = False  # a letter that is no key came, so those after it are for Claude too
         self.last_text = float("-inf")  # in the window only until a pause
         self.shown = {}  # by guide: the step it shows, and when one came there that he didn't go to
@@ -195,6 +197,10 @@ class Story:
         kind = self.random.random()
         boxes = [(first, y) for y, row in enumerate(self.view.hits) for first, _, target in row
                  if target and target[0] in ("tick", "remove") and not (self.view.item(target[1]) or {}).get("parent")]
+        done = [(first, y) for y, row in enumerate(self.view.hits) for first, _, target in row
+                if target and target[0] == "step" and target[1] in self.mine[:-1]]
+        if done and self.is_window and not self.view.field and self.random.random() < .4:
+            return [Mouse("press", *self.random.choice(done)), Text("u")]  # that one after all
         if boxes and not self.view.field and self.random.random() < .06:
             return [Mouse("press", *self.random.choice(boxes)), Text("u")]  # a slip
         if self.view.selected and self.view.selected[0] == "step" and kind < .4:
@@ -311,7 +317,9 @@ class Story:
         last = [row for row in text.split("\n") if "╰─ " in row or not self.is_window][-1:] or [""]  # the keys that act
         listed = self.is_quiet and not is_talking and isinstance(event, Text) and field is None and event.text in LETTERS \
             and re.search(f"[·─ ] {event.text} [a-z]", last[0])
-        said, is_moved_on = view.message, view.is_moved_on
+        said, is_last, goal = view.message, self.is_last, self.goal
+        if isinstance(event, Key) or isinstance(event, Mouse) and event.what == "press":
+            self.is_last, self.goal = False, None
         if field is not None and (isinstance(event, Text) or event in (Key("backspace"), Key("delete"))):
             self.but.add((field, doing))
         if place and place[0] == "clear":
@@ -325,6 +333,9 @@ class Story:
             for number in {item for _, item, _ in self.acts} | ({view.field} if view.field is not None else set()):
                 if event.text != "u" or number not in mine[-1:]:  # that is for what he did last, wherever it was
                     self.alone(event, items, number, text, there, lit, shown.get(items[number].get("parent"), (None,))[0])
+        if place and place[0] == "step" and isinstance(event, Mouse) and event.what == "press" and view.went == items[place[1]]["parent"]:
+            self.goal = place[1]
+        step_shows = shown.get(items[goal]["parent"], (None,))[0] if goal in items else None
         opened = isinstance(event, Text) and field is None and view.field
         self.rule(not opened or not is_talking and (not is_in_a_word or event.text[0] == "a"), "a word opened a field", event)
         for number in {item for _, item, _ in self.acts} | ({view.field} if opened else set()):
@@ -362,8 +373,10 @@ class Story:
             if isinstance(event, Mouse) or field is not None:
                 continue
             self.rule(not is_hidden, "a key on what doesn't show", do, item, event)
-            if do == "untick" and mine and (not was or is_moved_on) and not (self.is_window and view.guide):
+            if do == "untick" and mine and is_last and not (self.is_window and view.guide):
                 self.rule(item == mine[-1], "u took back something else than the last", item, mine)
+            if do == "untick" and goal and items.get(goal, {}).get("state") in ("ticked", "answered") and step_shows == goal:
+                self.rule(item == goal, "u took back something else than the step he went to", item, goal)
             if do == "untick" and was and was[0] in ("at", "step") and items[was[1]]["state"] in ("ticked", "answered"):
                 self.rule(item == was[1], "u took back something else", item, was)
             if do != "untick" and was and was[0] == "open" and it.get("parent") and self.columns >= 40 and not getattr(view, "guide", None):

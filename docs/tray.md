@@ -173,7 +173,7 @@ right when there is one.
 | `c` | Copy |
 | `x` | Take it off the Tray |
 | `d`, `p`, `l`, `a` | On a step of a guide: done, didn't work, looks wrong (or it's fine after all), ask |
-| `u` | Take back the last tick, answer or removal, then the one before. On a row he went to with the arrows, that item's, or on a step the last of its guide |
+| `u` | Take back the last tick, answer or removal, then the one before. Once he has gone to an item or a step since, that one, or else the last of its guide |
 | `h`, `w`, `m` | Recently closed, width, size |
 | Ctrl-F | The big window, also from Claude's pane |
 | Esc | Stops writing, then gives up the selected row, then goes back to Claude |
@@ -232,8 +232,8 @@ sent included.
 
 **Keys** are those of the pane, but `m` and `w` do nothing. On a guide the letters are for the step that shows,
 with nothing to select first, and Space ticks a step only when it has no parts. In the whole Tray, `d`, `p`, `l`,
-`a`, `c` and `u` are for the step that shows too while nothing is selected, as after a click: that of the one
-guide that is unfolded, or of several the one he last used. The last row lists them. They do nothing while
+`a` and `c` are for the step that shows too while nothing is selected, as after a click, and `u` takes back what he
+did last. The step is that of the one guide that is unfolded, or of several the one he last used. The last row lists them. In a guide's own window `u` takes back nothing outside it. The letters do nothing while
 something else is lit under the pointer, a different step in the list included, since that looks selected. A letter that
 does something puts that light out until the pointer moves, and so does a row that moves from under it. After a letter that is no key, or a paste, letters are
 keys again once he has pressed nothing for a second, and Enter and Backspace count as words until then. These differ too:

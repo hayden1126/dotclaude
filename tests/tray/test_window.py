@@ -690,6 +690,31 @@ class TheGuide(OnAStore):
         pane.act(("lane", "lane-a"))
         self.assertIn("half a note", draw())
 
+    def test_a_note_on_a_lane_emptied_and_written_anew(self):
+        note = self.op("add", kind="note", title="Good to know")["id"]
+        for item in (self.guide, self.loose):
+            self.op("withdraw", id=item, rev=1, reason="done")
+        traystore.keep_draft(self.d, note, "ab")
+        pane, _ = self.pane()
+        self.program.view, self.program.at = pane, self.at._replace(scope=f"{KEY}/main")
+
+        def draw(view=pane):
+            self.program.stamp = None
+            self.program.read_store(True)
+            return "\n".join(map(plain, view.rows(self.program.board, 52, 40)))
+        draw()
+        window = traywindow.WindowView(traylife.Settings(), True, None)
+        rows = window.draw(self.program.board, trayback.Picture(150, 44, [], []), 150, 44)
+        self.assertRegex("\n".join(map(plain, rows)), "ab +not sent")
+        for target in (("lane", "lane-a"), ("type", note)):
+            pane.act(target)
+            draw()
+        for event in (Key("backspace"), Key("backspace"), Text("new", True), Key("enter")):
+            self.clock.now += 1
+            self.program.on(event)
+            draw()
+        self.assertEqual([said for *_, said in self.asked()], ["new"])
+
     def test_x_and_h_are_no_keys_of_a_step(self):
         pane, draw = self.pane()
         for step in (0, 3):  # one asks for a value
@@ -1010,6 +1035,45 @@ class TheWhole(OnAStore):
         at = self.place("copy the command")
         self.does(Mouse("move", *at), Mouse("press", *at), "d")
         self.assertEqual(self.states()[0], "x")
+
+    def test_u_is_for_the_finished_step_he_went_to(self):
+        self.does("d", "d", "d")
+        self.click("step 4 of 12")
+        self.click("Open the account")
+        self.does("u")
+        self.assertEqual(self.states()[:3], ".xx")
+
+    def test_u_is_for_the_slip_he_made_after_he_went_there(self):
+        self.does("d", "d")
+        self.view.act(("step", self.steps[0]))
+        self.look()
+        self.click(self.view.icons.box)
+        self.does("u")
+        self.assertEqual((self.states()[:2], self.item(self.loose)["state"]), ("xx", "open"))
+
+    def test_u_stays_in_the_guide_he_went_to(self):
+        self.does("d", "d")
+        self.click(self.view.icons.box)
+        self.does("down", "u", "u")
+        self.assertEqual((self.states()[:2], self.item(self.loose)["state"]), ("..", "ticked"))
+
+    def test_u_on_a_finished_step_he_asked_about(self):
+        self.does("d")
+        self.click(self.view.icons.box)
+        self.click("step 2 of 12")
+        while self.view.selected != ("step", self.steps[0]):
+            self.does("down")
+        self.does("enter", "a", Text("why", True), "enter", "u")
+        self.assertEqual((self.states()[0], self.item(self.loose)["state"]), (".", "ticked"))
+
+    def test_u_after_an_answer(self):
+        self.op("withdraw", id=self.guide, rev=1, reason="done")
+        item = self.op("add", kind="waiting", title="Which?")["id"]
+        self.look()
+        self.view.selected = "open", item
+        self.look()
+        self.does("a", Text("Pro", True), "enter", "u")
+        self.assertEqual(self.item(item)["state"], "open")
 
     def test_nor_while_a_folded_row_is_lit(self):
         self.does("d")

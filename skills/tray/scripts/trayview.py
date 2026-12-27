@@ -132,7 +132,7 @@ class View:
         self.left: tuple | None = None  # the row that words took the selection from
         self.aimed: int | None = None  # the item or step his letters are for, as drawn
         self.turned = float("-inf")  # when a different one took its place, and not by a key of his
-        self.is_moved_on = False  # whether the row he is on was selected by what he did on a different one
+        self.went: int | None = None  # the item or guide he went to since he last ticked, answered or removed one
         self.pointer: tuple[int, int] | None = None  # where his pointer was when it last moved
         self.is_from_h = False  # whether `h` selected the row he is on, and no arrow
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
@@ -171,10 +171,12 @@ class View:
     def saved(self, do: str, number: int) -> list[tuple]:
         """The store took it. An answer he takes back is his to change, as unsent words."""
         self.led = number  # so what his letters are for changes by his own doing
-        if self.answered() in (("tick", number), ("remove", number)):  # step_saved has its own for a step
+        if do in UNDONE:
+            self.went = None
+        is_by_key = self.answered() in (("tick", number), ("remove", number)) or do == "answer" and self.selected
+        if is_by_key:  # step_saved has its own for a step
             self.selected = self.reveal = self.neighbour(number) or (
-                ("checked", "") if do == "tick" else ("closed",))
-            self.is_moved_on = True
+                ("closed",) if do == "remove" else ("checked", ""))
         if do in UNDONE or do == "untick":
             self.did = [n for n in self.did if n != number] + [number] * (do != "untick")
         if do in ("answer", "note", "value", *trayguide.SAYS):
@@ -200,7 +202,7 @@ class View:
             left = traysteps.current([{**s, "state": "ticked"} if s is step else s for s in guide["steps"]])
             self.reveal = ("at", left["id"]) if left else ("open", guide["id"])
         if self.selected:
-            self.selected, self.is_moved_on = self.reveal, True
+            self.selected = self.reveal
 
     def waited(self, seconds: float) -> None:
         """The Tray was busy for so long. What he pressed meanwhile came sooner than it seems."""
@@ -251,7 +253,7 @@ class View:
     def go_to(self, step: dict) -> list[tuple]:
         """Opens its guide at it. At the one to do now it isn't held there, so that it goes on by itself."""
         guide = self.item(step["parent"])
-        self.led = guide["id"]
+        self.led = self.went = guide["id"]
         self.steps[guide["id"]] = step["id"]
         if step is traysteps.current(guide["steps"]):
             del self.steps[guide["id"]]
@@ -479,6 +481,11 @@ class View:
         return sorted([*board["lanes"], *({"lane": name, "items": []} for name in stopped)],
                       key=lambda lane: lane["lane"])
 
+    def begun_notes(self, items: list[dict], columns: int, indent: int = 0) -> list[Line]:
+        """The notes of a lane that he writes on or has begun to. Its others show on its own Tray only."""
+        return [row for item in items if item["kind"] == "note" and (self.unsent(item) or self.field == item["id"])
+                for row in self.item_rows(item, columns, indent)]
+
     def lane_rows(self, lanes: list[dict], columns: int) -> list[Line]:
         shown = [lane for lane in lanes if needs_him(lane["items"]) or lane["lane"] in self.dialogs
                  or self.unsent_mark(lane["items"]) or self.is_open(("lane", lane["lane"]))]
@@ -498,9 +505,7 @@ class View:
             if is_open and dialog:
                 out.append(Line([Seg("    "), Seg(dialog.long, YELLOW)]))
             if is_open:
-                left = [item for item in lane["items"] if item["kind"] == "note" and self.unsent(item)]
-                out += [row for item in left for row in self.item_rows(item, columns, 2)]
-                out += [*self.for_him(lane["items"], columns, 2),
+                out += [*self.begun_notes(lane["items"], columns, 2), *self.for_him(lane["items"], columns, 2),
                         *self.checked_rows(lane["items"], lane["lane"], columns, 2), Line([])]
         if (more := self.lanes - len(shown)) > 0:
             out.append(Line([Seg(f"  {more} more".ljust(size + 2), DIM), Seg("nothing for you", DIM)]))
@@ -1042,14 +1047,16 @@ class View:
     # ---- keys
     def key(self, name: str) -> list[tuple]:
         if name in ("up", "down", "tab", "back tab", "enter", "esc"):
-            self.is_talking = self.is_moved_on = False
+            self.is_talking = False
         match name:
             case "up" | "down":
                 self.letter_was, self.is_from_h = "", False  # he has chosen what the next letter is for
                 self.move(1 if name == "down" else -1)
+                self.go_there()
             case "tab" | "back tab":
                 self.letter_was, self.is_from_h = "", False
                 self.next_box(1 if name == "tab" else -1)
+                self.go_there()
             case "enter" if self.selected:
                 self.entered = self.clock()
                 item = self.item(self.selected[1]) if self.selected[0] == "type" else None
@@ -1170,16 +1177,21 @@ class View:
             return self.begin(step, "")
         return self.ask("tick", step["id"])
 
+    def go_there(self) -> None:
+        item = self.item(number_of(self.selected))
+        self.went = (item.get("parent") or item["id"]) if item else None
+
     def is_chosen(self) -> bool:
-        """Whether he went to the row that is selected."""
-        return bool(self.selected) and not self.is_moved_on
+        """Whether what `u` would be for here is what he went to last, and he has done nothing since."""
+        item = self.item(number_of(self.selected)) if self.selected else self.item(self.aim())
+        return bool(item) and self.went == (item.get("parent") or item["id"])
 
     def last_did(self) -> int | None:
         return next((n for n in reversed(self.did) if self.item(n)), None)
 
     def undone_by_u(self, kind: str, step: dict | None) -> int | None:
-        """What `u` takes back where he is, or None: then it is what he did last. On a row he chose it is for that,
-        and else for what he did last here, or a slip on one item would cost him the tick on a different one."""
+        """What `u` takes back, or None: then it is what he did last in any Tray. It is what he did last here, or after
+        a slip on one item it would cost him the tick on a different one, unless he has gone somewhere since."""
         if not self.is_chosen() and (last := self.last_did()):
             return last
         if not step and kind == "step":  # the row of one that isn't open

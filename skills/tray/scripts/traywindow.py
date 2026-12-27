@@ -159,7 +159,7 @@ class WindowView(View):
 
     def is_chosen(self) -> bool:
         """In a guide's own window `u` takes back nothing outside it."""
-        return bool(self.shown_guide()) or not self.is_alone and super().is_chosen()
+        return bool(self.shown_guide()) or super().is_chosen()
 
     def in_sight(self, step: dict) -> bool:
         return bool(self.shown_guide()) or super().in_sight(step)
@@ -273,7 +273,7 @@ class WindowView(View):
         for lane in self.lanes_shown(board):
             dialog, name = self.dialogs.get(lane["lane"]), lane["lane"]
             body = [Line([Seg(dialog.long, YELLOW)])] if dialog else []
-            for part in (self.for_him(lane["items"], columns), self.checked_rows(lane["items"], name, columns)):
+            for part in (self.begun_notes(lane["items"], columns), self.for_him(lane["items"], columns), self.checked_rows(lane["items"], name, columns)):
                 body += [*([Line([])] if body and part else []), *part]
             if body:
                 count = len(needs_him(lane["items"])) + bool(dialog)
