@@ -276,7 +276,7 @@ def guide(world, check):
     """A guide's steps are quiet until something needs the session."""
     s = world.session()
     g = s.file(kind="guide", title="GUIDE")
-    steps = [s.file(kind="step", title=f"g{i}", parent=g) for i in range(4)]
+    steps = [s.file(kind="step", title=f"g{i}", parent=g, body={"ask": "the ID"} if i == 2 else {}) for i in range(4)]
     s.start().reads()
     s.begin("go", [bash(5)], [bash(1)], [say("END")])
     s.he("tick", steps[0])
