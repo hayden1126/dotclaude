@@ -636,6 +636,28 @@ class Launcher(Base):
         out = json.loads(self.run_hook("{}", hook=os.path.join(d, "plan-check.sh")))
         self.assertIn("the research gate is down", out["systemMessage"])
 
+    def test_a_module_that_hangs_is_stopped_and_says_the_gate_is_down(self):
+        # settings.json kills the hook at 5 s, so the shim's own limit has to come first.
+        d = os.path.join(self.tmp, "hooks")
+        os.makedirs(d)
+        shutil.copy(HOOK, d)
+        with open(os.path.join(d, "plan_check.py"), "w") as f:
+            f.write("import time\ntime.sleep(30)\n")
+        start = time.monotonic()
+        out = json.loads(self.run_hook("{}", hook=os.path.join(d, "plan-check.sh")))
+        self.assertLess(time.monotonic() - start, 15)  # far under the 30 s, loose for a busy PC
+        self.assertIn("the research gate is down", out["systemMessage"])
+        self.assertIn("4 s", out["systemMessage"])
+
+    def test_without_a_timeout_command_the_module_still_runs(self):
+        tools = os.path.join(self.tmp, "tools")
+        os.makedirs(tools)
+        for name in ("bash", "readlink", "python3"):
+            os.symlink(shutil.which(name), os.path.join(tools, name))
+        self.env["PATH"] = tools
+        out = json.loads(self.run_hook(json.dumps(self.event("# Plan\n1. x\n"))))
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
     def test_the_settings_entry_runs_the_shim_and_is_silent_without_it(self):
         with open(os.path.join(REPO, "settings.json")) as f:
             entries = json.load(f)["hooks"]["PreToolUse"]

@@ -179,7 +179,8 @@ Each level reads commits, never the index or the working tree:
         (paths, and content on either end of each change, so code a PR takes away counts; of a
         .md, only the path).
         Denied once per touched skill and head unless
-        the transcript (or the parent's, for a subagent) holds an Agent or Task call whose
+        the transcript (or the parent's, for a subagent) holds an Agent or Task call, with a
+        result that isn't an error, whose
         prompt has that head's marker, `[practices:review:<sha12>]`, so a review clears only
         the commit it judged; the reason carries each skill's gate lines and the marker in one
         block to paste into a reviewer brief. The head's own marker is read first, with that
@@ -2145,14 +2146,16 @@ class Transcripts:
             f.close()
 
 
-def tool_uses(t, needle, names):
-    """The input of each assistant tool_use named in names in rows holding needle."""
-    for _, _, d in t.hits(needle):
+def tool_uses(t, needle, names, ran=False):
+    """The input of each assistant tool_use named in names in rows holding needle; with ran, only
+    of a call whose result is there and isn't an error."""
+    for _, end, d in t.hits(needle):
         if d.get("type") != "assistant":
             continue
         for b in blocks(d):
             if b.get("type") == "tool_use" and b.get("name") in names \
-                    and isinstance(b.get("input"), dict):
+                    and isinstance(b.get("input"), dict) \
+                    and (not ran or t.succeeded(b.get("id"), end)):
                 yield b["input"]
 
 
@@ -2710,18 +2713,20 @@ def review_marker(head):
 
 
 def review_marks(ts):
-    """The sha12 of each review marker in an Agent or Task prompt in the transcripts."""
-    return [m for t in ts.all() for inp in tool_uses(t, REVIEW_NEEDLE, ("Agent", "Task"))
+    """The sha12 of each review marker in an Agent or Task prompt in the transcripts, of the
+    calls that ran."""
+    return [m for t in ts.all() for inp in tool_uses(t, REVIEW_NEEDLE, ("Agent", "Task"), ran=True)
             if isinstance(inp.get("prompt"), str) for m in REVIEW_MARK.findall(inp["prompt"])]
 
 
 def head_reviewed(ts, head):
-    """Whether an Agent or Task prompt in the transcripts holds head's own marker. The needle
+    """Whether an Agent or Task call that ran holds head's own marker in its prompt. The needle
     is that whole marker, so only the rows holding it are parsed: on a long session this read
     is cheap, where review_marks parses every row with any marker."""
     mark = review_marker(head)
     return any(isinstance(inp.get("prompt"), str) and mark in inp["prompt"]
-               for t in ts.all() for inp in tool_uses(t, mark.encode(), ("Agent", "Task")))
+               for t in ts.all()
+               for inp in tool_uses(t, mark.encode(), ("Agent", "Task"), ran=True))
 
 
 def last_review(repo, marks, head):

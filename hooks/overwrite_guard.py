@@ -34,9 +34,11 @@ the Write rules never see. A Bash write that empties a file first is judged: the
 `>`, `>|`, `>!`, `&>` (and their `|`/`!` forms) and `>&` onto a word, with any fd, and each file
 of a `tee` without -a/--append. Not `>>` or its forms, `<>`, or `>&2`. Its target is denied when
 it is an existing, non-empty regular file with no read-proof (above), and passes when it lies in
-a temp dir: spelled from $TMPDIR, set from $(mktemp), or under /tmp/claude-*, /tmp/claude or
-/private/tmp/claude (the sandbox's TMPDIR and the scratchpad). Plain /tmp is judged. No shrink
-rule: the new size can't be known.
+a temp dir: spelled from $TMPDIR, set from $(mktemp), or leading (links followed) under
+/tmp/claude-*, /tmp/claude or /private/tmp/claude (the sandbox's TMPDIR and the scratchpad).
+$TMPDIR counts only in the sandbox, where the command doesn't set it and no `..` climbs out of
+it: one the command sets is followed like any variable, and with the sandbox off it is the
+hook's own, or /tmp. Plain /tmp is judged. No shrink rule: the new size can't be known.
   Commands are read with excluded_guard.py's ShellLexer (zsh's words and operators), loaded by
   path: heredoc bodies are skipped, quotes removed, and each subshell, $(...) and backtick body
   read too, as is a `bash -c 'script'` with no expansion (3 deep). $((...)) is read as 0. A
@@ -66,7 +68,7 @@ rule: the new size can't be known.
   set more than once, with +=, or through export, local, read and the like with a value, is
   unknown, unless every value is a temp path. $HOME, $PWD and `$_` resolve too, a `for` variable
   over plain words is each of them, `${NAME}` and `${NAME:?word}` read as $NAME (and
-  `${TMPDIR:-word}` as $TMPDIR), any other default is an unknown part, and a relative target in a
+  `${TMPDIR:-word}` as $TMPDIR, with the sandbox off only for the word /tmp), any other default is an unknown part, and a relative target in a
   temp cwd is temp whatever it holds. A path with an unknown part (a variable this can't follow, a
   substitution, a glob) is judged by globbing it, each unknown part a `*`: no existing, non-empty
   file matches, so nothing can be emptied, and it passes. The lexer drops quotes, so a path that
@@ -78,8 +80,8 @@ rule: the new size can't be known.
   2026-12-02, fail toward a deny once, not an allow.
   Deny once: each reason carries a marker per key, `[overwrite-guard bash <sha1[:12]>]`, keyed
   by the file's real path (one deny per file per session) or by the command (unresolved,
-  unparsed). A call passes when every key it would deny sits in an earlier tool_result of the
-  transcript, which is where Claude Code records a deny's reason. There is no state file: when
+  unparsed). A call passes when every key it would deny sits in an earlier errored result of a
+  Bash call in the transcript, which is where Claude Code records a deny's reason. There is no state file: when
   two hooks deny one call Claude Code shows one reason, and with the marker alone a swallowed
   reason is shown on the next try instead of lost. No transcript allows (logged no-transcript).
   A call the practices hook also denies (a git commit or a package install with a write) shows
@@ -194,10 +196,17 @@ def calls_naming(entry, target, cwd, paths):
         if b.get("name") in TOOLS:
             named = same(inp.get("file_path") or inp.get("notebook_path"), target, cwd)
         else:
-            named = b.get("name") == "Bash" and names_path(
-                str(inp.get("command") or ""), paths, entry.get("cwd") or cwd)
+            command = str(inp.get("command") or "")
+            if inp.get("dangerouslyDisableSandbox") is True and not SETS_TMPDIR.search(command):
+                command = TMPDIR_WORD.sub(lambda _: plain_tmpdir(os.environ), command)
+            named = b.get("name") == "Bash" and names_path(command, paths, entry.get("cwd") or cwd)
         if named:
             yield b["id"]
+
+
+# $TMPDIR at the start of a path, its quotes included when they close before the slash.
+SETS_TMPDIR = re.compile(r"\bTMPDIR\+?=")
+TMPDIR_WORD = re.compile(r"(\"?)\$(?:TMPDIR|\{TMPDIR(?::-/tmp)?\})\1(?=/)")
 
 
 def names_path(command, paths, cwd):
@@ -348,8 +357,9 @@ def load_lexer():
         their `(…)` markers appear, so each is read from the cwd in force where it sits.
         Backtick and heredoc bodies are not in the tree."""
 
-        def __init__(self, text):
+        def __init__(self, text, off=False):
             super().__init__(text)
+            self.off = off
             self.stack, self.top_subs, self.children = [], [], {}
 
         def nested(self):
@@ -364,12 +374,14 @@ def load_lexer():
 
         def expansion(self):
             # `${NAME}` and `${NAME:?word}` read as $NAME (the second fails when NAME is
-            # unset), as does TMPDIR's `${TMPDIR:-word}`: TMPDIR is temp either way. Any other
+            # unset), as does TMPDIR's `${TMPDIR:-word}`: in the sandbox it is set, and outside
+            # it only the word /tmp says the same as plain_tmpdir(). Any other
             # default or alternative (`${OUT:-notes.md}`) may name its word: an unknown part.
             m = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-=+?][^}'\"$`\\]*)?\}").match(
                 self.s, self.i)
             if m and (not m.group(2) or "?" in m.group(2)[:2]
-                      or (m.group(1) in TEMP_VARS and "+" not in m.group(2)[:2])):
+                      or (m.group(1) in TEMP_VARS and "+" not in m.group(2)[:2]
+                          and (not self.off or m.group(2).lstrip(":-=") == "/tmp"))):
                 self.i = m.end()
                 return "$" + m.group(1)
             return super().expansion()
@@ -398,25 +410,36 @@ def strip_arithmetic(text):
 
 
 def temp_path(path, env):
-    """Whether an absolute path lies in a temp dir: a TEMP_ROOTS dir or below it."""
+    """Whether an absolute path leads into a temp dir: a TEMP_ROOTS dir or below it. Links are
+    followed, in a root too (/tmp is one on macOS)."""
     roots = (env or {}).get(TEMP_ROOTS_ENV)
     roots = roots.split(":") if roots else TEMP_ROOTS
-    path = os.path.normpath(path)
-    for real in {path, os.path.realpath(path)}:
-        d = real
-        while d not in ("/", "", os.path.dirname(d)):  # `//` is its own dirname
-            if any(fnmatch.fnmatchcase(d, r) for r in roots):
-                return True
-            d = os.path.dirname(d)
+    roots = {*roots, *map(os.path.realpath, roots)}
+    d = os.path.realpath(os.path.normpath(path))
+    while d not in ("/", "", os.path.dirname(d)):  # `//` is its own dirname
+        if any(fnmatch.fnmatchcase(d, r) for r in roots):
+            return True
+        d = os.path.dirname(d)
     return False
+
+
+def climbs(rest):
+    """Whether the part of a word after its variable leaves the variable's dir by a `..`."""
+    return os.path.normpath("./" + rest).split("/")[0] == ".."
+
+
+def plain_tmpdir(env):
+    """$TMPDIR outside the sandbox: the hook runs there too, so its own, or /tmp."""
+    return (env.get("TMPDIR") or "").rstrip("/") or "/tmp"
 
 
 class Writes:
     """The truncating writes of one Bash command, as [(word, target)]: target is an absolute path,
-    TEMP for a temp one, or UNKNOWN. Raises ValueError when the lexer can't read the command."""
+    TEMP for a temp one, or UNKNOWN. off: it runs outside the sandbox. Raises ValueError when the
+    lexer can't read the command."""
 
-    def __init__(self, command, cwd, env, lexer):
-        self.raw, self.env, self.lexer, self.out = command, env, lexer, []
+    def __init__(self, command, cwd, env, lexer, off=False):
+        self.raw, self.env, self.lexer, self.off, self.out = command, env, lexer, off, []
         self.made = set()  # dirs a mkdir in the command surely makes
         self.chain_made = set()  # dirs a mkdir after && makes: sure for the rest of its list
         self.read(command, frozenset([cwd]), {}, 0)
@@ -424,10 +447,10 @@ class Writes:
     def read(self, command, cwd, vars_, depth):
         Lexer, Op, redirects, _ = self.lexer
         try:
-            lex = Lexer(command)
+            lex = Lexer(command, self.off)
             top = lex.command()
         except ValueError:
-            lex = Lexer(strip_arithmetic(command))
+            lex = Lexer(strip_arithmetic(command), self.off)
             top = lex.command()
         # Each body is read where its marker sits (stream). A backtick or heredoc body is in
         # no tree: it is read last, from the cwd only when the command holds no cd, pushd or
@@ -549,9 +572,16 @@ class Writes:
                     vars_[name] = v if straight and not chain else Maybe(v, self.prior(
                         name, cwd, vars_))
                 continue
+            given = {}
             while words and SET.fullmatch(words[0]):  # `A=1 cmd`: for cmd only
+                var, value = SET.fullmatch(words[0]).groups()
+                if var in TEMP_VARS:  # what a `bash -c` script reads as $TMPDIR
+                    given[var] = self.value(var, value, cwd, vars_)
                 words = words[1:]
             name, args = self.head(words)
+            for w in words[:len(words) - len(args) - 1]:  # `env TMPDIR=x bash -c`
+                if (m := SET.fullmatch(w)) and m.group(1) in TEMP_VARS:
+                    given[m.group(1)] = self.value(*m.groups(), cwd, vars_)
             if name in DECLARES and any(a.split("=")[0] == "OLDPWD" for a in args):
                 prev = ANYWHERE  # `export OLDPWD=x`, `unset OLDPWD`
             if name in CD_COMMANDS:
@@ -581,7 +611,7 @@ class Writes:
                 if script is not None:
                     if depth >= DEPTH:
                         raise ValueError("bash -c nested too deep")
-                    self.read(script, cwd, dict(vars_), depth + 1)
+                    self.read(script, cwd, {**vars_, **given}, depth + 1)
             if words and "$_" in self.raw:  # the last word before (`mkdir -p d && cd $_`)
                 vars_["_"] = self.value("_", words[-1], cwd, vars_)
         self.made, self.chain_made = made_at_start, set()  # unpaired bodies: where they sit is
@@ -805,8 +835,8 @@ class Writes:
         variants = self.variants(word, vars_)
         if variants == [(None, None)]:
             return [UNKNOWN]
-        found = [self.resolve(w, c, values) for w, values in variants if w is not None
-                 for c in cwds]
+        found = [self.resolve(w, c, values, physical=p) for w, values in variants if w is not None
+                 for c in cwds for p in ((False, True) if ".." in w else (False,))]
         return [UNKNOWN] if UNKNOWN in found else list(dict.fromkeys(found))
 
     def prior(self, name, cwds, vars_):
@@ -817,11 +847,14 @@ class Writes:
             return vars_[name]
         if name in ("PWD", "OLDPWD"):
             return UNKNOWN
+        if name in TEMP_VARS:
+            return plain_tmpdir(self.env) if self.off else TEMP
         if name in self.env:
             return self.value(name, self.env[name], cwds, {})
         return UNSET
 
-    def resolve(self, word, cwd, vars_, new_ok=True, pattern=False, concrete=False):
+    def resolve(self, word, cwd, vars_, new_ok=True, pattern=False, concrete=False,
+                physical=False):
         """The absolute path a target word names, TEMP, NEW or UNKNOWN. cwd may be TEMP or
         UNKNOWN too, after a cd this can't follow into a path. A relative word is TEMP in a temp
         cwd whatever its variables hold. A word with an unknown part (a variable, a
@@ -830,12 +863,16 @@ class Writes:
         (a variable's value), such a path comes back as it is, WILD and all. With concrete (to
         check a dir on disk), a temp path comes back as a path where it can ($TMPDIR as its
         value, when the hook's env has one); a mktemp variable or a temp cwd stays TEMP (it is
-        there), and any other temp variable is UNKNOWN."""
+        there), and any other temp variable is UNKNOWN. With physical, a `..` after a link goes up
+        from where the link leads, as the write itself does."""
         if len(word) > PATH_MAX or "\n" in word:
             return UNKNOWN  # no path: a script or text passed as a word
         m = VAR.match(word)
-        if m and (m.group(1) in TEMP_VARS or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)
+        if m and ((m.group(1) in TEMP_VARS and m.group(1) not in vars_ and not self.off)
+                  or (m.group(1) in vars_ and vars_[m.group(1)] == TEMP)
                   or (m.group(1) == "PWD" and cwd == TEMP)):
+            if m.group(1) in TEMP_VARS and climbs(word[m.end():]):
+                return UNKNOWN  # where the sandbox's TMPDIR sits isn't known here
             if not concrete:
                 return TEMP
             v = vars_.get(m.group(1))
@@ -859,6 +896,8 @@ class Writes:
                 return WILD
             if name == "PWD" and isinstance(cwd, str) and cwd:
                 return cwd
+            if name in TEMP_VARS and self.off:
+                return plain_tmpdir(self.env)
             if name == "HOME" and self.env.get("HOME"):
                 return self.env["HOME"]
             return WILD
@@ -880,6 +919,8 @@ class Writes:
         path = re.sub(r"^//+", "/", os.path.normpath(word))  # normpath keeps a leading `//`
         if WILD in path or re.search(r"[*?\[]", path):
             return path if pattern else self.unseen(path) if new_ok else UNKNOWN
+        if physical and WILD not in word:
+            path = os.path.realpath(word)
         return TEMP if temp_path(path, self.env) and not concrete else path
 
     def unseen(self, path):
@@ -939,12 +980,16 @@ def plain(word):
     return not ("$" in word or "…" in word or "`" in word or re.search(r"[*?\[]", word))
 
 
-def raw_writes(command, env):
+def raw_writes(command, env, off=False):
     """For a command the lexer can't read: whether its text may hold a truncating write to a
     file (not a /dev path, an fd or a temp dir) or a tee without -a."""
+    tmpdir = not off and not SETS_TMPDIR.search(command)  # it means the sandbox's own
     for m in RAW_WRITE.finditer(command):
         word = m.group(2)
-        if FD_TARGET.fullmatch(word) or word.startswith(("/dev/", "$TMPDIR", "${TMPDIR}")):
+        if FD_TARGET.fullmatch(word) or word.startswith("/dev/"):
+            continue
+        t = re.match(r"\$(?:TMPDIR|\{TMPDIR\})", word)
+        if t and tmpdir and not climbs(word[t.end():]):
             continue
         if word.startswith("/") and temp_path(word, env):
             continue
@@ -963,7 +1008,7 @@ def key(kind, value):
 
 
 def told(event, keys):
-    """The keys whose marker sits in a tool_result of this session's transcript (an earlier deny
+    """The keys whose marker sits in an errored Bash result of this session's transcript (a deny
     of this guard reached the model), or None when there is no transcript."""
     path = transcript_of(event)
     try:
@@ -977,9 +1022,12 @@ def told(event, keys):
 
 
 def marked(m, marker):
+    """Whether an errored result of a Bash call holds marker, which is how a deny is recorded. A
+    call whose own row is gone (a compaction dropped it) counts, so no deny repeats forever."""
     for _, entry in lines_with(m, marker.encode()):
         for b in content(entry):
-            if b.get("type") != "tool_result":
+            if b.get("type") != "tool_result" or not b.get("is_error") or \
+                    call_name(m, b.get("tool_use_id")) not in (None, "Bash"):
                 continue
             c = b.get("content")
             texts = [c] if isinstance(c, str) else [
@@ -987,6 +1035,15 @@ def marked(m, marker):
             if any(isinstance(t, str) and marker in t for t in texts):
                 return True
     return False
+
+
+def call_name(m, tool_id):
+    """The tool of the call with this id, or None when no row holds it."""
+    for _, entry in lines_with(m, str(tool_id).encode()):
+        for b in content(entry):
+            if b.get("type") == "tool_use" and b.get("id") == tool_id:
+                return b.get("name")
+    return None
 
 
 def file_size(real):
@@ -998,15 +1055,16 @@ def file_size(real):
     return st.st_size if stat.S_ISREG(st.st_mode) and st.st_size else None
 
 
-def judge_bash(command, cwd, env, proof, size=file_size, lexer=None):
+def judge_bash(command, cwd, env, proof, size=file_size, lexer=None, off=False):
     """[(key, rule, what the reason names)] for the writes of a command that would be denied,
     before deny-once. proof(real, paths) is read_proof's answer for a target (True, False, or
-    None when there is no transcript); size(real) is file_size or a stand-in (the replay's)."""
+    None when there is no transcript); size(real) is file_size or a stand-in (the replay's); off:
+    the command runs outside the sandbox."""
     denies, unresolved = [], []
     try:
-        writes = Writes(command, cwd, env, lexer or load_lexer()).out
+        writes = Writes(command, cwd, env, lexer or load_lexer(), off).out
     except ValueError:
-        if raw_writes(command, env):
+        if raw_writes(command, env, off):
             denies.append((key("cmd", command), "bash-unparsed", None))
         writes = []
     for word, target in writes:
@@ -1029,7 +1087,8 @@ def judge_bash(command, cwd, env, proof, size=file_size, lexer=None):
 
 
 def bash(event):
-    command = (event.get("tool_input") or {}).get("command")
+    inp = event.get("tool_input") or {}
+    command, off = inp.get("command"), inp.get("dangerouslyDisableSandbox") is True
     if not isinstance(command, str) or not may_write(command):
         return
     cwd = event.get("cwd") or os.getcwd()
@@ -1042,7 +1101,7 @@ def bash(event):
             log(f"no-transcript {who} path={real}")
         return p
 
-    denies = judge_bash(command, cwd, dict(os.environ), proof)
+    denies = judge_bash(command, cwd, dict(os.environ), proof, off=off)
     if not denies:
         return
     seen = told(event, [k for k, *_ in denies])
