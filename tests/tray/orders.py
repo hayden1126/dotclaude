@@ -3,20 +3,25 @@
   python3 tests/tray/orders.py SECONDS [FIRST_SEED]    # one story per seed, until time is up
 
 A story is 70 events in two repos, a lead and lanes in each, one of them with the same id in both:
-ticks, answers, edits, closes, messages read, landed or dropped, turns ending or dying, restarts,
-lanes parked, left and closed. After each event the store has to agree with the books on:
+ticks, answers, edits, closes, guides of three steps, replies, messages read, landed or dropped, turns
+ending or dying, restarts, lanes parked, left and closed. After each event the store has to agree with the books on:
 
  1. Everything Hayden does on an item reaches its lane, in order, with his words. A closed lane's
     items: its repo's lead.
  2. No other lane is told anything about it, nor lists it, a different repo's lead least of all.
  3. What he did that no session heard and ended its turn on, and the lane's present session hasn't
-    heard, waits for it. An answer, value, problem or question waits as a wake. So does a tick or a
-    removal of an item the lane needs, and the undo of a tick any session was told of.
- 4. An item still ticked or answered is told to each new session, whatever the last one heard.
+    heard, waits for it. An answer, value, problem or question, and that something didn't work, waits
+    as a wake. So does a tick or a removal of an item the lane needs, the tick that ends a guide, the
+    undo of a tick any session was told of, and the end of a problem one was told of.
+ 4. An item still ticked or answered is told to each new session, whatever the last one heard. A
+    guide's step: to each that starts once every step is done.
  5. The lead's text names, in lanes of its repo with nobody there, exactly what he did since the
     lane last changed the item: all of it while the item is ticked or answered, else from the
     first act on that no session ended its turn on.
  6. A session can't change an item of a different lane, nor one he touched since it last saw it.
+ 7. He can't finish a step that he said is wrong, or one that builds on such a step or on one to be
+    done again, until the session has answered. Steps close and open with their guide, as they were.
+    The parts he ticked stay ticked until the step has to be done again.
 
 test_orders.py runs fixed seeds, and test_breakages.py checks that each rule notices a broken store.
 """
@@ -33,6 +38,7 @@ sys.path.insert(0, os.path.join(REPO, "skills", "tray", "scripts"))
 import traystore  # noqa: E402  (on sys.path from the line above)
 
 ONE, TWO = "a" * 12, "b" * 12
+PARTS = {"p", "q"}
 LANES = [f"{ONE}/main", f"{ONE}/x", f"{ONE}/y", f"{ONE}/z", f"{TWO}/main", f"{TWO}/x"]
 STEPS = 70
 ITEMS = 4  # few, so that much happens to each
@@ -41,12 +47,15 @@ NOW = 100_000.0  # the stories' clock stands still, and the readers' beats are m
 RESTARTING, LONG_GONE = 60, 700  # seconds without a session: under and over traystore.GONE
 
 HIS = ["tick", "tick", "answer", "answer", "untick", "value", "problem", "question", "note", "remove"]
-WAKES = ("answer", "value", "problem", "question")
-WORDLESS = {"tick": "ticked it", "untick": "took that back", "remove": "took it off the Tray"}
-EVENTS = {"add": 2, "him": 9, "edit": 1, "close": 1, "need": 1, "steal": 1, "read": 3, "land": 3,
+ON_GUIDES = ["tick", "fine", "failed"]  # as well, in the stories that have guides: every other pair
+WAKES = ("answer", "value", "problem", "question", "failed")
+WORDLESS = {"tick": "ticked it", "untick": "took that back", "remove": "took it off the Tray",
+            "fine": "isn't wrong after all"}
+EVENTS = {"add": 2, "guide": 1, "reply": 1, "again": 1, "part": 1, "him": 9, "edit": 1, "close": 1, "need": 1, "steal": 1, "read": 3, "land": 3,
           "drop": 1, "finish": 2, "die": 2, "turn": 6, "restart": 3, "gone": 1, "back": 1, "park": 1,
           "unpark": 1, "shut": 1}
-NEEDS_A_SESSION = {"add", "steal", "read", "land", "drop", "finish", "die", "turn", "restart"}
+GUIDES = ("guide", "reply", "again", "part")
+NEEDS_A_SESSION = {"add", "guide", "steal", "read", "land", "drop", "finish", "die", "turn", "restart"}
 
 
 class Broken(AssertionError):
@@ -72,6 +81,14 @@ class Item:
     need: bool
     state: str = "open"
     is_off: bool = False  # closed, and it was he who took it off the Tray
+    kind: str = "step"
+    guide: int | None = None  # the guide it is a step of
+    needs: tuple = ()         # the steps it builds on
+    was: str | None = None    # its state before it closed with its guide
+    is_wrong: bool = False
+    is_again: bool = False
+    parts: set = field(default_factory=set)  # those he ticked
+    is_owed: bool = False     # a step of a guide that was done as the present session started
     acts: list = field(default_factory=list)
     since: list = field(default_factory=list)   # his acts since a session last changed it
     told: list = field(default_factory=list)    # every line handed over about it
@@ -81,7 +98,7 @@ class Item:
 
 
 def ids_and_lines(text):
-    return [(int(line[3:].split(" ")[0]), line) for line in text.splitlines()]
+    return [(int(line[3:].split(" ")[0]), line) for line in text.splitlines() if line.startswith("- T")]
 
 
 def key_of(lane):
@@ -92,6 +109,9 @@ class Story:
     def __init__(self, store, seed):
         self.store, self.random = store, random.Random(seed)
         self.d = store.connect(":memory:")
+        self.has_guides = seed // 2 % 2 == 0
+        self.his = HIS + ON_GUIDES if self.has_guides else HIS
+        self.events = {name: weight for name, weight in EVENTS.items() if self.has_guides or name not in GUIDES}
         self.lanes = list(LANES)
         self.session = {lane: f"{lane} 0" for lane in LANES}
         self.away, self.parked = {}, set()
@@ -116,14 +136,14 @@ class Story:
 
     # ---- the events
     def event(self, n):
-        name = self.random.choices(list(EVENTS), EVENTS.values())[0]
+        name = self.random.choices(list(self.events), self.events.values())[0]
         i = self.random.choice(list(self.items)) if self.items else None
         if i is None:
             name = "add"
-        elif name == "add" and len(self.items) >= ITEMS:
+        elif name in ("add", "guide") and len(self.items) >= ITEMS:
             name = "him"
         lane = self.random.choice(self.lanes)
-        if i and name != "add" and self.random.random() < .5:
+        if i and name not in ("add", "guide") and self.random.random() < .5:
             lane = self.items[i].lane  # where something happens more often than elsewhere
         if lane in self.away and name in NEEDS_A_SESSION:
             return
@@ -134,10 +154,69 @@ class Story:
         i = self.op(lane, action="add", kind="step", title=f"t{n}.", waits=need)["id"]
         self.items[i] = Item(lane, need)
 
+    def guide(self, lane, _, n):
+        """Three steps, the second on the first and the third on the second. The first has parts."""
+        got = self.op(lane, action="add", kind="guide", title=f"g{n}.", steps=[
+            {"title": f"s{n}-1.", "body": {"parts": [*PARTS]}}, *({"title": f"s{n}-{k}.", "body": {"needs": [k - 1]}} for k in (2, 3))])
+        self.items[got["id"]] = Item(lane, False, kind="guide")
+        for k, i in enumerate(got["steps"]):
+            self.items[i] = Item(lane, False, guide=got["id"], needs=tuple(got["steps"][k - 1:k]) if k else ())
+
+    def steps(self, guide):
+        return [item for item in self.items.values() if item.guide == guide]
+
+    def is_shut(self, item):
+        """Whether it is a step of a closed guide, and so out of reach."""
+        return item.guide is not None and self.items[item.guide].state == "closed"
+
+    def is_done(self, item):
+        """Whether the item ends a guide: a step, and every one that is on it is done."""
+        return item.guide is not None and item.state in ("ticked", "answered") and all(
+            step.state != "open" for step in self.steps(item.guide))
+
+    def is_paused(self, item):
+        return item.is_wrong and item.guide is not None or self.is_held(item)
+
+    def is_held(self, item):
+        return any(self.items[n].state != "closed" and (
+            self.items[n].is_wrong or self.items[n].is_again and self.items[n].state == "open"
+            or self.is_held(self.items[n])) for n in item.needs)
+
+    def may(self, item, do):
+        """Whether he can do it to the item as it is: rule 7, and what goes on which kind."""
+        if self.is_shut(item) or item.guide and do == "remove" or item.kind == "guide" and do in (
+                "tick", "answer", "value", "problem", "fine", "failed"):
+            return False
+        if do == "untick":
+            return item.state != "open"
+        if item.state == "closed" or do == "tick" and item.state != "open" or do == "fine" and not item.is_wrong:
+            return False
+        return do not in ("tick", "answer", "value") or not self.is_paused(item)
+
+    def part(self, _, i, n):
+        """He ticks a part of a step, or takes that back."""
+        item, text = self.items[i], self.random.choice(sorted(PARTS))
+        is_on = text not in item.parts
+        may = item.guide and not item.needs and item.state == "open" and not (is_on and self.is_paused(item))
+        try:
+            self.store.tick_part(self.d, key_of(item.lane), i, self.rev(i), text, is_on)
+        except self.store.Refused:
+            rule(not may, "a part he can tick", i, text)
+        else:
+            rule(may, "a part he can't tick", i, text)
+            item.parts ^= {text}
+
+    def with_steps(self, i, item, is_open):
+        """The guide closed or opened, and its steps with it."""
+        for step in self.steps(i) if item.kind == "guide" else ():
+            if is_open and step.was:
+                step.state, step.was = step.was, None
+            elif not is_open and step.state != "closed":
+                step.state, step.was = "closed", step.state
+
     def him(self, _, i, n):
-        item, do, rev = self.items[i], self.random.choice(HIS), self.rev(i)
-        may = {"tick": item.state == "open", "untick": item.state != "open"}.get(
-            do, item.state != "closed")
+        item, do, rev = self.items[i], self.random.choice(self.his), self.rev(i)
+        may = self.may(item, do)
         act = {"id": i, "rev": rev, "do": do, "text": None if do in WORDLESS else f"{do}-{n}."}
         for key, allowed in ((TWO if key_of(item.lane) == ONE else ONE, False),
                              (key_of(item.lane), may)):
@@ -149,9 +228,14 @@ class Story:
             rule(done == allowed, "his act", do, item.state, key, done)
         if not may:
             return
-        item.state = {"tick": "ticked", "answer": "answered", "untick": "open",
+        if do == "answer" and item.guide:
+            do = "value"  # what a step takes
+        item.state = {"tick": "ticked", "answer": "answered", "value": "answered", "untick": "open",
                       "remove": "closed"}.get(do, item.state)
         item.is_off = item.state == "closed"
+        item.is_wrong = do == "problem" or item.is_wrong and do != "fine"
+        if do in ("remove", "untick"):
+            self.with_steps(i, item, do == "untick")
         self.acts += 1
         event = self.d.execute("select max(seq) from event").fetchone()[0]
         made = Act(self.acts, do, act["text"] or WORDLESS[do], event)
@@ -163,24 +247,61 @@ class Story:
 
     def changed(self, item, state):
         """Its lane changed the item, so it acted on what it had heard."""
-        item.state, item.is_off, item.since = state, False, []
+        item.state, item.is_off, item.is_wrong, item.since = state, False, False, []
         item.ended |= item.heard
 
     def edit(self, _, i, n):
         item = self.items[i]
         if item.lane not in self.away:
-            self.op(item.lane, action="edit", id=i, rev=self.rev(i), title=f"e{n}.")
+            got = self.op(item.lane, action="edit", id=i, rev=self.rev(i), title=f"e{n}.")
+            rule(("error" in got) == self.is_shut(item), "an edit", i, got)
+            if self.is_shut(item):
+                return
+            if item.state != "open":
+                item.is_again = False
+            if item.guide and not item.needs and item.state in ("ticked", "answered"):
+                item.parts = {*PARTS}  # he had done it whole
+            if item.state == "closed":
+                self.with_steps(i, item, True)
             self.changed(item, "open")
+
+    def again(self, _, i, n):
+        item = self.items[i]
+        if item.lane not in self.away and item.guide and item.state in ("ticked", "answered"):
+            self.op(item.lane, action="edit", id=i, rev=self.rev(i), again=f"a{n}.")
+            self.changed(item, "open")
+            item.is_again, item.parts = True, set()
+
+    def reply(self, _, i, n):
+        item = self.items[i]
+        if item.lane not in self.away and item.guide and item.state != "closed":
+            self.op(item.lane, action="reply", id=i, rev=self.rev(i), text=f"r{n}.")
+            self.changed(item, item.state)
 
     def close(self, _, i, n):
         item = self.items[i]
-        if item.lane not in self.away and item.state != "closed":
-            self.op(item.lane, action="withdraw", id=i, rev=self.rev(i), reason="done")
-            self.changed(item, "closed")
+        if item.lane in self.away or item.state == "closed":
+            return
+        got = self.op(item.lane, action="withdraw", id=i, rev=self.rev(i), reason="done")
+        steps = [step for step in self.steps(i) if step.state != "closed"]
+        if "error" in got:  # a finished step, or a guide with something its session hasn't been told
+            rule(item.guide and item.state != "open" or any(
+                step.is_owed or {act.number for act in step.acts} - step.heard - step.ended for step in steps),
+                "it can't close", i, got)
+            return
+        rule(not item.guide or item.state == "open", "a finished step closed alone", i)
+        rule(not any(act.kind in ("value", "question", "failed") and act.number not in step.heard | step.ended
+                     for step in steps for act in step.acts), "a guide closed over what its session never heard", i)
+        self.with_steps(i, item, False)
+        self.changed(item, "closed")
+        for step in steps:
+            wrong = step.is_wrong
+            self.changed(step, "closed")
+            step.is_wrong = wrong
 
     def need(self, _, i, n):
         item = self.items[i]
-        if item.lane not in self.away:
+        if item.lane not in self.away and not self.is_shut(item):
             item.need = not item.need
             self.op(item.lane, action="edit", id=i, rev=self.rev(i), waits=item.need)
 
@@ -225,8 +346,8 @@ class Story:
         """His acts a line tells of. A hand-over names the item's state, so the act behind it."""
         if "handed it over" not in line:
             return [act for act in acts if act.words in line]
-        kind = "tick" if ': "ticked' in line else "answer" if ': "answered' in line else ""
-        return [act for act in acts if act.kind == kind][-1:]
+        kinds = ("tick",) if ': "ticked' in line else ("answer", "value") if ': "answered' in line else ()
+        return [act for act in acts if act.kind in kinds][-1:]
 
     def drop(self, lane, *_):
         self.flying[lane] = None
@@ -262,7 +383,7 @@ class Story:
         self.session[lane] = f"{lane} {n}"
         for item in self.items.values():
             if item.lane == lane:
-                item.heard = set()
+                item.heard, item.is_owed = set(), self.is_done(item)
         self.beat(lane, self.store.LEASE + 1)
         self.store.take(self.d, lane, self.session[lane])
 
@@ -298,18 +419,29 @@ class Story:
         self.unended[lane] = []
         for item in self.items.values():
             if item.lane == lane:
-                item.lane, item.heard, item.since = f"{key}/main", set(), []
+                item.lane, item.heard, item.is_owed = f"{key}/main", set(), False
+                if not item.guide:
+                    item.since = []
 
     # ---- the rules
     def check(self):
         for i, item in self.items.items():
             if item.lane not in self.away:
                 self.check_waiting(i, item)
+            if item.kind == "guide" and item.state == "open":
+                self.check_steps(i)
         for lane in self.lanes:
             if lane not in self.away:
                 self.check_list(lane)
         self.check_left_alone(f"{ONE}/main")
         self.check_left_alone(f"{TWO}/main")
+
+    def check_steps(self, guide):
+        """Rule 7: each step is as he left it, whatever became of the others."""
+        found = {step["id"]: (step["state"], step["parts"]) for step in self.store.steps_of(self.d, guide)}
+        want = {i: (item.state, item.parts) for i, item in self.items.items()
+                if item.guide == guide and item.state != "closed"}
+        rule(found == want, "the steps", guide, want, found)
 
     def check_waiting(self, i, item):
         """Rules 3 and 4."""
@@ -319,33 +451,42 @@ class Story:
         for act in item.acts:
             if act.number in item.heard | item.ended:
                 continue
-            handed = act.kind in ("tick", "answer") and f': "{item.state}' in text
+            handed = act.kind in ("tick", "answer", "value") and f': "{item.state}' in text
             rule(act.words in text or handed, "not waiting", i, act, text)
-            if act.kind in WAKES:
+            alarms = [a for a in item.acts if a.kind == "problem" and a in item.since]
+            if act.kind in WAKES and not (act.kind == "problem" and any(
+                    a.kind == "fine" and a.number > act.number for a in item.acts)):
                 rule(wakes, "doesn't wake", i, act, waiting)
+            if act.kind == "fine" and act in item.since:
+                before = max((a.number for a in item.acts if a.kind == "fine" and a.number < act.number), default=0)
+                rule(wakes or not any(before < a.number < act.number and a.number in item.ever for a in alarms),
+                     "the end of a problem a session had heard of doesn't wake", i, act, waiting)
+            if act.kind == "tick" and act is item.acts[-1] and self.is_done(item):
+                rule(wakes, "the end of a guide doesn't wake", i, act, waiting)
             if act.kind == "remove" and not any(  # one he took back isn't why it is closed
                     a.kind == "untick" and a.number > act.number for a in item.acts):
                 rule(wakes or not item.need or item.state != "closed",
                      "it stops for an item he took off", i, act, waiting)
             if act.kind == "untick":
                 undone = [a for a in item.acts if a.number < act.number
-                          and a.kind in ("tick", "answer", "remove", "untick")]
+                          and a.kind in ("tick", "answer", "value", "remove", "untick")]
                 last = max((n for n, a in enumerate(undone) if a.kind == "untick"), default=-1)
                 since = {a.number for a in item.since}
                 undone = [a for n, a in enumerate(undone) if n == len(undone) - 1
                           or n > last and a.number in since]
                 rule(wakes or not any(a.number in item.ever for a in undone),
                      "the undo of something a session had heard doesn't wake", i, act, waiting)
-        for state, kind in (("ticked", "tick"), ("answered", "answer")):
-            if item.state == state and not any(
-                    act.kind == kind and act.number in item.heard for act in item.acts):
-                rule(state in text, "not told to this session", i, state, waiting)
-                rule(wakes or state == "ticked" and not item.need,
+        for state, kinds in (("ticked", ("tick",)), ("answered", ("answer", "value"))):
+            if item.state == state and (not item.guide or item.is_owed) and not any(
+                    act.kind in kinds and act.number in item.heard for act in item.acts):
+                rule(state in text or "gave the value" in text, "not told to this session", i, state, waiting)
+                rule(wakes or state == "ticked" and not item.need and not self.is_done(item),
                      "still waits and doesn't wake", i, state, waiting)
 
     def check_list(self, lane):
         """Rule 2: a lane lists its own open items, a lead its repo's, and with them each that he took off
-        until a session has ended its turn on that. Where the store will tell it once more, it stays."""
+        until a session has ended its turn on that. Where the store will tell it once more, it stays.
+        A step he did nothing on may be left out."""
         listed = {item["id"]: item["state"] for item in self.op(lane, action="list")["items"]}
         lead = lane.endswith("/main")
         want = {i: item.state for i, item in self.items.items()
@@ -353,6 +494,11 @@ class Story:
                     item.acts[-1].number not in item.ended
                     or i in {w.item for w in self.store.waits_for(self.d, item.lane)}))
                 and (item.lane == lane or lead and key_of(item.lane) == key_of(lane))}
+        for i in {*want} - {*listed}:
+            item = self.items[i]
+            if item.guide and item.state == "open" and not (item.need or item.is_wrong or any(
+                    act.kind in ("question", "failed", "note") for act in item.since)):
+                del want[i]
         rule(listed == want, "the list", lane, want, listed)
 
     def check_left_alone(self, lead):
@@ -366,7 +512,7 @@ class Story:
         for i, item in self.items.items():
             empty = self.away.get(item.lane) == LONG_GONE or (
                 item.lane in self.away and item.lane in self.parked)
-            if key_of(item.lane) == key_of(lead) and empty:
+            if key_of(item.lane) == key_of(lead) and empty and not item.was:
                 is_ended = lambda act: (act.number in item.ended
                                         and item.state not in ("ticked", "answered"))
                 want[i] = [act.words for act in itertools.dropwhile(is_ended, item.since)]

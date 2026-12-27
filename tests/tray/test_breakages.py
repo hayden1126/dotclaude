@@ -24,8 +24,34 @@ BREAKAGES = {
         "max(told,:last), told), heard", "told, told), heard"),
     "a confirmation skips older news that was put back": ("iif(told>=:after,", "iif(1,"),
     "a new session isn't told again of a ticked item": (
-        "('tick','answer','handed over'))-1) ", "('tick','answer','handed over'))) "),
+        "'value','handed over'))-1) ", "'value','handed over'))) "),
+    "a new session isn't told again of an answer or value": (
+        "state in ('ticked','answered') and not exists(", "state in ('ticked') and not exists("),
     "a needed tick doesn't wake": ("        if need or guide and", "        if guide and"),
+    "the tick that ends a guide doesn't wake": ("if need or guide and guide_finished(d, guide):", "if need:"),
+    "a value doesn't wake": ('acts & {"answer", "value",', 'acts & {"answer",'),
+    "that it didn't work doesn't wake": ('"fine", "failed", "question", "untick"}:', '"fine", "question", "untick"}:'),
+    "the end of a problem it had heard of doesn't wake": ('"problem", "fine", "failed",', '"problem", "failed",'),
+    "the end of a second problem hides the first": (
+        ' or facts_of(d, news[0]["item"], news[0]["seq"])["wrong"]', ""),
+    "a step that is wrong can be finished": (
+        '    if step["wrong"]:\n        raise', "    if False:\n        raise"),
+    "a step that builds on a wrong one can be finished": (
+        "if held := traysteps.held_by(step, steps):", "if held := None:"),
+    "steps stay when he takes their guide off": (
+        'and do == "remove":\n            close_steps(d, row["id"], GUIDE)',
+        'and do == "remove":\n            pass'),
+    "a guide's steps all come back open": ("(was, row[\"id\"]))\n        add_event(d, row, actor, \"guide opened",
+                                           "(\"open\", row[\"id\"]))\n        add_event(d, row, actor, \"guide opened"),
+    "a finished step can go alone": (
+        '        if row["state"] != "open":\n            raise Refused(f"T{row[\'id\']} is done',
+        '        if False:\n            raise Refused(f"T{row[\'id\']} is done'),
+    "a guide closes over a question nobody heard": (
+        '        check_unheard(d, at, row["id"])\n', ""),
+    "an edit of a step opens the others": (
+        'd.execute("update item set opened=0 where id=?", (guide,))',
+        'd.execute("update item set state=\'open\' where parent=? and state=\'ticked\'", (guide,))'),
+    "an edit unticks the parts": ("gone = {*old} if again else {*old} - {*new}", "gone = {*old}"),
     "a needed item he took off doesn't wake": (' or need and "remove" in acts:', ":"),
     "an item he took off stays open": ('"remove": "closed"}', '"remove": "open"}'),
     "an answer doesn't wake": ('acts & {"answer", "value",', 'acts & {"value",'),
@@ -48,14 +74,15 @@ BREAKAGES = {
     "the lead's line names lanes that are only restarting": (
         "ago > LEASE and (ago > GONE or", "ago > LEASE and (True or"),
     "the lead's line repeats what the lane has handled": (
-        "\"and actor<>'Hayden'\"", "\"and what='added'\""),
+        "\"and actor<>'Hayden' and actor<>?\", (row[\"id\"], GUIDE)", "\"and what='added'\", (row[\"id\"],)"),
     "a new session isn't told what the last one left halfway": (
         '        d.execute("update follow set told=min(told,done) where scope=?", (scope,))\n', ""),
     "a dead turn's news stays told if an earlier session finished it": (
         "told=min(told,done,:after)", "told=min(told,done)"),
     "a finished turn isn't noted": ("max(done,:last), done)", "done, done)"),
     "the undo of a tick it had heard doesn't wake": (
-        "(without_slips(news) if unheard else news)", "without_slips(news)"),
+        "(without_slips(without_alarms(d, news)) if unheard else news)",
+        "without_slips(without_alarms(d, news))"),
     "the undo of a tick a turn died on doesn't wake": (
         'news[0]["seq"] > f["heard"]', 'news[0]["seq"] > f["done"]'),
     "a turn that died isn't told again": (

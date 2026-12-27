@@ -15,6 +15,10 @@ was told, which telling it again doesn't take back: the undo of a tick somebody 
 `follow` has a row per item and lane, though today only the item's lane has one: sharing an item
 between lanes later adds rows and changes none.
 
+A guide is an item whose steps are items of their own (`item.parent`), so what he does on one leaves
+the others alone, and so does an edit. traysteps.py has their rules. A guide closes and opens with its
+steps, and a finished step stays on it until then.
+
 A tick is information, never permission. No command here ticks or answers: hayden() is a function
 for the pane that draws the Tray (traypane.py), and nothing Claude runs calls it.
 
@@ -36,12 +40,14 @@ import tomllib
 from typing import NamedTuple
 from urllib.parse import quote
 
+import traysteps
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 LANE_SCRIPTS = os.path.join(REPO, "skills", "lanes", "scripts")
 HOOKS = os.path.join(REPO, "hooks")
 
-SCHEMA = 2
+SCHEMA = 3
 BUSY = 2.0       # seconds a call waits for a different writer
 LEASE = 15.0     # seconds without a beat before the lane's next session may take over
 BEAT = 5.0       # seconds between the bell's beats
@@ -56,12 +62,21 @@ TOGETHER = 0.5   # seconds the bell waits, so that changes made close together r
 KINDS = ("step", "waiting", "guide", "note", "question")
 REASONS = ("answered elsewhere", "replaced", "no longer applies", "done")
 NOT_FOR_THE_TRAY = "not for the Tray"  # his own reason, when he removes one
+WITH_ITS_GUIDE = "with its guide"  # why a step is closed that nobody closed by itself
 SHOWN = ("open", "strip", "empty")  # what the pane shows: all of it, a count, or nothing to show
 STOPPED = ("no", "esc", "error", "plan")
-CLAUDES = ("add", "edit", "withdraw", "list", "show")
+CLAUDES = ("add", "edit", "withdraw", "reply", "list", "show")
 TITLE_MAX = 120
 BODY_MAX = 20_000  # characters of an item's details, as JSON
+STEPS_MAX = 60  # of a guide
+# What an item's details may hold. What the Tray wouldn't draw is refused, or he would never see it.
 BODY_KEYS = ("text", "copy", "file", "options")
+GUIDE_KEYS = ("then",)  # what the session does after the last step
+# parts: what he ticks off one by one. stop: when not to go on. see: what it looks like when it worked.
+# ask: the value he gives there. fills: what stands for it in the guide's commands, such as <domain>.
+# needs: the steps it builds on.
+STEP_KEYS = ("text", "copy", "file", "parts", "stop", "see", "ask", "fills", "needs")
+LISTS = ("copy", "options", "parts")  # those that may be a list of texts
 PATH_MAX = 4096
 # Claude Code cuts what goes along with a prompt at 100,000 characters, and the plugin's mark, which
 # says that the text got in, is at its end.
@@ -73,8 +88,12 @@ SAID = {"tick": "Hayden ticked it",
         "note": "Hayden wrote",
         "remove": "Hayden took it off the Tray, since it doesn't belong there",
         "problem": "Hayden says it's wrong",
+        "fine": "Hayden says it isn't wrong after all",
+        "failed": "Hayden did it and it didn't work",
         "question": "Hayden asks",
         "value": "Hayden gave the value"}
+GIVES = ("tick", "answer", "value")  # what finishes a step
+ON_STEPS = (*GIVES, "problem", "fine", "failed")  # what he does on a guide's steps, not on the guide
 # Strongest first. soon enters a running turn but starts none; quiet waits for his next message.
 HOWS = ("wake", "soon", "quiet")
 
@@ -82,7 +101,7 @@ TABLES = (
     """create table item(id integer primary key, scope text not null, parent int, kind text not null,
          title text not null, body text not null, state text not null default 'open', answer text,
          author text not null, words int not null default 1, rev int not null default 1,
-         reason text, opened int not null default 0)""",
+         reason text, opened int not null default 0, place int)""",  # place: a step's in its guide
     "create index item_scope on item(scope)",
     # title, words and was (its state) are the item's as they were before the act
     """create table event(seq integer primary key autoincrement, item int not null,
@@ -100,12 +119,20 @@ TABLES = (
     """create table pane(scope text primary key, id text not null, beside text not null,
          shown text not null, beat real not null) without rowid""",
     # what he typed on an item and hasn't sent
-    "create table draft(item integer primary key, text text not null)")
-# From the schema before, by its number.
-UPGRADES = {1: (
-    "alter table item add column opened int not null default 0",  # the words he last opened
-    "alter table reader add column stopped text not null default 'no'",
-    *TABLES[-2:])}
+    "create table draft(item integer primary key, text text not null)",
+    # the act of his that a draft is for, where that isn't the item's own. Apart from draft, since a pane
+    # from before this schema still writes that one
+    "create table purpose(item integer primary key, act text not null)",
+    # the parts he ticked of a step he hasn't finished, by their text, so an edit keeps the others
+    "create table part(item int, text text, primary key(item, text)) without rowid",
+    "create index item_parent on item(parent)")
+# From the schema before, by its number. What each one added is written out or named: a list cut from the
+# end of TABLES would change with the next table.
+PANE_TABLE, DRAFT_TABLE, PURPOSE_TABLE, PART_TABLE, PARENT_INDEX = TABLES[-5:]
+UPGRADES = {
+    1: ("alter table item add column opened int not null default 0",  # the words he last opened
+        "alter table reader add column stopped text not null default 'no'", PANE_TABLE, DRAFT_TABLE),
+    2: ("alter table item add column place int", PURPOSE_TABLE, PART_TABLE, PARENT_INDEX)}
 
 
 class Refused(Exception):
@@ -279,6 +306,12 @@ def connect(path: str) -> sqlite3.Connection:
     d.execute("PRAGMA synchronous=FULL")
     if version(d) == 0:
         use_wal(d)
+    upgrade(d)
+    return d
+
+
+def upgrade(d: sqlite3.Connection) -> None:
+    """The tables, new or from the schema that is there."""
     while version(d) < SCHEMA:
         with transaction(d):
             was = version(d)  # again: a different process may have made or upgraded it meanwhile
@@ -286,7 +319,6 @@ def connect(path: str) -> sqlite3.Connection:
                 for statement in UPGRADES[was] if was else TABLES:
                     d.execute(statement)
                 d.execute(f"PRAGMA user_version={was + 1 if was else SCHEMA}")
-    return d
 
 
 # ---- events ---------------------------------------------------------------------------------
@@ -303,6 +335,9 @@ def quoted(text: str) -> str:
     Whatever doesn't print is escaped too: a U+2028 would read as a new line."""
     return "".join(c if c.isprintable() else json.dumps(c)[1:-1] if ord(c) > 0x7f
                    else f"\\u{ord(c):04x}" for c in json.dumps(text, ensure_ascii=False))
+
+
+GUIDE = "guide"  # who closes or opens a step when he does that to its guide. A lane's scope has a slash
 
 
 def item_row(d: sqlite3.Connection, key: str, item: int) -> sqlite3.Row:
@@ -343,7 +378,8 @@ def event_line(row: sqlite3.Row, event: sqlite3.Row, more: bool = False) -> str:
     if his and event["words"] != row["words"]:
         since = (f" (that was about an older text; now {'' if more else rev + ', '}{row['state']}, "
                  f"{quoted(row['title'])})")
-    return (f"- T{row['id']} ({rev}, {lane_name(row['scope'])}) "
+    guide = f", a step of T{row['parent']}" if row["parent"] else ""
+    return (f"- T{row['id']} ({rev}, {lane_name(row['scope'])}{guide}) "
             f"{quoted(event['title'])}: {did}{words}{since}")
 
 
@@ -366,6 +402,12 @@ class Waiting(NamedTuple):
         return f"{self.item}/{self.after}/{self.news[-1]['seq']}"
 
 
+def facts_of(d: sqlite3.Connection, item: int, before: int | None = None) -> dict:
+    """traysteps.facts of an item, now or as it was before an event."""
+    return traysteps.facts(d.execute("select * from event where item=? and (? is null or seq<?) order by seq",
+                                     (item, before, before)).fetchall(), lane_name)
+
+
 def guide_finished(d: sqlite3.Connection, guide: int) -> bool:
     return not d.execute("select 1 from item where parent=? and state='open'", (guide,)).fetchone()
 
@@ -386,19 +428,27 @@ def without_slips(news: list[sqlite3.Row]) -> list[sqlite3.Row]:
     return [e for e in news[:end] if e["what"] == "note"] + news[end:]
 
 
+def without_alarms(d: sqlite3.Connection, news: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    """News no session was told, without each "it's wrong" that he took back himself. All of it when the
+    session already took the item for wrong, since it must hear that it isn't."""
+    end = max((n for n, e in enumerate(news) if e["what"] == "fine"), default=-1)
+    if end < 0 or facts_of(d, news[0]["item"], news[0]["seq"])["wrong"]:
+        return news
+    return [e for e in news[:end] if e["what"] != "problem" and e["what"] != "fine"] + news[end + 1:]
+
+
 def how_to_tell(d: sqlite3.Connection, row: sqlite3.Row, need: int, news: list[sqlite3.Row],
     unheard: bool,
 ) -> str:
     """wake, soon or quiet. unheard: no session was ever told any of the news."""
-    acts = {e["what"] for e in (without_slips(news) if unheard else news)}
-    if acts & {"answer", "value", "problem", "question", "untick"}:
+    acts = {e["what"] for e in (without_slips(without_alarms(d, news)) if unheard else news)}
+    if acts & {"answer", "value", "problem", "fine", "failed", "question", "untick"}:
         return "wake"
     if row["state"] == "answered" and "handed over" in acts or need and "remove" in acts:
         return "wake"
-    guide = d.execute("select id from item where id=? and kind='guide'",
-                      (row["parent"],)).fetchone()
+    guide = row["parent"]
     if row["state"] == "ticked" and acts & {"tick", "handed over"}:
-        if need or guide and guide_finished(d, guide["id"]):
+        if need or guide and guide_finished(d, guide):
             return "wake"
     if acts & {"note", "remove", "handed over"} or "tick" in acts and not guide:
         return "soon"
@@ -429,9 +479,10 @@ def strongest(waiting: list[Waiting]) -> str:
     return min((w.how for w in waiting), key=HOWS.index)
 
 
-def bundle(waiting: list[Waiting]) -> dict | None:
+def bundle(d: sqlite3.Connection, waiting: list[Waiting]) -> dict | None:
     """What waits, as one message: the lines in the order he did them, also across items. The oldest
-    first when it is too long for one, and the rest waits on, as urgent as before."""
+    first when it is too long for one, and the rest waits on, as urgent as before. With the end of a guide
+    comes a line that says so, since a tick alone doesn't show that it was the last."""
     if not waiting:
         return None
     last, size = 0, 0
@@ -447,14 +498,16 @@ def bundle(waiting: list[Waiting]) -> dict | None:
             parts.append(w._replace(news=now))
             more = len(now) < len(w.news)
             lines += [(e["seq"], event_line(w.row, e, more)) for e in now]
+    ends = {w.row["parent"] for w in parts if w.row["parent"] and w.row["state"] in ("ticked", "answered")}
+    done = [f"Every step of T{guide} is done." for guide in sorted(ends) if guide_finished(d, guide)]
     return {"seqs": [w.mark for w in parts], "how": strongest(waiting),
-            "text": "\n".join(text for _, text in sorted(lines))}
+            "text": "\n".join([*(text for _, text in sorted(lines)), *done])}
 
 
 def take(d: sqlite3.Connection, scope: str, session: str, is_bell: bool = False) -> bool:
     """Whether session reads for the lane, taking the place if it is free. One at a time: with
     two, each would hear half. A new one is told again what the last one heard and didn't end its
-    turn on, and any item still ticked or answered. Only the bell renews a place that was given up
+    turn on, and any item still ticked or answered, a guide's steps once all of them are. Only the bell renews a place that was given up
     or has lapsed, so a call that ends after its session left can't hold up the next one."""
     # From before the machine started again. Gone at the first look of any session, or the lane
     # would seem to be attended once the clock gets back to there.
@@ -469,9 +522,10 @@ def take(d: sqlite3.Connection, scope: str, session: str, is_bell: bool = False)
     if new:
         d.execute("update follow set told=min(told,done) where scope=?", (scope,))
         d.execute("update follow set told=min(told, (select max(seq) from event "
-                  "where item=follow.item and what in ('tick','answer','handed over'))-1) "
+                  "where item=follow.item and what in ('tick','answer','value','handed over'))-1) "
                   "where scope=? and item in "
-                  "(select id from item where scope=? and state in ('ticked','answered'))",
+                  "(select id from item where scope=? and state in ('ticked','answered') and not exists("
+                  "select 1 from item step where step.parent=item.parent and step.state='open'))",
                   (scope, scope))
         d.execute("update reader set stopped='no' where scope=?", (scope,))
     d.execute("insert into reader(scope,session,beat) values(?,?,?) on conflict(scope) "
@@ -509,7 +563,7 @@ def left_alone(d: sqlite3.Connection, at: At) -> str:
                          "order by scope, id",
                          (f"{at.key}/%", at.scope, NOT_FOR_THE_TRAY)).fetchall():
         handled = d.execute("select coalesce(max(seq),0) from event where item=? "
-                            "and actor<>'Hayden'", (row["id"],)).fetchone()[0]
+                            "and actor<>'Hayden' and actor<>?", (row["id"], GUIDE)).fetchone()[0]
         if row["state"] in ("open", "closed"):
             handled = max(handled, d.execute("select done from follow where item=? and scope=?",
                                              (row["id"], row["scope"])).fetchone()[0])
@@ -578,27 +632,79 @@ def one_line(value, name: str) -> str:
     return out
 
 
-def is_details(value) -> bool:
-    """Text, or a list of texts, under each of the known names."""
-    return isinstance(value, dict) and all(
-        key in BODY_KEYS and (isinstance(part, str) or isinstance(part, list)
-                              and all(isinstance(line, str) for line in part))
-        for key, part in value.items())
+def visible(text: str, name: str) -> str:
+    """Text he reads or pastes into a shell, so nothing in it may be invisible."""
+    for c in text:
+        if not c.isprintable() and c not in "\n\t":
+            raise Refused(f"{name}: no control or hidden characters, and it has U+{ord(c):04X}")
+    return text
+
+
+def is_text(value, may_be_list: bool) -> bool:
+    return isinstance(value, str) or may_be_list and isinstance(value, list) and all(
+        isinstance(line, str) for line in value)
 
 
 def details(value, name: str) -> dict:
-    """An item's details. He pastes them into a shell, so nothing in them may be invisible."""
-    if not is_details(value):
-        raise Refused(f"{name} must be an object with text or lists of text under "
-                      f"{', '.join(BODY_KEYS)}")
-    for c in "".join(line for part in value.values() for line in part):
-        if not c.isprintable() and c not in "\n\t":
-            raise Refused(f"{name}: no control or hidden characters, and it has U+{ord(c):04X}")
+    """An item's details, each of its type. Which of them a kind takes is check_details'."""
+    known = dict.fromkeys((*BODY_KEYS, *STEP_KEYS, *GUIDE_KEYS))
+    if not (isinstance(value, dict) and value.keys() <= known.keys() and all(
+            is_text(part, key in LISTS) for key, part in value.items() if key != "needs")):
+        raise Refused(f"{name} must be an object with text under {', '.join(BODY_KEYS)}, or lists of text "
+                      f"under {', '.join(LISTS)}")
+    for key, part in value.items():
+        for text in [part] if isinstance(part, str) else part if key != "needs" else ():
+            visible(text, name)
+    if "needs" in value:
+        if not isinstance(value["needs"], list):
+            raise Refused(f"{name}.needs must be a list of steps")
+        value = {**value, "needs": [item_id(step, f"{name}.needs") for step in value["needs"]]}
     if "file" in value:
         path_text(value["file"], f"{name}.file")
     if len(json.dumps(value, ensure_ascii=False)) > BODY_MAX:
         raise Refused(f"{name}: {BODY_MAX} characters at most, as JSON")
     return value
+
+
+def check_details(body: dict, kind: str, is_step: bool, name: str = "body") -> None:
+    takes = STEP_KEYS if is_step else GUIDE_KEYS if kind == "guide" else BODY_KEYS
+    if strange := [key for key in body if key not in takes]:
+        what = "a step of a guide" if is_step else "a guide" if kind == "guide" else "an item that is no step"
+        raise Refused(f"{name}.{strange[0]}: {what} takes {', '.join(takes)}")
+    parts = body.get("parts", [])
+    if isinstance(parts, str) or not all(map(str.strip, parts)) or len({*parts}) < len(parts):
+        raise Refused(f"{name}.parts must be a list of texts that differ, and none of them empty")
+    if "fills" in body:
+        if not re.fullmatch(r"<[A-Za-z][A-Za-z0-9 _-]{0,38}>", body["fills"]):
+            raise Refused(f"{name}.fills must be a name in angle brackets, such as <domain>")
+        if "ask" not in body:
+            raise Refused(f"{name}.fills needs ask, which says what value to give")
+
+
+def guide_steps(value, name: str) -> list[dict]:
+    """The steps of a new guide, in order. Their ids don't exist yet, so `needs` has their numbers."""
+    if not (isinstance(value, list) and 1 <= len(value) <= STEPS_MAX):
+        raise Refused(f"{name} must be a list of 1 to {STEPS_MAX} steps")
+    out = []
+    for number, step in enumerate(value, 1):
+        here = f"{name}: step {number}"
+        if not isinstance(step, dict) or not {"title"} <= step.keys() <= {"title", "body", "waits"}:
+            raise Refused(f"{here} must be an object with title, and body and waits where they apply")
+        given = {key: FIELDS[key](part, f"{here}: {key}") for key, part in step.items() if part is not None}
+        needs = needed(given, "title") and given.get("body", {}).get("needs", [])
+        if not all(type(n) is int and 1 <= n < number for n in (step.get("body") or {}).get("needs", [])):
+            raise Refused(f"{here}: needs must be the numbers of steps before it, such as [{max(1, number - 1)}]")
+        check_details(given.get("body", {}), "step", True, f"{here}: body")
+        out.append({"body": {}, "waits": False, **given, "needs": needs})
+    return out
+
+
+def words_of_mine(value, name: str) -> str:
+    """What the session says to him under a step."""
+    out = visible(string(value, name), name).strip()
+    if not 1 <= len(out) <= WORDS_SHOWN:
+        raise Refused(f"{name}: 1 to {WORDS_SHOWN} characters")
+    return out
 
 
 def marks(value, name: str) -> list[str]:
@@ -612,7 +718,8 @@ def marks(value, name: str) -> list[str]:
 FIELDS = {"action": string, "id": item_id, "rev": whole_number, "kind": one_of(KINDS),
           "title": one_line, "body": details, "parent": item_id, "waits": yes_or_no,
           "reason": one_of(REASONS), "skip": marks, "seqs": marks, "list": yes_or_no,
-          "lead": yes_or_no, "stopped": one_of(STOPPED)}
+          "lead": yes_or_no, "stopped": one_of(STOPPED), "steps": guide_steps, "after": item_id,
+          "text": words_of_mine, "again": one_line}
 
 
 def checked(request) -> dict:
@@ -635,8 +742,9 @@ def his_words(d: sqlite3.Connection, item: int, words: int) -> list[str]:
     """What he said about the item since its text became version words, or ever with 0. The present
     answer has a field of its own. A session that has just started must be able to read it all."""
     rows = d.execute("select what, data from event where item=? and actor='Hayden' "
-                     "and data is not null and (?=0 or what<>'answer') and words>=? order by seq",
-                     (item, words, words))
+                     "and data is not null and (?=0 or what not in ('answer','value')) and words>=? "
+                     "and not (what='problem' and exists(select 1 from event later where later.item=event.item "
+                     "and later.seq>event.seq and later.what='fine')) order by seq", (item, words, words))
     return [f"{SAID[row['what']]}: {row['data']}" for row in rows]
 
 
@@ -657,7 +765,7 @@ def open_items(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
     """The lane's open items; the lead's are all of its repo's, unless own. His words in short."""
     whole_repo = at.is_lead and not own
     return in_a_list(d, "state<>'closed' and (item.scope=? or ? and item.scope like ?) "
-                        "order by item.scope<>?, item.scope, id",
+                        "order by item.scope<>?, item.scope, coalesce(parent,id), parent is not null, place, id",
                      at.scope, whole_repo, f"{at.key}/%", at.scope)
 
 
@@ -671,43 +779,184 @@ def taken_off(d: sqlite3.Connection, at: At, own: bool) -> list[dict]:
 
 
 def in_a_list(d: sqlite3.Connection, where: str, *args) -> list[dict]:
-    rows = d.execute("select id, item.scope, kind, title, state, rev, answer, words, need as waits "
+    """Items as a session lists them. A guide says how far he is, and of its steps come only those he did
+    something on or the session waits for. for_him: whether it is one more thing for him to do, which a
+    step isn't, since its guide says so already."""
+    rows = d.execute("select id, item.scope, parent, kind, title, state, rev, answer, words, need as waits "
                      f"from item join follow on item=id and follow.scope=item.scope where {where}",
                      args).fetchall()
-    return [{**dict(row), "scope": lane_name(row["scope"]), "waits": bool(row["waits"]),
-             "answer": row["answer"] and in_short([row["answer"]])[0],
-             "he_said": in_short(his_words(d, row["id"], row["words"]))}
-            for row in rows]
+    out, guides = [], {row["id"]: steps_of(d, row["id"]) for row in rows if row["kind"] == "guide"}
+    for row in rows:
+        said = in_short(his_words(d, row["id"], row["words"]))
+        item = {**dict(row), "scope": lane_name(row["scope"]), "waits": bool(row["waits"]),
+                "answer": row["answer"] and in_short([row["answer"]])[0], "he_said": said, "for_him": True}
+        del item["parent"]
+        if steps := guides.get(row["id"]):
+            item |= {"done": traysteps.progress(steps), "for_him": traysteps.waits_on_him(steps)}
+        if steps := guides.get(row["parent"]):
+            step = next(s for s in steps if s["id"] == row["id"])
+            is_unanswered = step["wrong"] or step["asked"]
+            if row["state"] == "open" and not (said or row["waits"] or is_unanswered):
+                continue
+            item |= {"guide": row["parent"], "step": traysteps.number(step, steps), "for_him": False,
+                     "unanswered": is_unanswered}
+        out.append(item)
+    return out
 
 
 def show(d: sqlite3.Connection, at: At, request: dict) -> dict:
     row = item_row(d, at.key, needed(request, "id"))
     if row["scope"] != at.scope and not at.is_lead:
         raise Refused("that item belongs to a different lane")
-    return {**dict(row), "scope": lane_name(row["scope"]), "author": lane_name(row["author"]),
-            "body": json.loads(row["body"]), "he_said": his_words(d, row["id"], 0)}
+    out = {**dict(row), "scope": lane_name(row["scope"]), "author": lane_name(row["author"]),
+           "body": json.loads(row["body"]), "he_said": his_words(d, row["id"], 0)}
+    steps = steps_of(d, row["parent"] or row["id"])
+    if row["kind"] == "guide":
+        out["steps"] = [as_shown(step, steps) for step in steps]
+    elif step := next((s for s in steps if s["id"] == row["id"]), None):
+        out |= as_shown(step, steps)
+    return out
 
 
-def check_parent(d: sqlite3.Connection, at: At, parent: int) -> None:
+def as_shown(step: dict, steps: list[dict]) -> dict:
+    """A step with all that was said about it, for the session."""
+    out = {key: step[key] for key in ("id", "rev", "state", "title", "body", "answer", "wrong", "asked", "again")}
+    return {**out, "step": traysteps.number(step, steps), "parts_ticked": sorted(step["parts"]),
+            "paused": traysteps.is_paused(step, steps), "talk": [f"{who}: {text}" for who, text in step["talk"]]}
+
+
+def check_parent(d: sqlite3.Connection, at: At, parent: int, kind: str) -> None:
     row = item_row(d, at.key, parent)
     if row["scope"] != at.scope:
         raise Refused("the parent item belongs to a different lane")
     if (row["kind"], row["state"]) != ("guide", "open"):
         raise Refused(f"the parent must be an open guide, and T{parent} is a {row['kind']}, "
                       f"{row['state']}")
+    if kind != "step":
+        raise Refused(f"kind: what a guide holds are steps, and this is a {kind}")
+
+
+def file(d: sqlite3.Connection, at: At, kind: str, name: str, body: dict, waits: bool,
+    parent: int | None = None, place: int | None = None,
+) -> int:
+    item = d.execute("insert into item(scope,parent,kind,title,body,author,place) values(?,?,?,?,?,?,?)",
+                     (at.scope, parent, kind, name, json.dumps(body), at.scope, place)).lastrowid
+    seq = add_event(d, item_row(d, at.key, item), at.scope, "added")
+    d.execute("insert into follow(item,scope,need,told,heard,done) values(?,?,?,?,?,?)",
+              (item, at.scope, waits, seq, seq, seq))
+    return item
 
 
 def add(d: sqlite3.Connection, at: At, request: dict) -> dict:
     kind, name, parent = needed(request, "kind"), needed(request, "title"), request.get("parent")
+    body, waits = request.get("body", {}), request.get("waits", False)
     if parent is not None:
-        check_parent(d, at, parent)
-    item = d.execute("insert into item(scope,parent,kind,title,body,author) values(?,?,?,?,?,?)",
-                     (at.scope, parent, kind, name, json.dumps(request.get("body", {})),
-                      at.scope)).lastrowid
-    seq = add_event(d, item_row(d, at.key, item), at.scope, "added")
-    d.execute("insert into follow(item,scope,need,told,heard,done) values(?,?,?,?,?,?)",
-              (item, at.scope, request.get("waits", False), seq, seq, seq))
-    return {"id": item, "rev": 1}
+        check_parent(d, at, parent, kind)
+    elif "after" in request:
+        raise Refused("after goes with parent: the guide this step is for")
+    if "steps" in request and kind != "guide":
+        raise Refused(f"steps: only a guide has them, and this is a {kind}")
+    check_details(body, kind, parent is not None)
+    if parent is not None:
+        item = file(d, at, kind, name, body, waits, parent, make_room(d, parent, request.get("after")))
+        step_changed(d, parent)
+        return {"id": item, "rev": 1}
+    item, ids = file(d, at, kind, name, body, waits), []
+    for place, step in enumerate(request.get("steps", ()), 1):
+        needs = {"needs": [ids[n - 1] for n in step["needs"]]} if step["needs"] else {}
+        ids.append(file(d, at, "step", step["title"], {**step["body"], **needs}, step["waits"], item, place))
+    if not ids:
+        return {"id": item, "rev": 1}
+    step_changed(d, item)
+    return {"id": item, "rev": 1, "steps": ids}
+
+
+# ---- guides ---------------------------------------------------------------------------------
+def all_steps(d: sqlite3.Connection, guide: int) -> list[dict]:
+    """A guide's steps in order, closed ones too, with what traysteps works on."""
+    rows = d.execute("select * from item where parent=? order by place is null, place, id", (guide,)).fetchall()
+    events, parts = {row["id"]: [] for row in rows}, {row["id"]: set() for row in rows}
+    for event in d.execute("select event.* from event join item on item.id=event.item where parent=? "
+                           "order by seq", (guide,)):
+        events[event["item"]].append(event)
+    for item, text in d.execute("select part.item, text from part join item on id=part.item where parent=?",
+                                (guide,)):
+        parts[item].add(text)
+    return [{**dict(row), "body": json.loads(row["body"]), "parts": parts[row["id"]],
+             **traysteps.facts(events[row["id"]], lane_name)} for row in rows]
+
+
+def steps_of(d: sqlite3.Connection, guide: int) -> list[dict]:
+    """The steps that are on the guide."""
+    return [step for step in all_steps(d, guide) if step["state"] != "closed"]
+
+
+def make_room(d: sqlite3.Connection, guide: int, after: int | None) -> int:
+    """The place of a new step: after one that is there, first when `after` is the guide itself, or else last."""
+    steps = all_steps(d, guide)
+    if after is None:
+        at = len(steps)
+    elif after == guide:
+        at = 0
+    elif found := [n for n, step in enumerate(steps, 1) if step["id"] == after]:
+        at = found[0]
+    else:
+        raise Refused(f"after must be a step of T{guide}, or T{guide} itself to put this one first")
+    for place, step in enumerate(steps, 1):
+        d.execute("update item set place=? where id=?", (place + (place > at), step["id"]))
+    return at + 1
+
+
+def step_changed(d: sqlite3.Connection, guide: int) -> None:
+    """A session wrote on a guide's steps: they still fit together, or nothing of it counts, and the guide
+    is new to him again."""
+    steps = all_steps(d, guide)
+    if len(steps) > STEPS_MAX and sum(step["state"] != "closed" for step in steps) > STEPS_MAX:
+        raise Refused(f"a guide has {STEPS_MAX} steps at most")
+    if why := traysteps.flaw(steps):
+        raise Refused(f"body.{why}")
+    d.execute("update item set opened=0 where id=?", (guide,))
+
+
+def is_closed(d: sqlite3.Connection, item: int | None) -> bool:
+    row = d.execute("select state from item where id=?", (item,)).fetchone()
+    return row is not None and row["state"] == "closed"
+
+
+def close_steps(d: sqlite3.Connection, guide: int, actor: str) -> None:
+    """The guide closes, and its steps with it. Each one's event keeps the state it had."""
+    for row in d.execute("select * from item where parent=? and state<>'closed'", (guide,)).fetchall():
+        d.execute("update item set state='closed', reason=?, rev=rev+1 where id=?", (WITH_ITS_GUIDE, row["id"]))
+        add_event(d, row, actor, "guide closed")
+        if actor != GUIDE:
+            acted_on(d, row)
+
+
+def open_steps(d: sqlite3.Connection, guide: int, actor: str) -> None:
+    """The guide opens again, and the steps that closed with it are as they were."""
+    for row in d.execute("select * from item where parent=? and state='closed' and reason=?",
+                         (guide, WITH_ITS_GUIDE)).fetchall():
+        was = d.execute("select was from event where item=? and what='guide closed' order by seq desc",
+                        (row["id"],)).fetchone()["was"]
+        d.execute("update item set state=?, reason=null, rev=rev+1 where id=?", (was, row["id"]))
+        add_event(d, row, actor, "guide opened")
+
+
+def check_unheard(d: sqlite3.Connection, at: At, guide: int) -> None:
+    """A guide's rev doesn't show what he did on its steps. A tick may go with the guide, but not a question
+    or a value that the session is about to be told."""
+    if ids := [w.item for w in waits_for(d, at.scope) if w.row["parent"] == guide and w.how != "quiet"]:
+        raise Refused(f"he did something on T{ids[0]} that you haven't been told yet. It is on its way to "
+                      "you: deal with it first")
+
+
+def check_filled(d: sqlite3.Connection, row: sqlite3.Row, fills: str | None) -> None:
+    """A step's value goes into commands of the others. Without that step, they would hold a <name>, which
+    a shell takes for a file. fills: what the step will fill from now on."""
+    was = json.loads(row["body"]).get("fills")
+    for step in steps_of(d, row["parent"]) if was and was != fills else ():
+        if step["id"] != row["id"] and any(was in block for block in traysteps.blocks(step["body"])):
+            raise Refused(f"T{step['id']} has {was} in a command, which this step fills: edit that one first")
 
 
 def own_item(d: sqlite3.Connection, at: At, request: dict) -> sqlite3.Row:
@@ -733,6 +982,14 @@ def withdraw(d: sqlite3.Connection, at: At, request: dict) -> dict:
     row, reason = own_item(d, at, request), needed(request, "reason")
     if row["state"] == "closed":
         return {"id": row["id"], "closed": row["reason"]}
+    if row["kind"] == "guide":
+        check_unheard(d, at, row["id"])
+        close_steps(d, row["id"], at.scope)
+    if row["parent"]:
+        if row["state"] != "open":
+            raise Refused(f"T{row['id']} is done, and a finished step stays on its guide: withdraw "
+                          f"T{row['parent']} once you have dealt with all of it")
+        check_filled(d, row, None)
     d.execute("update item set state='closed', reason=?, words=words+1, rev=rev+1 where id=?",
               (reason, row["id"]))
     add_event(d, row, at.scope, "closed", reason)
@@ -742,18 +999,59 @@ def withdraw(d: sqlite3.Connection, at: At, request: dict) -> dict:
 
 def edit(d: sqlite3.Connection, at: At, request: dict) -> dict:
     """New words open the item again, since his tick was about the old ones. Without any, his tick
-    or answer stands."""
-    row = own_item(d, at, request)
+    or answer stands. `again` opens a finished step also with the words it has."""
+    row, again = own_item(d, at, request), request.get("again")
+    guide = row["parent"]
+    if guide and is_closed(d, guide):
+        raise Refused(f"its guide T{guide} is closed: edit that one first, which opens it with its steps")
+    if again and not (guide and row["state"] in ("ticked", "answered")):
+        raise Refused("again is for a step he has finished. This one is " + (row["state"] if guide else "no step"))
     if "waits" in request:
         d.execute("update follow set need=? where item=? and scope=?",
                   (request["waits"], row["id"], at.scope))
     old = row["title"], json.loads(row["body"])
     name, body = new = request.get("title", old[0]), request.get("body", old[1])
-    if new == old:
+    if new == old and not again:
         return {"id": row["id"], "rev": row["rev"]}
+    check_details(body, row["kind"], bool(guide))
+    if guide:
+        check_filled(d, row, body.get("fills"))
+        keep_parts(d, row, old[1].get("parts", []), body.get("parts", []), again)
+        if row["answer"]:  # so that he can send it again, or change it
+            d.execute("insert or ignore into draft values(?,?)", (row["id"], row["answer"]))
     d.execute("update item set title=?, body=?, words=words+1, rev=rev+1, state='open', "
               "answer=null, reason=null where id=?", (name, json.dumps(body), row["id"]))
-    add_event(d, row, at.scope, "edited")
+    if new != old:
+        add_event(d, row, at.scope, "edited", json.dumps(old[1]) if guide else None)
+    if again:
+        add_event(d, row, at.scope, "again", again)
+    if guide:
+        step_changed(d, guide)
+    elif row["kind"] == "guide" and row["state"] == "closed":
+        open_steps(d, row["id"], at.scope)
+    acted_on(d, row)
+    return {"id": row["id"], "rev": row["rev"] + 1}
+
+
+def keep_parts(d: sqlite3.Connection, row: sqlite3.Row, old: list[str], new: list[str], again: str | None) -> None:
+    """The parts he ticked stay ticked where the edit left them alone. A step he finished had them all."""
+    if row["state"] in ("ticked", "answered"):
+        d.executemany("insert or ignore into part values(?,?)", [(row["id"], text) for text in old])
+    gone = {*old} if again else {*old} - {*new}
+    d.executemany("delete from part where item=? and text=?", [(row["id"], text) for text in gone])
+
+
+def reply(d: sqlite3.Connection, at: At, request: dict) -> dict:
+    """The session's answer under a step. It ends the pause that his "it's wrong" began. Its rev changes,
+    so that he does nothing on the step before he has seen it."""
+    row, text = own_item(d, at, request), needed(request, "text")
+    if not row["parent"]:
+        raise Refused("only a step of a guide takes a reply: answer this in the chat")
+    if row["state"] == "closed":
+        raise Refused(f"T{row['id']} is closed")
+    d.execute("update item set rev=rev+1 where id=?", (row["id"],))
+    add_event(d, row, at.scope, "reply", text)
+    step_changed(d, row["parent"])
     acted_on(d, row)
     return {"id": row["id"], "rev": row["rev"] + 1}
 
@@ -771,7 +1069,7 @@ def turn(d: sqlite3.Connection, at: At, session: str, request: dict) -> dict:
     if not take(d, at.scope, session):
         return {"reader": False}
     skip = request.get("skip", [])
-    pending = bundle(waits_for(d, at.scope, skip))
+    pending = bundle(d, waits_for(d, at.scope, skip))
     items = open_items(d, at, own=True) if request.get("list") else None
     if items:
         told = {*skip, *(pending["seqs"] if pending else ())}
@@ -822,9 +1120,9 @@ def op(d: sqlite3.Connection, at: At, session: str, request) -> dict:
             return {"items": [*open_items(d, at, own=False), *taken_off(d, at, own=False)]}
         if action == "show":
             return show(d, at, request)
-        if action in ("add", "edit", "withdraw"):
+        if action in ("add", "edit", "withdraw", "reply"):
             reads(d, at, session)
-            return {"add": add, "edit": edit, "withdraw": withdraw}[action](d, at, request)
+            return {"add": add, "edit": edit, "withdraw": withdraw, "reply": reply}[action](d, at, request)
     raise Refused(f"action must be one of {', '.join(CLAUDES)}")
 
 
@@ -832,37 +1130,108 @@ def op(d: sqlite3.Connection, at: At, session: str, request) -> dict:
 def hayden(d: sqlite3.Connection, scope_key: str, act: dict) -> dict:
     """Something he did to an item of the repo scope_key: {do, id, rev, text}. rev is the one he was
     shown, so he never acts on words he hasn't seen."""
-    do = act["do"]
+    do, text = act["do"], act.get("text")
     with transaction(d):
         row = item_row(d, scope_key, act["id"])
         if act["rev"] != row["rev"]:
             raise Refused("changed since it was drawn")
-        if do not in SAID:
-            raise Refused("no such act")
-        if row["state"] == "closed" and do != "untick":
-            raise Refused("closed")
-        if do == "tick" and row["state"] != "open":
-            raise Refused("already ticked or answered")  # a tick would wipe his answer
-        if do == "untick" and row["state"] == "open":
-            raise Refused("nothing to take back")
-        state = {"tick": "ticked", "untick": "open", "answer": "answered",
+        if do == "answer" and row["parent"]:
+            do = "value"
+        if do == "value":
+            text = (text or "").strip()  # a copied one often ends in a new line
+        check_act(d, row, do, text)
+        state = {"tick": "ticked", "untick": "open", "answer": "answered", "value": "answered",
                  "remove": "closed"}.get(do, row["state"])
-        answer = {"answer": act.get("text"), "tick": None, "untick": None}.get(do, row["answer"])
+        answer = {"answer": text, "value": text, "tick": None, "untick": None}.get(do, row["answer"])
         reason = NOT_FOR_THE_TRAY if do == "remove" else None
         d.execute("update item set state=?, answer=?, reason=?, rev=rev+1, opened=words where id=?",
                   (state, answer, reason, row["id"]))
-        if do in ("answer", "note"):
-            d.execute("delete from draft where item=?", (row["id"],))
-        add_event(d, row, "Hayden", do, act.get("text"))
+        d.execute("update item set opened=words where id=?", (row["parent"],))
+        if text is not None:  # he has sent what he was typing
+            drop_draft(d, row["id"])
+        elif do == "untick" and row["answer"]:  # his to change, as words he hasn't sent
+            d.execute("insert or ignore into draft values(?,?)", (row["id"], row["answer"]))
+        if row["kind"] == "guide" and do == "remove":
+            close_steps(d, row["id"], GUIDE)
+        elif row["kind"] == "guide" and do == "untick":
+            open_steps(d, row["id"], GUIDE)
+        add_event(d, row, "Hayden", do, text)
     return {"ok": 1}
 
 
-def keep_draft(d: sqlite3.Connection, item: int, text: str) -> None:
-    """What he has typed on an item so far. It is his alone: no session is told."""
-    if text:
-        d.execute("insert or replace into draft values(?,?)", (item, text))
-    else:
-        d.execute("delete from draft where item=?", (item,))
+def check_act(d: sqlite3.Connection, row: sqlite3.Row, do: str, text: str | None) -> None:
+    """Refuses what he can't do on an item as it is now, whatever an older screen offers him."""
+    if do not in SAID:
+        raise Refused("no such act")
+    if row["state"] == "closed" and do != "untick":
+        raise Refused("closed")
+    if row["parent"] and is_closed(d, row["parent"]):
+        raise Refused(f"it closed with its guide: take that back on T{row['parent']}")
+    if do == "tick" and row["state"] != "open":
+        raise Refused("already ticked or answered")  # a tick would wipe his answer
+    if do == "untick" and row["state"] == "open" or do == "fine" and not facts_of(d, row["id"])["wrong"]:
+        raise Refused("nothing to take back")
+    if row["kind"] == "guide" and do in ON_STEPS:
+        raise Refused("that goes on one of its steps")
+    if do == "value":
+        if not text:
+            raise Refused("there is no value yet")
+        check_secret(text)
+    if row["parent"]:
+        if do == "remove":
+            raise Refused("a step goes with its guide. Ask on it if it doesn't belong there")
+        if do == "tick" and "ask" in json.loads(row["body"]):
+            raise Refused("it asks for a value")
+        if do in GIVES:
+            check_unpaused(steps_of(d, row["parent"]), row["id"])
+
+
+def check_unpaused(steps: list[dict], item: int) -> None:
+    step = next(step for step in steps if step["id"] == item)
+    if step["wrong"]:
+        raise Refused("it is being checked. Don't do it yet")
+    if held := traysteps.held_by(step, steps):
+        raise Refused(f"it waits on step {traysteps.number(held, steps)}")
+
+
+def check_secret(value: str) -> None:
+    if traysteps.SECRET.search(value):
+        raise Refused("that looks like a key or a token, and those never go on the Tray. It wasn't kept")
+
+
+def tick_part(d: sqlite3.Connection, scope_key: str, item: int, rev: int, text: str, is_on: bool) -> None:
+    """He ticks one part of a step, or takes that back. No session is told: it reads them with the step."""
+    with transaction(d):
+        row = item_row(d, scope_key, item)
+        if rev != row["rev"]:
+            raise Refused("changed since it was drawn")
+        if row["state"] != "open" or text not in json.loads(row["body"]).get("parts", []):
+            raise Refused("that part isn't there to tick")
+        if is_on:
+            check_unpaused(steps_of(d, row["parent"]), item)
+            d.execute("insert or ignore into part values(?,?)", (item, text))
+        else:
+            d.execute("delete from part where item=? and text=?", (item, text))
+        d.execute("update item set opened=words where id in (?,?)", (item, row["parent"]))
+
+
+def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "") -> None:
+    """What he has typed on an item so far, and the act it is for where that isn't the item's own, such as
+    a question about a step. It is his alone: no session is told."""
+    with transaction(d):
+        drop_draft(d, item)
+        row = d.execute("select body from item where id=?", (item,)).fetchone()
+        if text and not act and row and "ask" in json.loads(row["body"]) and traysteps.SECRET.search(text):
+            return  # it will be refused as he sends it, and mustn't lie here until then
+        if text:
+            d.execute("insert into draft values(?,?)", (item, text))
+        if text and act:
+            d.execute("insert into purpose values(?,?)", (item, act))
+
+
+def drop_draft(d: sqlite3.Connection, item: int) -> None:
+    d.execute("delete from draft where item=?", (item,))
+    d.execute("delete from purpose where item=?", (item,))
 
 
 def opened(d: sqlite3.Connection, key: str, item: int, rev: int) -> None:
@@ -872,13 +1241,30 @@ def opened(d: sqlite3.Connection, key: str, item: int, rev: int) -> None:
 
 
 def shown_items(d: sqlite3.Connection, where: str, *args) -> list[dict]:
-    rows = d.execute("select id, item.scope, kind, title, body, state, answer, author, rev, reason, "
-                     "opened<words as new, need as waits, coalesce(text,'') as draft, "
+    rows = d.execute("select id, item.scope, parent, kind, title, body, state, answer, author, rev, reason, "
+                     "opened<words as new, need as waits, coalesce(text,'') as draft, coalesce(act,'') as purpose, "
                      "(select max(seq) from event where event.item=id) as seq from item "
                      "join follow on follow.item=id and follow.scope=item.scope "
-                     f"left join draft on draft.item=id where {where}", args)
+                     "left join draft on draft.item=id left join purpose on purpose.item=id "
+                     f"where {where}", args)
     return [{**dict(row), "scope": row["scope"], "body": json.loads(row["body"]),
              "new": bool(row["new"]), "waits": bool(row["waits"])} for row in rows.fetchall()]
+
+
+STEP_FACTS = ("parts", "wrong", "asked", "again", "talk", "was", "seq")
+
+
+def with_steps(d: sqlite3.Connection, items: list[dict]) -> list[dict]:
+    """The same with each guide's steps in it, and with what the drawings read of a step."""
+    by_id = {item["id"]: item for item in items}
+    out = [item for item in items if item["parent"] not in by_id]
+    for guide in out:
+        if guide["kind"] == "guide":
+            guide["steps"] = [
+                {**by_id[step["id"]], **{key: step[key] for key in STEP_FACTS},
+                 "written": max(0.0, time.time() - step["at"])}
+                for step in steps_of(d, guide["id"]) if step["id"] in by_id]
+    return out
 
 
 def board(d: sqlite3.Connection, at: At) -> dict:
@@ -887,17 +1273,19 @@ def board(d: sqlite3.Connection, at: At) -> dict:
     too when he did something on it, since he may have done it there. Words he never sent stay."""
     d.execute("begin")
     try:
-        items = shown_items(d, "state<>'closed' and item.scope=? order by id", at.scope)
+        items = with_steps(d, shown_items(d, "state<>'closed' and item.scope=? order by id", at.scope))
         whose = "item.scope=?"
         if at.is_lead:
             whose = (f"({whose} or item.scope like '{at.key}/%' and (text is not null or exists("
                      "select 1 from event where event.item=id and actor='Hayden')))")
-        closed = shown_items(d, f"state='closed' and {whose} and (text is not null or (select max(t) "
-                             "from event where event.item=id)>?) order by text is null, seq desc limit ?", at.scope, time.time() - RECENT, CLOSED_SHOWN)
+        # A guide's steps don't count beside it, except one he typed on: his words must be found.
+        closed = shown_items(d, f"state='closed' and {whose} and (text is not null or reason<>? and (select max(t) "
+                             "from event where event.item=id)>?) order by text is null, seq desc limit ?",
+                             at.scope, WITH_ITS_GUIDE, time.time() - RECENT, CLOSED_SHOWN)
         lanes = {}
         if at.is_lead:
-            for item in shown_items(d, "state<>'closed' and item.scope like ? and item.scope<>? "
-                                    "order by item.scope, id", f"{at.key}/%", at.scope):
+            for item in with_steps(d, shown_items(d, "state<>'closed' and item.scope like ? and item.scope<>? "
+                                                  "order by item.scope, id", f"{at.key}/%", at.scope)):
                 lanes.setdefault(lane_name(item["scope"]), []).append(item)
         reader = d.execute("select * from reader where scope=?", (at.scope,)).fetchone()
     finally:
@@ -962,9 +1350,12 @@ def give_to_lead(d: sqlite3.Connection, key: str, lane_id: str) -> int:
     with transaction(d):
         moved = d.execute("select * from item where scope=? and state<>'closed'",
                           (lane,)).fetchall()
+        moved = [row for row in moved if not row["parent"]]  # a guide speaks for its steps
         for row in moved:
             answer = f", answered {row['answer']}" if row["answer"] else ""
-            add_event(d, row, lane, "handed over", row["state"] + answer)
+            steps = steps_of(d, row["id"])  # none, but on a guide
+            how_far = f", {traysteps.progress(steps)}" if steps else ""
+            add_event(d, row, lane, "handed over", row["state"] + answer + how_far)
         d.execute("update item set scope=? where scope=?", (lead, lane))
         d.execute("update follow set scope=?, told=min(told,done) where scope=?", (lead, lane))
         d.execute("delete from reader where scope=?", (lane,))
@@ -1154,7 +1545,7 @@ def connect_to_read(path: str) -> sqlite3.Connection:
                             timeout=BUSY)
         d.row_factory = sqlite3.Row
         try:
-            version(d)
+            found = version(d)
         except sqlite3.OperationalError:
             d.close()
             if mode == "immutable=1":
@@ -1163,6 +1554,13 @@ def connect_to_read(path: str) -> sqlite3.Connection:
         if mode == "immutable=1" and os.path.exists(wal := path + "-wal") and os.path.getsize(wal):
             print("tray: read without the store's -wal file, so the newest changes may be missing",
                   file=sys.stderr)
+        if 0 < found < SCHEMA:  # no session has opened it since dotclaude was updated
+            with contextlib.closing(d):
+                copy = sqlite3.connect(":memory:", isolation_level=None)
+                copy.row_factory = sqlite3.Row
+                d.backup(copy)
+            upgrade(copy)
+            return copy
         return d
 
 
