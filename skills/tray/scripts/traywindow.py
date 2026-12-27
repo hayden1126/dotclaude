@@ -3,7 +3,7 @@ tab, with the dimmed tab drawn behind it (trayback.py), so that a click beside i
 import trayguide
 from traydraw import DIM, PURPLE, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix
 from trayterm import Key, width
-from trayview import Box, View, needs_him
+from trayview import SMALL, Box, View, needs_him
 
 WIDEST = 164        # columns of the whole Tray, and
 WIDEST_GUIDE = 140  # of a guide
@@ -59,7 +59,7 @@ class WindowView(View):
             case ("shut",):
                 return self.shut("click")
             case ("window", guide):
-                self.guide, self.selected = guide, None
+                self.guide, self.selected, self.is_led = guide, None, True
                 return self.seen(self.item(guide))
             case ("small" | "width",):  # the pane's sizes
                 return []
@@ -107,7 +107,12 @@ class WindowView(View):
         return self.shown_guide() or super().selected_row()
 
     def letter(self, text: str) -> list[tuple]:
-        if text in ("m", "w") or text in ("h", "x") and self.shown_guide():
+        guide = self.shown_guide()
+        if text in ("m", "w") or guide and text in ("h", "x"):
+            self.talk()  # no keys here, so what follows is a word too
+            return []
+        # The pointer takes the selection from a part, and Space then mustn't be for the whole step.
+        if text == " " and guide and not self.selected and self.step_of(guide)["body"].get("parts"):
             return []
         return super().letter(text)
 
@@ -116,6 +121,9 @@ class WindowView(View):
         return self.drawn(board, lambda: self.layer(board, picture, columns, lines))
 
     def layer(self, board: dict, picture, columns: int, lines: int) -> list[str]:
+        if columns < SMALL:  # no room for a window, and a click anywhere closes it
+            self.hits, self.areas = [[(0, columns, ("shut",))] for _ in range(lines)], []
+            return [picture.cut(y, 0, columns) for y in range(lines)]
         if guide := self.shown_guide():
             return self.guide_window(guide, picture, columns, lines)
         if self.guide:
@@ -202,7 +210,7 @@ class WindowView(View):
             rows: list = []
             for box in half:
                 rows += [lambda row: row.put([], each)] if rows else []
-                self.find_stops(Box(key, box.body), len(rows) + bool(box.colour))
+                self.find_stops(Box(key, box.body), len(rows) + bool(box.colour), box.key)
                 rows += self.box_rows(box, len(box.body), 0, each)
             self.heights[key] = min(len(rows), room), len(rows)
             columns_of.append((key, rows))

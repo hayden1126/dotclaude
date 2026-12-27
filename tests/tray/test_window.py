@@ -15,9 +15,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_pane  # noqa: E402  (by module, or its tests would be collected here too)
 import trayback  # noqa: E402  (on sys.path through test_pane)
 import traylife  # noqa: E402
+import traypane  # noqa: E402
 import traystore  # noqa: E402
 import traywindow  # noqa: E402
-from trayterm import Key, Mouse, Text  # noqa: E402
+from trayterm import Key, Mouse, Text, width  # noqa: E402
 
 KEY = test_pane.KEY
 CONF = Path(__file__).resolve().parents[2] / "tmux/claude.conf"
@@ -222,12 +223,61 @@ class TheGuide(OnAStore):
         self.does(Key("ctrl-d"))
         self.assertIsNone(self.closed)
 
-    def test_words_meant_for_claude_tick_nothing(self):
-        for char in "did it paused?":
+    def type(self, text):
+        for char in text:
             self.clock.now += 0.05
             self.program.on(Text(char))
             self.look()
+
+    def test_words_typed_as_it_opens_tick_nothing(self):
+        self.type("did it paused?")
         self.assertEqual(self.states(), "." * 12)
+
+    def test_a_word_that_starts_with_no_key_of_the_window_does_nothing(self):
+        for word in ("what", "make a plan", "have", "xargs", "try a d"):
+            with self.subTest(word=word):
+                self.does("esc" if self.view.field else "up")
+                self.clock.now += 1
+                self.type(word)
+                self.assertIsNone(self.view.field)
+                self.assertEqual(self.states(), "." * 12)
+        self.does("up", "d")  # an arrow ends the talking
+        self.assertEqual(self.states(), "x" + "." * 11)
+
+    def test_space_is_for_a_part_and_never_for_the_step_that_has_them(self):
+        for lost in (Mouse("move", 75, 20), Key("page down")):
+            with self.subTest(lost=lost):
+                self.does("tab", lost)
+                self.view.selected = None
+                self.does(" ")
+                self.assertEqual(self.states(), "." * 12)
+
+    def test_a_guide_opens_at_its_top(self):
+        self.lines = 12
+        self.is_whole = True
+        self.start()
+        self.does("page down", "page down", "page down")
+        self.view.offsets["step"] = 9
+        self.view.act(("window", self.guide))
+        self.look()
+        self.assertIn("Open the account  ", self.text)
+        self.assertEqual(self.view.offsets["step"], 0)
+
+    def test_it_draws_at_any_size(self):
+        """With each step in turn, one of them paused and one done again."""
+        traystore.hayden(self.d, KEY, {"do": "tick", "id": self.steps[0], "rev": 1, "text": None})
+        self.op("edit", id=self.steps[0], rev=2, again="once more")
+        traystore.hayden(self.d, KEY, {"do": "problem", "id": self.steps[4], "rev": 1, "text": "x"})
+        pane = traywindow.View(traylife.Settings())
+        pane.opened.add(("open", self.guide))
+        for self.columns in (*range(1, 32), 44, 89, 90):
+            for self.lines in (1, 2, 3, 5, 8, 14, 60):
+                for step in (self.steps[0], *self.steps[3:6]):
+                    self.view.steps[self.guide] = pane.steps[self.guide] = step
+                    self.look()
+                    self.assertEqual({width(row) for row in self.rows}, {self.columns})
+                    rows = [plain(row) for row in pane.rows(self.program.board, self.columns, self.lines)]
+                    self.assertEqual({width(row) for row in rows}, {self.columns})
 
     def test_a_guide_that_closes_under_him_leaves_the_whole_tray(self):
         self.does("a", Text("why", True))
@@ -273,6 +323,19 @@ class TheWhole(OnAStore):
         self.does("ctrl-f")
         self.assertEqual(self.closed, "ctrl-f")
 
+    def test_tab_goes_from_box_to_box(self):
+        self.op("add", kind="note", title="Good to know")
+        self.look()
+        for self.columns in (150, 60):  # beside each other, and below
+            with self.subTest(columns=self.columns):
+                self.view.selected = None
+                self.does("tab")
+                first = self.view.selected
+                self.does("tab")
+                self.assertNotEqual(self.view.selected, first)
+                self.does("tab")
+                self.assertEqual(self.view.selected, first)
+
     def test_a_loose_item_and_a_step_are_ticked_there(self):
         self.does("down", "d")
         self.assertEqual(self.states()[0], "x")
@@ -284,6 +347,45 @@ EAR = """import os,sys,tty
 tty.setraw(0); log=open(sys.argv[1],'ab',0); os.write(1,b'CLAUDE '*9)
 while data := os.read(0,4096): log.write(data)
 """
+
+
+class Behind(unittest.TestCase):
+    """The picture of the tab."""
+
+    def test_a_tab_wider_than_his_terminal(self):
+        panes = [trayback.Pane(left, 0, 52, trayback.captured("x" * 52)) for left in (0, 40, 52, 53, 148)]
+        rows = trayback.Picture(52, 4, [], panes).rows
+        self.assertEqual({len(row) for row in rows}, {52})
+
+    def test_a_link_shows_as_its_text(self):
+        for end in ("\x1b\\", "\x07"):
+            row, = trayback.captured(f"a\x1b]8;;http://x{end}b\x1b]8;;{end}\x1b[1mc\x1b(Bd")
+            self.assertEqual("".join(c for c, _ in row), "abcd")
+
+
+class ItsLife(unittest.TestCase):
+    """What the two programs do around their loop, with no tmux."""
+
+    def program(self, kind=traylife.Program):
+        out = kind.__new__(kind)
+        out.view, out.screen, out.to_copy, out.window = mock.Mock(unsaved=lambda: {}), mock.Mock(), None, None
+        return out
+
+    def test_nothing_is_left_undone_when_it_closes(self):
+        program = self.program()
+        program.view.unsaved = lambda: {4: "why"}
+        program.do_draft, program.look = mock.Mock(), lambda: "closed"
+        program.to_copy = time.monotonic() + 0.05, "ls"
+        with mock.patch.object(traylife, "wake_on"):
+            self.assertEqual(program.run(), "closed")
+        program.do_draft.assert_called_once_with(4, "why")
+        program.screen.copy.assert_called_once_with("ls")
+
+    def test_no_key_is_for_the_tray_until_it_has_looked_at_a_window_that_ended(self):
+        pane = self.program(traypane.Pane)
+        pane.window = mock.Mock(poll=lambda: 0)
+        self.assertFalse(pane.on(Text(" ")))
+        pane.view.on.assert_not_called()
 
 
 class InTmux(test_pane.InTmux):
@@ -338,9 +440,10 @@ class InTmux(test_pane.InTmux):
         self.wait(lambda: text not in self.seen(), f"{text!r} is still there")
 
     def press(self, *keys):
-        """Keys at his terminal, each after a moment as a hand's are."""
+        """Keys at his terminal, each after a moment as a hand's are: longer than trayview.STILL also on a
+        busy machine, or a second `d` counts as the first one held down."""
         for key in keys:
-            time.sleep(0.45)
+            time.sleep(0.6)
             self.term("send-keys", "-t", "o", key)
 
     def click_at(self, x, y):
@@ -517,6 +620,33 @@ class TheWindow(InTmux):
         edge = lambda: next((len(row.rstrip()) for row in self.seen().splitlines() if " close " in row), 0)
         self.wait(lambda: edge() > 150 and "a record is there already" in self.seen(), "it didn't grow", 15)
 
+    def test_a_wider_terminal_on_a_different_session_changes_nothing(self):
+        self.tmux("new-session", "-d", "-s", "other", "sleep 600")
+        self.in_window()
+        self.term("new-session", "-d", "-s", "o2", "-x", "230", "-y", "60",
+                  f"env -u TMUX -u TMUX_PANE tmux -u -S {self.sock} attach -t other")
+        self.wait(lambda: "230" in self.tmux("list-clients", "-F", "#{client_width}").stdout, "no second terminal")
+        self.term("send-keys", "-t", "o2", "x")  # it is the last one used now
+        popup = lambda: [row.split()[0] for row in subprocess.run(
+            ["ps", "-eo", "pid,args"], capture_output=True, text=True).stdout.splitlines()
+            if " window " in row and self.at.text() in row and "display-popup" not in row]
+        was = popup()
+        self.assertTrue(was)
+        time.sleep(2)
+        self.assertEqual(popup(), was)
+
+    def test_with_two_trays_in_a_tab_it_opens_the_one_beside_him(self):
+        tray = self.with_tray()
+        self.tmux("resize-window", "-t", "t:", "-x", "188", "-y", "47")
+        for name in ("one", "two"):
+            pane = self.tmux("split-window", "-v", "-d", "-P", "-F", "#{pane_id}", "-t", self.claude, "sleep 600").stdout.strip()
+            self.listen(pane, name)
+            self.tmux("set-option", "-p", "-t", pane, "@tray_of", {"one": "%98", "two": "%99"}[name])
+        self.press("C-f")
+        self.sees(" close ")
+        self.assertEqual(self.active(), tray)
+        self.assertEqual(self.heard(), b"")
+
     def test_a_click_beside_it_closes_it(self):
         self.in_window()
         self.click_at(1, 30)
@@ -538,7 +668,9 @@ class TheWindow(InTmux):
         self.sees("Paste the ID")
         self.press("Down")
         self.sees("read -rs K")
-        self.press("c")
+        time.sleep(0.5)
+        self.term("send-keys", "-t", "o", "c", "C-f")  # and closes it at once
+        self.no_more(" close ")
         self.wait(lambda: self.clipboard() == "read -rs K", self.clipboard())
 
     def test_it_closes_with_its_tray_and_with_the_switch(self):

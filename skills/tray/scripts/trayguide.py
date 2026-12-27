@@ -94,8 +94,9 @@ def commands(view, step: dict, steps: list[dict], columns: int, indent: int) -> 
 
 def folded(text: str, columns: int) -> list[str]:
     """A command in rows. A long line breaks after a blank where there is one in the row's second half, with
-    nothing left out, so that a word is cut only when it has to be."""
-    out = []
+    nothing left out, so that a word is cut only when it has to be. In a pane that he dragged very small,
+    each row still takes a character, or this would never end."""
+    out, columns = [], max(1, columns)
     for line in text.splitlines() or [""]:
         line = clean(line)
         while width(line) > columns:

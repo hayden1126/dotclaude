@@ -342,10 +342,11 @@ class Pane(Program):
 
     # ---- what he does
     def on(self, event) -> bool:
-        """While the window is open, or on its way, no key and no click is for the Tray under it."""
+        """While the window is open, on its way or about to open again, no key and no click is for the Tray
+        under it."""
         if event == trayterm.Key("focus"):
             self.asked = float("-inf")  # its title shows from now on
-        elif self.window and self.window.poll() is None and event != trayterm.Key("blur"):
+        elif self.window and event != trayterm.Key("blur"):  # also one that ended, until look_at_window
             return False
         return super().on(event)
 

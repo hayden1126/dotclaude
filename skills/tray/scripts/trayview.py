@@ -35,11 +35,13 @@ class Box(NamedTuple):
 
 
 class Stop(NamedTuple):
-    """Rows first to last of a box, which the arrow keys go to in one step."""
-    box: str
+    """Rows first to last of what scrolls together, which the arrow keys go to in one step. box: what Tab
+    goes on from, which in the window is a part of that."""
+    scrolled: str
     target: tuple
     first: int
     last: int
+    box: str
 
 
 class Frame(NamedTuple):
@@ -610,16 +612,17 @@ class View:
                 out[n] += 1
         return out
 
-    def find_stops(self, box: Box, start: int = 0) -> None:
+    def find_stops(self, box: Box, start: int = 0, name: str = "") -> None:
         """Rows in a row with the same target are one stop, and rows with none belong to it too. start: how
-        many rows come before them in what scrolls."""
+        many rows come before them in what scrolls. name: the box's own, where a few scroll as one."""
         stops: list[list] = []
         for n, line in enumerate(box.body):
             if line.target and not (stops and stops[-1][0] == line.target):
                 stops.append([line.target, n, n])
             elif stops and line.segs:
                 stops[-1][2] = n
-        self.stops += [Stop(box.key, target, start + first, start + last) for target, first, last in stops]
+        self.stops += [Stop(box.key, target, start + first, start + last, name or box.key)
+                       for target, first, last in stops]
 
     def scroll(self) -> None:
         for key, (size, there) in self.heights.items():
@@ -627,17 +630,17 @@ class View:
         stop = self.stop_of(self.reveal)
         self.reveal = None
         if stop:
-            size, _ = self.heights[stop.box]
-            offset = self.offsets[stop.box]
+            size, _ = self.heights[stop.scrolled]
+            offset = self.offsets[stop.scrolled]
             last = min(stop.last, stop.first + size - 1)
-            self.offsets[stop.box] = min(stop.first, max(offset, last - size + 1))
+            self.offsets[stop.scrolled] = min(stop.first, max(offset, last - size + 1))
 
     def is_shown(self, target: tuple) -> bool:
         """Whether any row of it is on the screen."""
         if not (stop := self.stop_of(target)):
             return False
-        offset = self.offsets[stop.box]
-        return stop.first < offset + self.heights[stop.box][0] and stop.last >= offset
+        offset = self.offsets[stop.scrolled]
+        return stop.first < offset + self.heights[stop.scrolled][0] and stop.last >= offset
 
     def stop_of(self, target: tuple | None) -> Stop | None:
         return next((s for s in self.stops if s.target == target), None) if target else None
@@ -1099,10 +1102,10 @@ class View:
             if self.stops:
                 self.selected = self.reveal = self.stops[0 if way > 0 else -1].target
             return
-        size, _ = self.heights[stop.box]
-        offset = self.offsets[stop.box]
+        size, _ = self.heights[stop.scrolled]
+        offset = self.offsets[stop.scrolled]
         if stop.last >= offset + size if way > 0 else stop.first < offset:
-            self.offsets[stop.box] = offset + way * max(1, size - 1)
+            self.offsets[stop.scrolled] = offset + way * max(1, size - 1)
             return
         n = self.stops.index(stop) + way
         if 0 <= n < len(self.stops):

@@ -35,6 +35,15 @@ def picture_of(me: str, client: str, columns: int, lines: int) -> trayback.Pictu
     return trayback.Picture(columns, lines, bar, out, place != "bottom")
 
 
+def size_of(client: str) -> tuple[int, int]:
+    """His terminal's. Not by display-message -c, which gives the size of the client that was used last,
+    also on a different session. Raises TmuxFailed, or ValueError when it is gone."""
+    sizes = dict(row.split(" ", 1)[::-1] for row in tmux(
+        "list-clients", "-F", "#{client_width}x#{client_height} #{client_name}").splitlines())
+    wide, high = sizes.get(client, "").split("x")
+    return int(wide), int(high)
+
+
 class Window(Program):
     def __init__(self, d, at: traystore.At, me: str, claude: str, client: str, screen: trayterm.Screen,
         layers: Layers,
@@ -64,9 +73,8 @@ class Window(Program):
         self.look_at_files(time.monotonic())
         columns, lines = self.screen.size()
         with contextlib.suppress(TmuxFailed, ValueError):
-            there = tuple(map(int, tmux("display-message", "-p", "-c", self.client,
-                                        "#{client_width} #{client_height}").split()))
-            if there[0] > columns or there[1] > lines:
+            wide, high = size_of(self.client)
+            if wide > columns or high > lines:
                 self.open_again()
                 return "the terminal has grown"
         if time.monotonic() - self.pictured >= BEHIND:

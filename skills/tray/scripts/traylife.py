@@ -277,7 +277,18 @@ class Program:
 
     # ---- the loop
     def run(self) -> str:
-        """Until there is a reason to close, which it returns."""
+        """Until there is a reason to close, which it returns, with nothing of his left undone: words that
+        the store couldn't take before, and a copy whose turn hasn't come (trayterm.COPY_GAP)."""
+        why = self.until_closed()
+        for item, text in self.view.unsaved().items():
+            self.do_draft(item, text)
+        if self.to_copy:
+            time.sleep(max(0.0, self.to_copy[0] - time.monotonic()))
+            with contextlib.suppress(OSError):  # the terminal is gone
+                self.screen.copy(self.to_copy[1])
+        return why
+
+    def until_closed(self) -> str:
         woken = wake_on(signal.SIGTERM, signal.SIGHUP, signal.SIGWINCH)
         while True:
             if why := self.look():

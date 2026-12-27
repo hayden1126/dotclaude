@@ -13,7 +13,9 @@ from trayterm import cell, safe
 
 DARK = 0.5   # how much of the picture's light is gone
 BORDER = "#3A3C40"
-SGR = re.compile(r"\x1b\[([0-9;:]*)m|\x1b[^m]*?(?:[@-~]|\x07|\x1b\\)|(.)", re.DOTALL)
+# A style, or any other sequence, such as the ones around a link, or a character.
+CODES = re.compile(r"(\x1b\[[0-9;:]*m)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]|(.)",
+                   re.DOTALL)
 STYLE = re.compile(r"#\[([^\]]*)\]|(##)|(.)", re.DOTALL)
 BASIC = ("#000000", "#CD3131", "#0DBC79", "#E5E510", "#2472C8", "#BC3FBC", "#11A8CD", "#E5E5E5",
          "#666666", "#F14C4C", "#23D18B", "#F5F543", "#3B8EEA", "#D670D6", "#29B8DB", "#FFFFFF")
@@ -84,11 +86,11 @@ def captured(text: str) -> list[list[Cell]]:
     out, pen = [], Pen()
     for line in text.split("\n"):
         row: list[Cell] = []
-        for codes, c in SGR.findall(line):
+        for style, c in CODES.findall(line):
             if c:
                 put(row, c, pen)
-            elif codes or line:
-                pen = styled(pen, codes)
+            elif style:
+                pen = styled(pen, style[2:-1])
         out.append(row)
     return out
 
@@ -133,9 +135,9 @@ class Picture:
         middle = [[blank] * columns for _ in range(max(0, lines - len(bar)))]
         for pane in panes:
             for y, row in enumerate(pane.rows[:max(0, len(middle) - pane.top)], pane.top):
-                for x, (c, pen) in enumerate(row[:min(pane.columns, columns - pane.left)], pane.left):
+                for x, (c, pen) in enumerate(row[:max(0, min(pane.columns, columns - pane.left))], pane.left):
                     middle[y][x] = c, dimmed(pen)
-            if pane.left:  # the line between two panes
+            if 0 < pane.left <= columns:  # the line between two panes
                 for row in middle[pane.top:pane.top + len(pane.rows)]:
                     row[pane.left - 1] = "│", dimmed(Pen(BORDER))
         self.rows = [*bar, *middle] if is_bar_on_top else [*middle, *bar]
