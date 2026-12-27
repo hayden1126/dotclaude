@@ -259,6 +259,10 @@ class Story:
         self.text = re.sub(r"\x1b\[[0-9;:]*m", "", "\n".join(rows))
         if not board:  # it opened while the store was locked
             return self.rule(self.is_down and self.view.trouble, "nothing to see")
+        items = {i["id"]: i["state"] for i in self.view.all_items(board)}
+        if not self.is_down:  # what a session opened again is his to take back no more, also once it is closed
+            state = dict(self.d.execute("select id, state from item"))
+            self.mine = [n for n in self.mine if not items.get(n) == state[n] == "open"]
         shown = {i["id"]: self.view.step_of(i)["id"] for i in board["items"] if i["kind"] == "guide" and i["steps"]}
         self.shown = {guide: (step, self.now if not is_his and guide in self.shown and self.shown[guide][0] != step
                               else self.shown.get(guide, (0, 0))[1]) for guide, step in shown.items()}
@@ -334,7 +338,7 @@ class Story:
         did = self.program.on(event)
         is_due = event == Text("u") and self.is_quiet and since > traywindow.QUIET + .1 and self.is_window and not (is_talking or was or lit or field or view.guide) \
             and mine and not getattr(view, "is_hidden", False)
-        self.rule(not is_due or did or view.message != said or self.is_down, "u is dead", mine)  # or says why not
+        self.rule(not is_due or did or view.message != said and not is_last or self.is_down, "u is dead", mine)  # or says why not
         self.rule(not listed or did or view.field is not None or view.message != said or self.is_down, "a listed letter is dead", event, was, view.hover)
         if isinstance(event, Text) and field is None and not was:
             for number in {item for _, item, _ in self.acts} | ({view.field} if view.field is not None else set()):
