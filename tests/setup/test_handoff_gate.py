@@ -1149,6 +1149,8 @@ class ChildEnv(unittest.TestCase):
             p = G.run([sys.executable, "-I", "-c",
                        "import json, os; print(json.dumps(sorted(os.environ)))"], "/", env)
         keys = set(json.loads(p.stdout))
+        if sys.platform == "darwin":
+            keys.discard("__CF_USER_TEXT_ENCODING")   # macOS adds it to every process
         self.assertFalse(keys & set(leak), keys)
         self.assertLessEqual(keys, {"HOME", "PATH", "LC_ALL", "XDG_STATE_HOME",
                                     "CLAUDE_CONFIG_DIR", "LC_CTYPE"})

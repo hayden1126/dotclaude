@@ -3245,7 +3245,8 @@ class L3r(BashBase):
 
         with mock.patch.dict(os.environ, self.env, clear=True), \
                 mock.patch.object(PC, "START", time.monotonic()), \
-                mock.patch.object(owner, name, spends):
+                mock.patch.object(PC, "BUDGET", 30), \
+                mock.patch.object(owner, name, spends):   # the cut comes at name, on any machine
             out = PC.pre_tool_use(self.event(command, "PreToolUse", sid, session_id=sid))
         PC.CRUMB.clear()
         self.assertTrue(calls)

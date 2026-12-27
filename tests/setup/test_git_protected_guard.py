@@ -721,7 +721,8 @@ class LargeRepo(Base):
     def test_on_macos_a_vscode_dir_at_any_depth_is_listed(self):
         self.commit("vs", **{"sub__.vscode__x": "1\n"})
         self.write("sub/.vscode/x", "edited\n")
-        self.allowed("git stash")
+        with mock.patch.object(G.sys, "platform", "linux"):
+            self.allowed("git stash")
         with mock.patch.object(G.sys, "platform", "darwin"):
             self.refused("git stash", "sub/.vscode/x")
 

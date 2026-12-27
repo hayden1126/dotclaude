@@ -1153,7 +1153,8 @@ class Table(unittest.TestCase):
         stopped, which asks."""
         child = """if True:
             import importlib.util, json, resource, signal, sys
-            resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+            if sys.platform != "darwin":   # macOS has no such limit, for the shim either
+                resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
             spec = importlib.util.spec_from_file_location("p", sys.argv[1])
             P = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(P)
@@ -1279,6 +1280,10 @@ class Table(unittest.TestCase):
             P.outside_write("mcp__x__make", {}, None)
 
 
+SH_IS_BASH = bool(subprocess.run(["sh", "-c", "echo $BASH_VERSION"], capture_output=True,
+                                 text=True).stdout.strip())
+
+
 class Settings(unittest.TestCase):
     """settings.json's own lines, run as Claude Code runs them, in a HOME with or without the
     shim."""
@@ -1355,12 +1360,19 @@ class Settings(unittest.TestCase):
         with open(os.path.join(mute, "python3"), "w") as f:
             f.write("#!/bin/sh\n")
         os.chmod(f.name, 0o755)
-        for env in ({"BASH_ENV": quiet}, {"BASH_ENV": loud}, {"SHELLOPTS": "noexec"},
+        for env in ({"BASH_ENV": quiet}, {"BASH_ENV": loud},
                     {"PATH": mute + os.pathsep + os.environ["PATH"]}):
             with self.subTest(env=env), mock.patch.dict(os.environ, env):
                 self.assertTrue(self.asked("gh api -X PUT x"))
                 if "PATH" not in env:
                     self.assertFalse(self.asked("ls"))
+
+    @unittest.skipIf(SH_IS_BASH, "needs an sh that ignores SHELLOPTS (dash)")
+    def test_a_noexec_in_shellopts_can_t_silence_the_gate(self):
+        self.install()
+        with mock.patch.dict(os.environ, {"SHELLOPTS": "noexec"}):
+            self.assertTrue(self.asked("gh api -X PUT x"))
+            self.assertFalse(self.asked("ls"))
 
     def test_a_program_s_name_is_read_however_it_is_spelled(self):
         self.install()

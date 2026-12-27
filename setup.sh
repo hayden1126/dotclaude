@@ -273,7 +273,8 @@ copy_managed() {
 # kept; a live value the baseline overrides is named on stderr. Installed from a checkout other
 # than ~/dotclaude (a lane), that checkout's copies of the write-protected paths join denyWrite
 # and the Edit deny rules, so no session edits code that is live.
-# Without an overlay, such a key or another checkout, the baseline is copied byte for byte.
+# Without an overlay, such a key or another checkout, the baseline is copied byte for byte (on a
+# Mac, with two deny rules made ask rules).
 # Before the copy replaces it: did the installed settings let the sandbox write the package
 # caches, uv's Pythons or Playwright's browsers (an older dotclaude)? Then a marker in the state
 # dir has section 6 point to the rebuild step on every run until Hayden removes it: the copy

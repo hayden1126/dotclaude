@@ -53,7 +53,8 @@ upload() {
   fail "${why:-ssh ended with status $rc}"
 }
 
-tmp=$(mktemp -d) || fail "Can't make a temporary folder."
+# A template: without one, macOS's mktemp ignores TMPDIR
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/pc-paste.XXXXXX") || fail "Can't make a temporary folder."
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT PIPE TERM    # iTerm2 sends TERM, or closes the pipe on a second press
 
