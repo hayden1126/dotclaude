@@ -8,6 +8,7 @@ import glob
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -308,10 +309,14 @@ class DoneTurns(test_cli.Fakes):
 
     def setUp(self):
         super().setUp()
-        self.commit("chart.txt", "axis\n", cwd=self.path)
+        # The record's last write: ten minutes ago, so a turn or a write after it (self.w + 60)
+        # is still in the past.
+        self.w = float(int(time.time()) - 600)  # wall clock
+        with mock.patch.dict(self.env, GIT_COMMITTER_DATE=f"{int(self.w) - 60} +0000"):
+            self.commit("chart.txt", "axis\n", cwd=self.path)
         self.git("push", "-q", "origin", "chart-fix:main", cwd=self.path)
         self.hand_off()
-        self.w = os.path.getmtime(self.record("chart-fix"))  # the record's last write
+        os.utime(self.record("chart-fix"), (self.w, self.w))
         self.tpath = os.path.join(self.home, ".claude", "projects", "-proj", f"{SID}.jsonl")
 
     def transcript_of(self, *recs, path=None):
@@ -403,6 +408,17 @@ class DoneTurns(test_cli.Fakes):
         later = self.w + 120  # the lane writes its record again: newer than every turn
         os.utime(self.record("chart-fix"), (later, later))
         self.assertClosed(self.lane("done", "chart-fix"))
+
+    def test_a_record_dated_ahead_of_the_clock_refuses_until_abandon(self):
+        # Its date would make every turn until then read as older.
+        (claude,) = self.claude()
+        self.transcript_of(typed(self.w + 60))
+        ahead = time.time() + 3600  # wall clock
+        os.utime(self.record("chart-fix"), (ahead, ahead))
+        p = self.run_lane("done", "chart-fix")
+        self.assertIn("dated in the future", p.stderr)
+        self.assertRefusedUntouched(p, claude)
+        self.assertIn("closed", self.lane("done", "chart-fix", "--abandon"))
 
     def test_a_job_whose_host_exited_is_weighed_by_the_transcript_it_forked(self):
         # `/background` ends the host; the job's own transcript appears only at its first turn,

@@ -152,8 +152,11 @@ class LaneRule(Gate):
 
     def test_a_commit_newer_than_the_record_lights_handoff_and_refuses(self):
         self.finish()
-        time.sleep(2.1)  # handoff? wants the commit over a second past the record
-        self.commit("more.py", "y = 2\n", cwd=self.path)
+        # handoff? wants the commit over a second past the record: dated, not slept for, since the
+        # wall clock can step back meanwhile.
+        at = int(os.path.getmtime(self.record("chart"))) + 5
+        with mock.patch.dict(self.env, GIT_COMMITTER_DATE=f"{at} +0000"):
+            self.commit("more.py", "y = 2\n", cwd=self.path)
         self.pr(self.branch, self.git("rev-parse", "HEAD", cwd=self.path).strip())
         (row,) = [r for r in G.lane_rows(self.main) if r["id"] == "chart"]
         self.assertEqual(row["handoff_why"], "a commit is newer than the record: write it again")
@@ -174,6 +177,24 @@ class LaneRule(Gate):
             with self.subTest(cwd=cwd):
                 self.assertRefused("gh pr merge 7", cwd, "Lane chart's board shows handoff? "
                                    "record last written before a merge")
+
+    def test_a_lane_that_lost_its_record_refuses_until_it_is_back(self):
+        # Left out of the board without a word, its merge would take the plain rule, which none
+        # gates.
+        self.finish()
+        rec = os.path.join(self.common, "lanes", "chart", "lane.json")
+        saved = self.read(rec)
+        for lose in (os.unlink, lambda p: os.chmod(p, 0)):
+            if lose is not os.unlink and os.geteuid() == 0:
+                continue  # root reads any mode
+            lose(rec)
+            for cwd in (self.path, self.main):
+                with self.subTest(cwd=cwd):
+                    self.assertRefused("gh pr merge 7", cwd, "lanes/chart", "lane.json")
+            if os.path.exists(rec):
+                os.chmod(rec, 0o644)
+            self.write(rec, saved)
+        self.assertIsNone(self.judge("gh pr merge 7", self.main))
 
     def test_a_failing_board_fails_closed(self):
         self.finish()

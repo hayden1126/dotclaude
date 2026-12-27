@@ -334,6 +334,8 @@ def lane_hits(text: str, cwd: str) -> list[tuple[str, str]]:
     if repo is None or not repo.has_lanes:
         return []
     lanes = repo.lanes()
+    if repo.rejected:  # what such a lane changes can't be told, and an ask never waits on it
+        log("lane records left out: " + "; ".join(f"{i}: {why}" for i, why in repo.rejected))
     try:
         _, me = repo.identity(lanes)
     except lanelib.Untrusted:

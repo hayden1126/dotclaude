@@ -268,6 +268,184 @@ def git(args: list[str],
                           check=check, timeout=timeout)
 
 
+# info/exclude's lines that the tools write: lane's own (add_exclude) and Claude Code's, for its
+# runtime files. Matched whole, so a line of any other text is someone's own. limit: a line a later
+# Claude Code adds reads as someone's until it is listed here, and refuses only a lane that has
+# such a file.
+RECORD_EXCLUDE = "/.lane/"
+TOOL_EXCLUDES = frozenset({RECORD_EXCLUDE, "**/.claude/first-run"} | {f"**/.claude/{name}" for name in (
+    "scheduled_tasks.lock", "scheduled_tasks.json", "routines/.state/", "worktrees/",
+    "checkpoints/", "mailbox/", "agent-registry.json", "agent-memory-local",
+    "assistant-daemon-state.json")})
+
+
+# The global git ignore's lines for the sandbox's stubs (git/install-ignore.py puts them there).
+# They hide the stub, and a real file of that name with it.
+STUB_IGNORES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "..", "git",
+                            "sandbox-stubs.ignore")
+
+
+def sandbox_stub(path: str) -> bool:
+    """A character device: the Bash sandbox's /dev/null mount over a protected path the repo
+    lacks (.claude/hooks, .bashrc). Never work, and gone outside the sandbox."""
+    try:
+        return stat.S_ISCHR(os.stat(path).st_mode)
+    except OSError:
+        return False
+
+
+def same_file(path: str, twin: str, rel: str) -> bool:
+    """Whether the checkout at twin holds the file rel as the one at path does: a regular file by
+    its content, a link by its target (`lane new` makes a relative one absolute, copy_one).
+    Runs sandbox-off over files a lane writes, so both sides go by dir fd: a link on the way (a
+    dir of twin's that leads back into path, whose files go with it) or a FIFO is no twin, and
+    nor is a file that is path's own."""
+    parent, name = os.path.split(rel)
+    with contextlib.ExitStack() as opened:
+        def kept(fd: int) -> int:
+            opened.callback(os.close, fd)
+            return fd
+        try:
+            dirs = [kept(open_dir(root, parent)) for root in (path, twin)]
+            mine, other = (os.stat(name, dir_fd=d, follow_symlinks=False) for d in dirs)
+            if os.path.samestat(mine, other):
+                return False
+            if stat.S_ISLNK(mine.st_mode) and stat.S_ISLNK(other.st_mode):
+                here, there = (os.readlink(name, dir_fd=d) for d in dirs)
+                return here in (there, os.path.normpath(os.path.join(twin, parent, there)))
+            if mine.st_size != other.st_size:
+                return False
+            fds = [kept(os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                dir_fd=d)) for d in dirs]
+            if not all(stat.S_ISREG(os.fstat(fd).st_mode) for fd in fds):
+                return False
+            a, b = (open(fd, "rb", closefd=False) for fd in fds)
+            while (chunk := a.read(1 << 20)) == b.read(1 << 20):
+                if not chunk:
+                    return True
+        except OSError:
+            pass
+        return False
+
+
+def held_work(path: str, twin: str | None, rel: str, known) -> str | None:
+    """The first file at or under rel in the checkout at path that may hold work: no sandbox
+    stub, not the same in twin, and not one known() says yes to. A dir that can't be read counts
+    as one."""
+    def work(name: str) -> bool:
+        return not known(name) and not mount_stub(os.path.join(path, name)) and not (
+            twin and same_file(path, twin, name))
+
+    def unread(e: OSError):
+        raise e
+    top = os.path.join(path, rel.rstrip("/"))
+    if known(rel) or not os.path.lexists(top):
+        return None
+    if os.path.islink(top) or not os.path.isdir(top):
+        return rel if work(rel) else None
+    try:
+        for root, dirs, files in os.walk(top, onerror=unread):
+            for name in sorted(files + [d for d in dirs if os.path.islink(os.path.join(root, d))]):
+                if work(name := os.path.relpath(os.path.join(root, name), path)):
+                    return name
+    except OSError:
+        return rel
+    return None
+
+
+def hidden_files(path: str, twin: str | None = None, tools: frozenset[str] = TOOL_EXCLUDES,
+                 known=lambda name: False) -> list[tuple[str, str]]:
+    """(repo-relative path, what hides it) for each file in the checkout at path that a clean
+    `git status` says nothing about though it may hold work: one on disk whose index entry is
+    flagged assume-unchanged or skip-worktree (an edit to it never shows); one only the shared
+    info/exclude ignores, which every worktree reads, so a line one lane adds for itself hides
+    the others' files too; and a real file that the global ignore's lines for the sandbox's
+    stubs hide (STUB_IGNORES). A file a .gitignore or any other line of the global ignore covers
+    isn't listed: that calls it disposable. Nor is a stub, what a line in tools hides, or an
+    ignored file that is the same in twin, the checkout `lane` copied .worktreeinclude's files
+    from (copy_includes takes them whatever ignores them): that one stays. Nor a name, a file's
+    or its dir's, that known() says yes to.
+
+    `lane done` runs it sandbox-off in the lane: ls-files and check-ignore compare no content, so
+    no filter runs, nor a hook, fsmonitor or a submodule's status. OSError when git can't list
+    them, since no list is no proof. A .gitignore counts tracked or not: tools write one holding
+    `*` into their caches."""
+    def run(args: list[str], data: bytes = b"", ok: tuple[int, ...] = (0,)) -> list[str]:
+        # path names the checkout: never one the caller's environment names.
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+        env.update(LC_ALL="C", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+        try:
+            p = subprocess.run(["git", "-c", "core.fsmonitor=false", *args], cwd=path,
+                               input=data, capture_output=True, env=env, timeout=60)
+        except subprocess.TimeoutExpired:
+            raise OSError(errno.ETIMEDOUT, f"git {args[0]} took over 60 s in {path}") from None
+        if p.returncode not in ok:
+            why = (os.fsdecode(p.stderr).strip().splitlines() or [f"exit {p.returncode}"])[-1]
+            raise OSError(errno.EIO, f"git {args[0]} failed in {path}: {why}")
+        return [os.fsdecode(x) for x in p.stdout.split(b"\0")[:-1]]
+
+    out = []
+    for entry in run(["ls-files", "-v", "-z"]):  # lower case: assume-unchanged; S: skip-worktree
+        tag, name = entry[0], entry[2:]
+        flags = [f for f, on in (("assume-unchanged", tag.islower()),
+                                 ("skip-worktree", tag in "Ss")) if on]
+        if flags and os.path.lexists(os.path.join(path, name)) and not known(name):
+            out.append((name, "flagged: `git update-index "
+                              f"{' '.join(f'--no-{f}' for f in flags)}` shows its edits"))
+    # --directory names a dir that holds only ignored files, and lists what it holds unless a
+    # pattern matches the dir itself (node_modules).
+    ignored = run(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])
+    if ignored:
+        with open(STUB_IGNORES, encoding="utf-8") as f:
+            stubs = {line for line in f.read().splitlines() if line.startswith("/")}
+        # check-ignore reads a name as a pathspec and takes no --literal-pathspecs: `./` in
+        # front keeps a leading `:(top)` a name, and --no-index keeps `[a].md` from passing for
+        # a tracked `a.md`.
+        fields = run(["check-ignore", "--no-index", "-v", "-z", "--stdin"],
+                     b"".join(b"./" + os.fsencode(n) + b"\0" for n in ignored), ok=(0, 1))
+        for source, _, pattern, name in zip(*[iter(fields)] * 4):
+            name = name.removeprefix("./")
+            # The repo's own come relative; a global ignore named .gitignore comes absolute.
+            if os.path.basename(source) == ".gitignore" and not os.path.isabs(source):
+                continue
+            if source.endswith("/info/exclude"):
+                # .lane/ by its name too: a later, wider line (`.*`) is the one git reports. And
+                # NEXT_DIR, which such a line covers: next_gone judges it.
+                if pattern in tools or RECORD_EXCLUDE in tools and name.startswith(
+                        (".lane/", NEXT_DIR + "/")):
+                    continue
+                why = f"hidden by the line `{pattern}` in the shared info/exclude"
+            elif pattern in stubs:
+                why = (f"hidden by the line `{pattern}` in the global git ignore: add it with "
+                       "`git add -f`")
+            else:
+                continue
+            if work := held_work(path, twin, name, known):
+                out.append((name, why if work == name else f"{why}; it holds {work}"))
+    return sorted(out)
+
+
+def hidden_words(hidden: list[tuple[str, str]]) -> str:
+    """hidden_files' answer for a refusal: the first five, each with what hides it."""
+    more = f" and {len(hidden) - 5} more" if len(hidden) > 5 else ""
+    return printable("; ".join(f"{n} ({why})" for n, why in hidden[:5]) + more)
+
+
+def printable(words: str) -> str:
+    """words, with what isn't UTF-8 in a name replaced: print() raises on it otherwise."""
+    return os.fsencode(words).decode(errors="replace")
+
+
+CLOCK_SLACK = 10  # secs: WSL2's wall clock steps, and GitHub keeps another clock
+
+
+def dated_ahead(mtime: float) -> bool:
+    """Whether a status file's date is in the future: every turn, commit and merge until then
+    would read as older than it, and pass."""
+    return mtime > time.time() + CLOCK_SLACK
+
+
 # A plain /pass respawns the pane, which kills every background task with it. So it goes ahead
 # only after a Stop that listed no task but these: `dream` is memory upkeep, and an `artifact
 # watch` is the live watch the Artifact tool arms on each publish (hooks/stop_ring.py
@@ -486,21 +664,37 @@ class Repo:
         id. Records that fail, and every record of a path two records claim, are left out and
         listed in self.rejected as (id, why). shared=True keeps the latter: neither may name a
         session's lane or be acted in, but each still holds its claims, port and cap slot, or a
-        planted twin would void the real lane's claims."""
+        planted twin would void the real lane's claims. A folder with no lane.json, a record
+        that can't be opened and a lanes dir that can't be listed are left out the same way: the
+        lane may well be live."""
         out, self.rejected, self.twins = [], [], {}
         if os.path.islink(self.lanes_dir):
             self.rejected.append(("*", f"{self.lanes_dir} is a symlink"))
             return out
-        for path in sorted(glob.glob(os.path.join(self.lanes_dir, "*", "lane.json"))):
-            lane_id = os.path.basename(os.path.dirname(path))
-            if lane_id.startswith("_"):
-                continue
+        try:
+            with os.scandir(self.lanes_dir) as entries:
+                ids = sorted(e.name for e in entries if e.name[0] not in "._"
+                             and (e.is_symlink() or e.is_dir()))
+        except FileNotFoundError:  # no lane made yet
+            return out
+        except OSError as e:
+            self.rejected.append(("*", f"{self.lanes_dir} can't be listed ({e.strerror or e})"))
+            return out
+        for lane_id in ids:
             try:
                 out.append(read_record(self, lane_id))
             except Untrusted as e:
-                self.rejected.append((lane_id, str(e)))
-            except OSError:
-                continue
+                # A name no lane can have, holding no record, is no lane's folder.
+                if valid_id(lane_id) or os.path.lexists(self.lane_json(lane_id)):
+                    self.rejected.append((lane_id, str(e)))
+            except FileNotFoundError:
+                if os.path.lexists(self.lane_dir(lane_id)):  # else closed meanwhile
+                    self.rejected.append((lane_id, (
+                        f"lanes/{lane_id} has no lane.json: put it back, or move that folder out "
+                        f"of {self.lanes_dir} and run `lane adopt` on the lane's worktree")))
+            except OSError as e:
+                self.rejected.append((lane_id, f"lanes/{lane_id}/lane.json can't be read "
+                                               f"({e.strerror or e})"))
         seen = {}
         for lane in out:
             seen.setdefault(os.path.realpath(lane["path"]), []).append(lane["id"])
@@ -1638,12 +1832,32 @@ def write_lane_json(repo: Repo, lane_id: str, lane: dict) -> None:
     """lanes/<id>/lane.json, written by name under lanes/<id> opened from the main checkout with
     O_NOFOLLOW (common_fd): sandboxed Bash can swap lanes/<id> for a link between the read and
     the write, and a write by path would land a lane.json, whose path field the lane chose,
-    wherever it points (another repo's lanes dir, say)."""
-    fd = common_fd(repo, f"{LANES}/{lane_id}", create=True)
+    wherever it points (another repo's lanes dir, say). A new lane's folder is made under a `_`
+    name, which every reader skips, and renamed once it holds the record, so no failure leaves
+    one without."""
+    text = json.dumps(lane, indent=2) + "\n"
+    lanes = common_fd(repo, LANES, create=True)
     try:
-        write_at(fd, "lane.json", json.dumps(lane, indent=2) + "\n")
+        if os.path.lexists(repo.lane_dir(lane_id)):
+            fd = open_dir(lanes, lane_id)
+            try:
+                write_at(fd, "lane.json", text)
+            finally:
+                os.close(fd)
+            return
+        made = f"_new-{lane_id}-{os.getpid()}"
+        try:
+            fd = open_dir(lanes, made, create=True)
+            try:
+                write_at(fd, "lane.json", text)
+            finally:
+                os.close(fd)
+            os.rename(made, lane_id, src_dir_fd=lanes, dst_dir_fd=lanes)
+        except BaseException:
+            shutil.rmtree(made, dir_fd=lanes, ignore_errors=True)
+            raise
     finally:
-        os.close(fd)
+        os.close(lanes)
 
 
 def valid_id(lane_id: str) -> bool:
@@ -2742,11 +2956,11 @@ NEXT_DIR = ".lane-next"
 
 def next_branch(lane_path: str) -> str | None:
     """The branch `lane next`'s checkout in the lane at lane_path has checked out: '' when the
-    lane has none (no NEXT_DIR), None when NEXT_DIR is there but names no valid branch (a link
+    lane has none (next_gone), None when NEXT_DIR is there but names no valid branch (a link
     on the way, or a detached or unreadable HEAD). The lane writes it: read bounded, never
     through a link."""
     top = os.path.join(lane_path, NEXT_DIR)
-    if not os.path.lexists(top):
+    if next_gone(lane_path):
         return ""
     if os.path.islink(top) or os.path.islink(os.path.join(top, "git")):
         return None
@@ -2756,24 +2970,104 @@ def next_branch(lane_path: str) -> str | None:
     return name if name != ref and valid_branch(name) else None
 
 
-# A mark in NEXT_DIR: its removal began, after adopt's or drop's clean check passed, and was cut
-# short (a kill, a dir it couldn't delete in). `lane next drop` finishes it.
-NEXT_REMOVING = "removing"
+# Marks in NEXT_DIR. NEXT_REMOVING: its removal began, after adopt's or drop's clean check passed,
+# and was cut short (a kill, a dir it couldn't delete in); `lane next drop` finishes it.
+# NEXT_REMOVED: it ended, and what is left are files the Bash sandbox holds mounted, which nothing
+# in it can delete: this mark names each, NUL-terminated.
+NEXT_REMOVING, NEXT_REMOVED = "removing", "removed"
 
 
 def next_removing(lane_path: str) -> bool:
-    """Whether the lane's NEXT_DIR is a removal cut short: it holds the mark, or nothing at all
-    (the last step's leftover). Never through a link."""
+    """Whether the lane's NEXT_DIR is a removal cut short: it holds the mark. Never through a
+    link."""
     top = os.path.join(lane_path, NEXT_DIR)
-    if os.path.islink(top) or not os.path.isdir(top):
-        return False
+    mark = os.path.join(top, NEXT_REMOVING)
+    return not os.path.islink(top) and not os.path.islink(mark) and os.path.isfile(mark)
+
+
+def next_gone(lane_path: str) -> bool:
+    """Whether the lane has no second checkout (next_file)."""
+    return next_file(lane_path) is None
+
+
+def next_file(lane_path: str) -> str | None:
+    """A file that makes the lane's NEXT_DIR stand, by its path in the lane (its own .gitignore
+    only when there is no other), or None: no
+    NEXT_DIR, or one that holds no file but the sandbox's own. Once Claude Code has listed the checkout among a session's protected paths (a
+    settings change while the session's cwd is in it), each sandboxed command of that session
+    makes an empty NEXT_DIR again, or one of stubs, until the session ends. Files a finished
+    removal had to leave count as none while NEXT_REMOVED names them; a file written since
+    doesn't. What can't be read, or is a link, is not gone: it is named itself (Hayden's pick,
+    2026-12-26)."""
+    top = os.path.join(lane_path, NEXT_DIR)
     try:
-        names = os.listdir(top)
+        if not stat.S_ISDIR(os.lstat(top).st_mode):
+            return NEXT_DIR
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return NEXT_DIR
+    left, ignore = next_left(top), None
+
+    def unread(e: OSError):
+        raise e
+    try:
+        for root, dirs, files in os.walk(top, onerror=unread):
+            for name in files + [d for d in dirs if os.path.islink(os.path.join(root, d))]:
+                path = os.path.join(root, name)
+                if (rel := os.path.relpath(path, top)) in left or mount_stub(path):
+                    continue
+                if rel != ".gitignore":
+                    return os.path.relpath(path, lane_path)
+                ignore = os.path.relpath(path, lane_path)
+    except OSError as e:
+        return os.path.relpath(e.filename, lane_path) if e.filename else NEXT_DIR
+    return ignore
+
+
+def next_no_branch(lane_path: str) -> str:
+    """What to say, and do, of a NEXT_DIR that names no branch (next_branch is None): a tree
+    with a detached HEAD, a file written there after its removal, or a dir broken by hand. A file
+    goes to .lane/artifacts/, never the lane's top, where a `.git` would replace the lane's."""
+    top, git_dir = os.path.join(lane_path, NEXT_DIR), os.path.join(lane_path, NEXT_DIR, "git")
+    head = (read_head(os.path.join(git_dir, "HEAD"), 4096) or b"").decode(errors="replace").strip()
+    if SHA_RE.fullmatch(head) and not os.path.islink(top) and not os.path.islink(git_dir):
+        return (f"{NEXT_DIR} names no branch, since its tree's HEAD is detached: in "
+                f"{NEXT_DIR}/tree, finish or abort the rebase or bisect under way, or `git branch "
+                "<name>` what was committed there and `git switch` to the branch (if there is "
+                f"none, a `lane next start` was cut short: delete {NEXT_DIR})")
+    says = f"{NEXT_DIR} names no branch, and holds {next_file(lane_path) or 'no file now'}: "
+    if next_left(top):  # what NEXT_REMOVED names, and that mark, must stay
+        return printable(says + "move that one to .lane/artifacts/, or delete it, and nothing "
+                                "else there")
+    return printable(says + f"move what is work there to .lane/artifacts/, then delete {NEXT_DIR}")
+
+
+def next_left(top: str) -> set[str]:
+    """The files under NEXT_DIR, at top, that NEXT_REMOVED counts as none: those it names, itself
+    and the .gitignore that hides them. Empty without that mark."""
+    left = {os.fsdecode(n) for n in
+            (read_head(os.path.join(top, NEXT_REMOVED), 1 << 20) or b"").split(b"\0")[:-1]}
+    return left | {NEXT_REMOVED, ".gitignore"} if left else left
+
+
+def work_paths(lane_path: str, paths: list[str]) -> list[str]:
+    """paths, as `git status` names them in the lane, less NEXT_DIR's while next_gone: a stub the
+    sandbox leaves there shows as untracked."""
+    if not any(p.startswith(NEXT_DIR + "/") for p in paths) or not next_gone(lane_path):
+        return paths
+    return [p for p in paths if not p.startswith(NEXT_DIR + "/")]
+
+
+def mount_stub(path: str) -> bool:
+    """A stub the sandbox puts at a protected path: its /dev/null mount, or the empty read-only
+    file that mount point leaves on the disk."""
+    try:
+        st = os.lstat(path)
     except OSError:
         return False
-    mark = os.path.join(top, NEXT_REMOVING)
-    return not names or (NEXT_REMOVING in names and not os.path.islink(mark)
-                         and os.path.isfile(mark))
+    return stat.S_ISCHR(st.st_mode) or (stat.S_ISREG(st.st_mode) and st.st_size == 0
+                                        and not st.st_mode & 0o222)
 
 
 SESSION_MAX = 1 << 20  # bytes of a session file
