@@ -1,0 +1,78 @@
+"""The checker of what he presses (presses.py) holds for the Tray as it is, and notices one that is broken: each
+way below changes a line of the view's source in a copy, and some story must then break a rule. A breakage
+that no longer applies fails too."""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+import presses
+
+SCRIPTS = os.path.join(presses.REPO, "skills", "tray", "scripts")
+CLEAN = 60       # stories the Tray as it is passes
+SECONDS = "60"   # a breakage gets at most
+
+# name: (file, the text it replaces, what with)
+BREAKAGES = {
+    "any letter ticks a step": (
+        "trayview.py", "        if text not in STEP_LETTERS:\n            return []\n", ""),
+    "a guide with no steps ends the program": ("trayview.py", "(steps[-1] if steps else None)", "steps[-1]"),
+    "a letter counts for a step that has just come": (
+        "trayview.py", 'elif step and self.clock() - self.moved.get(step["parent"], float("-inf")) < STILL:', "elif False:"),
+    "a session's answer takes the field away": (
+        "trayview.py", '                    self.steps[item["parent"]] = number  # so', "                    pass  # so"),
+    "every letter of a word counts": (
+        "trayview.py", "elif is_word or len(text) > 1:", "elif len(text) > 1:"),
+    "a word that comes in one go counts": (
+        "trayview.py", "is_word = is_paste or bool(set(text) - LETTERS) or len(set(text)) > 1 and text[0] != \"a\"", "is_word = False"),
+    "the letters after a word count": (
+        "trayview.py", "        if self.is_talking:\n            pass\n        elif step", "        if step"),
+    "a key on a paused step asks for a tick": (
+        "trayview.py", '            self.said(step["id"], f"Not saved: {why}")  # and no word to the store, where the pause may have '
+        'ended\n            return []', '            return self.ask("tick", step["id"])'),
+    "Space ticks a step with its parts": (
+        "traywindow.py", 'if text == " " and step["body"].get("parts") and not', "if False and not"),
+    "a window with no room takes letters": (
+        "traywindow.py", "if self.is_hidden and isinstance(event, Text)", "if False and isinstance(event, Text)"),
+    "a click tells no lies about what moved": (
+        "trayview.py", "        kind, *rest = target\n        match kind:", "        kind, *rest = target\n        "
+        'kind = "tick" if kind == "undo" else kind\n        match kind:'),
+}
+
+
+def caught(name):
+    """What the checker says of a Tray that is broken in this way."""
+    file, old, new = BREAKAGES[name]
+    with tempfile.TemporaryDirectory() as top:
+        scripts = os.path.join(top, "skills", "tray", "scripts")
+        shutil.copytree(SCRIPTS, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+        os.makedirs(os.path.join(top, "tests", "tray"))
+        shutil.copy(presses.__file__, os.path.join(top, "tests", "tray"))
+        with open(os.path.join(scripts, file), encoding="utf-8") as f:
+            source = f.read()
+        if source.count(old) != 1:
+            return f"applies {source.count(old)} times, not once"
+        with open(os.path.join(scripts, file), "w", encoding="utf-8") as f:
+            f.write(source.replace(old, new))
+        run = subprocess.run([sys.executable, "-B", os.path.join(top, "tests", "tray", "presses.py"), SECONDS],
+                             capture_output=True, text=True)
+        return run.stderr.strip().splitlines()[-1] if run.returncode else run.stdout
+
+
+class Presses(unittest.TestCase):
+    def test_every_rule_holds(self):
+        for seed in range(CLEAN):
+            presses.run(seed)
+
+    def test_each_breakage_is_caught(self):
+        with ThreadPoolExecutor(min(3, os.cpu_count() or 1)) as pool:
+            for name, said in zip(BREAKAGES, pool.map(caught, BREAKAGES)):
+                with self.subTest(name):
+                    self.assertIn("Broken: ('seed ", said)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,254 @@
+"""Random stories of what he presses, clicks and types in the Tray or its big window, while a session and a
+different Tray change the items under him. After each event it checks, against its own idea of the keys:
+
+ 1. Nothing he does ends the program, at any size.
+ 2. A letter does only what that letter is for, a paste nothing, a word only what its first letter is for,
+    and a click or Enter only what the place says that he is on. Space ticks no step of the window's that
+    has parts.
+ 3. What a key acts on shows on the screen, and no session or other Tray put it there less than STILL ago.
+ 4. What he types goes to the field he sees, all of it. The field stays for as long as its item is open and
+    there is room for it, whatever a session does with the others.
+
+    python3 tests/tray/presses.py SECONDS [FIRST_SEED]
+"""
+import os
+import random
+import re
+import sys
+import time
+from unittest import mock
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(REPO, "skills", "tray", "scripts"))
+import trayback  # noqa: E402  (on sys.path through the line above)
+import traylife  # noqa: E402
+import traystore  # noqa: E402
+import trayview  # noqa: E402
+import traywindow  # noqa: E402
+from trayterm import Key, Mouse, Text  # noqa: E402
+
+KEY = "a" * 12
+STEPS = 60  # events of a story
+NAMES = ("up", "down", "tab", "back tab", "enter", "esc", "ctrl-c", "ctrl-d", "ctrl-f", "left", "right", "home", "end",
+         "backspace", "delete", "page up", "page down", "blur", "focus")
+WORDS = ("a plan", "add it", "did it", "have a look", "x", "xargs", "help", "cd ", "undo that", " ", "what", "please",
+         "look", "make", "why not", "dddd", "    ")
+# What each letter may do, by the act the store gets
+FOR = {" ": {"tick"}, "d": {"tick"}, "u": {"untick"}, "x": {"remove"}, "l": {"fine"}}
+SENT = {"answer", "value", "note", "question", "failed", "problem"}
+ENDS_TALK = {"up", "down", "tab", "back tab", "enter", "esc", "ctrl-c", "blur"}
+PLACES = {"tick": {"tick"}, "undo": {"untick"}, "remove": {"remove"}, "fine": {"fine"}}
+
+
+class Broken(AssertionError):
+    """The Tray did something the rules rule out."""
+
+
+class Story:
+    def __init__(self, seed):
+        self.random, self.now, self.log = random.Random(seed), 100.0, []
+        self.d = traystore.connect(":memory:")
+        self.at = traystore.At(f"{KEY}/lane-a", "/none", "/none/.git")
+        self.n, self.acts, self.closed = 0, [], None
+        for _ in range(3):
+            self.session()
+        self.is_window = seed % 3 > 0
+        self.columns, self.lines = (150, 44) if self.is_window else (52, 44)
+        self.start(seed % 3 == 1)
+
+    def start(self, is_whole):
+        guides = [row[0] for row in self.d.execute("select id from item where kind='guide' and state='open'")]
+        if self.is_window:
+            self.view = traywindow.WindowView(traylife.Settings(), is_whole or not guides, None if is_whole or not guides
+                                              else self.random.choice(guides))
+        else:
+            self.view = trayview.View(traylife.Settings())
+        self.view.clock, self.closed = lambda: self.now, None
+        self.program = traylife.Program(self.d, self.at, "%2", mock.Mock(), self.view)
+        self.program.do_shut = lambda by: setattr(self, "closed", by)
+        for name in ("window", "small", "width", "leave", "text"):
+            setattr(self.program, f"do_{name}", lambda *_: None)
+        take = self.program.do_item
+        self.program.do_item = lambda do, item, rev, text=None: (
+            self.acts.append((do, item, text)), take(do, item, rev, text))
+        self.is_talking = False  # a letter that is no key came, so those after it are for Claude too
+        self.shown = {}  # by guide: the step it shows, and when one came there that he didn't go to
+        self.look(False)
+
+    # ---- the others
+    def op(self, **request):
+        try:
+            return traystore.op(self.d, self.at, "s", request)
+        except traystore.Refused:
+            return {}
+
+    def body(self):
+        some = {"text": "Do this.", "copy": ["ls -l", "echo <domain>"], "parts": ["one", "two"], "see": "green", "stop": "red",
+                "ask": "the domain", "file": "/etc/hostname"}
+        return {k: v for k, v in some.items() if self.random.random() < .3}
+
+    def session(self):
+        """A session or a different Tray does something."""
+        self.n += 1
+        rows = [dict(row) for row in self.d.execute("select * from item")]
+        row = self.random.choice(rows) if rows else None
+        near = [r for r in rows if r["parent"] in getattr(self, "shown", ()) and r["state"] != "closed"]
+        if near and self.random.random() < .7:  # one he may be at
+            here = {step for step, _ in self.shown.values()}
+            row = self.random.choice([r for r in near if r["id"] in here] or near) if self.random.random() < .5 \
+                else self.random.choice(near)
+        what = self.random.choice(("guide", "loose", "step", "edit", "edit", "withdraw", "withdraw", "reply", "again", "him", "him"))
+        if what == "guide" or not row:
+            steps = [{"title": f"Step{self.n}-{k}", "body": self.body()} for k in range(1, self.random.choice((2, 4, 9)))]
+            return self.op(action="add", kind="guide", title=f"Guide{self.n}", **({"steps": steps} if self.random.random() < .8 else {}))
+        if what == "loose":
+            kind = self.random.choice(("step", "waiting", "note"))
+            return self.op(action="add", kind=kind, title=f"Loose{self.n}", body={"text": "It is so."})
+        if what == "step":
+            return self.op(action="add", kind="step", parent=row["parent"] or row["id"], title=f"Step{self.n}", body=self.body())
+        if what == "him":
+            do = self.random.choice(("tick", "untick", "problem", "fine", "value", "answer", "question", "remove"))
+            try:
+                return traystore.hayden(self.d, KEY, {"do": do, "id": row["id"], "rev": row["rev"], "text": None if do in (
+                    "tick", "untick", "fine", "remove") else "yes"})
+            except traystore.Refused:
+                return None
+        more = {"edit": {"title": f"{'Step' if row['parent'] else 'Edit'}{self.n}", "body": self.body() if row["parent"] else {}},
+                "withdraw": {"reason": "done"}, "reply": {"text": "so"}, "again": {"again": "once more"}}[what]
+        self.op(action="edit" if what == "again" else what, id=row["id"], rev=row["rev"], **more)
+
+    # ---- him
+    def event(self, is_after_a_change):
+        kind = self.random.random()
+        if self.view.field and kind < .6 or is_after_a_change and kind < .5:
+            return [Text(self.random.choice("dpl d" if is_after_a_change else "de"))]
+        if kind < .3:
+            return [Key(self.random.choice(NAMES))]
+        if kind < .55:
+            return [Text(self.random.choice(" xucamwhdpl"))]
+        if kind < .65:
+            return [Text(c) for c in self.random.choice(WORDS)]
+        if kind < .7:
+            return [Text(self.random.choice(WORDS), self.random.random() < .5)]
+        spots = [(first, y) for y, row in enumerate(self.view.hits) for first, end, target in row if target and target != ("shut",)]
+        if kind < .95 and spots:
+            x, y = self.random.choice(spots)
+        else:
+            x, y = self.random.randrange(self.columns), self.random.randrange(self.lines)
+        return [Mouse(self.random.choice(("press", "press", "press", "move", "wheel down", "wheel up")), x, y)]
+
+    def look(self, is_his):
+        """What the program does between two events, and which steps came to show by nobody's key."""
+        self.program.stamp = None
+        self.program.read_store(True)
+        self.program.look_at_files(self.now)
+        board = self.program.board
+        rows = self.view.draw(board, trayback.Picture(self.columns, self.lines, [], []), self.columns, self.lines) \
+            if self.is_window else self.view.rows(board, self.columns, self.lines)
+        self.text = re.sub(r"\x1b\[[0-9;:]*m", "", "\n".join(rows))
+        shown = {i["id"]: self.view.step_of(i)["id"] for i in board["items"] if i["kind"] == "guide" and i["steps"]}
+        self.shown = {guide: (step, self.now if not is_his and guide in self.shown and self.shown[guide][0] != step
+                              else self.shown.get(guide, (0, 0))[1]) for guide, step in shown.items()}
+
+    def rule(self, holds, *what):
+        if not holds:
+            raise Broken(*what, "after", *self.log[-12:])
+
+    def press(self, event, is_in_a_word):
+        """is_in_a_word: it came right after a different letter of the same word."""
+        is_talking = self.is_talking
+        if isinstance(event, Mouse) and event.what == "press" or isinstance(event, Key) and event.name in ENDS_TALK:
+            self.is_talking = False
+        elif isinstance(event, Text) and self.view.typing_on() is None and (event.is_paste or {*event.text} - {*" xucamwhdpl"}):
+            self.is_talking = True
+        view = self.view
+        self.acts, field, was = [], view.typing_on(), view.selected
+        before = view.words(field) if field is not None else None
+        place = view.hit(view.hits, event.x, event.y) if isinstance(event, Mouse) else None
+        items = {i["id"]: dict(i) for i in view.all_items(view.board)}
+        shown, text, is_hidden = self.shown, self.text, self.columns < trayview.SMALL
+        self.program.on(event)
+        for do, item, _ in self.acts:
+            if isinstance(event, Text):
+                self.rule(field is None and len(event.text) == 1 and not event.is_paste and do in FOR.get(event.text, ()),
+                          "a letter did", do, event)
+                self.rule(not (is_in_a_word or is_talking), "a word did", do, event)
+                self.rule(not (event.text == " " and self.is_window and items[item].get("parent")
+                               and "parts" in items[item]["body"]), "Space ticked a step with parts", item)
+            elif isinstance(event, Key):
+                target = was or ("",)
+                self.rule(event.name == "enter" and (do in SENT and field == item if field is not None
+                          else do in PLACES.get(target[0], ()) and target[1] == item), "a key did", do, item, was, event)
+            else:
+                self.rule(event.what == "press" and place and do in PLACES.get(place[0], ()) and place[1] == item,
+                          "a click did", do, item, place)
+            it = items[item]
+            if isinstance(event, Mouse) or field is not None:
+                continue
+            self.rule(not is_hidden, "a key on what doesn't show", do, item, event)
+            if do != "untick" and it.get("parent"):
+                step, came = shown.get(it["parent"], (None, 0))
+                self.rule(step == item, "a key on a step that doesn't show", do, item, step)
+                self.rule(self.now - came >= trayview.STILL, "a key on a step that has just come", do, item)
+            elif do != "untick":
+                self.rule(was and (it["title"][:8] in text or self.columns < 40), "a key on an item that doesn't show", do, item, was)
+        if isinstance(event, Text) and field is not None and not event.is_paste:
+            self.rule(view.words(field).replace(event.text, "", 1) == before or event.text in before or "never go" in view.message,
+                      "a lost letter", event, before, view.words(field))
+
+    def run(self):
+        for _ in range(STEPS):
+            is_changed = self.random.random() < .3
+            if is_changed:
+                self.log.append("session")
+                field, was = self.view.field, self.view.item(self.view.field) if self.view.field else None
+                self.session()
+                self.now += self.random.choice((0, .1, .3))
+                if self.random.random() < .3:
+                    field = None  # he acts before the Tray has looked
+                else:
+                    self.look(False)
+                now = self.view.item(field) if field else None
+                if now and now["rev"] == was["rev"] and self.view.item(now["parent"] or field)["state"] == "open":
+                    self.rule(self.view.field == field or self.lines < 30, "his field went", field)
+            if self.random.random() < .06:
+                self.columns = self.random.choice((1, 5, 19, 20, 24, 44, 52, 60, 90, 150))
+                self.lines = self.random.choice((1, 3, 6, 9, 14, 30, 44))
+                self.log.append((self.columns, self.lines))
+                self.look(True)
+            pause = self.random.choice((.05, .2, .5, 1))
+            for n, event in enumerate(self.event(is_changed)):
+                self.now += pause
+                self.log.append((round(self.now, 2), event))
+                self.press(event, n > 0 and pause < trayview.STILL)
+                self.look(True)
+                field = self.view.field
+                self.rule(field is None or self.view.stop_of(("typing", field)), "a field he doesn't see", field)
+                if self.closed:
+                    self.rule(self.is_window, "the pane closed")
+                    self.start(self.random.random() < .5)
+        self.d.close()
+
+
+def run(seed):
+    story = Story(seed)
+    try:
+        story.run()
+    except Broken as e:
+        raise Broken(f"seed {seed}", *e.args) from None
+    except Exception as e:
+        raise Broken(f"seed {seed}", repr(e), *story.log[-12:]) from e
+
+
+def main(argv):
+    seconds, first = float(argv[0]), int(argv[1]) if len(argv) > 1 else 0
+    end, seed = time.monotonic() + seconds, first
+    while time.monotonic() < end:
+        run(seed)
+        seed += 1
+    print(f"PASS presses: {seed - first} stories from seed {first}, {STEPS} turns each, every rule held")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

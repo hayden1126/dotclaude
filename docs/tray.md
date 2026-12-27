@@ -55,14 +55,15 @@ step 4 leaves his ticks on the others. A guide has 60 steps at most.
 
 The guide itself can say what the session does after the last step (`then`).
 
-**What he can do on a step:** tick it or paste its value, say that it didn't work, say that it looks wrong,
-and ask about it. He can take a tick, a value or "looks wrong" back. A value he took back stays in his
-field, to change and send again. The step says how long ago a session last wrote it.
+**What he can do on a step:** tick it or paste its value, say that it didn't work, say that it looks
+wrong, and ask about it. He can take a tick, a value or "looks wrong" back. A value he took back goes
+back into his field, to change and send again, unless he was writing something else there: then once he
+has sent that. The step says how long ago a session last wrote it.
 
-**"Looks wrong" pauses the step,** and every step that needs it, at any depth. A withdrawn step no longer
-counts there. The store refuses a tick or
-value on a paused step. The pause ends when the session answers under the step (`reply`), edits it, or when
-he takes it back. "Didn't work" and a question pause nothing.
+**"Looks wrong" pauses the step,** and every step that needs it, at any depth. A withdrawn step no
+longer counts there. The store refuses a tick or value on a paused step. The pause ends when the session
+answers under the step (`reply`), edits it, or when he takes it back. "Didn't work" and a question pause
+nothing.
 
 **A session** can add a step in the middle (`parent` with `after`), edit one, or answer under it. After
 an edit he sees the old commands above the new ones until he does something on the step. The details of
@@ -373,7 +374,8 @@ can't write before Homebrew's Python takes over, and the tests that expect no su
 
 | Command | What it covers |
 |---|---|
-| `python3 -m unittest discover -s tests/tray -t tests/tray` | The store and its commands; the check of a reply and the compaction hook (`test_hooks.py`); which lanes have stopped on a dialog (`test_dialogs.py`); what the pane and the window draw and what each key and click means; both in a tmux server of the test's own (`test_pane.py` and `test_window.py`, the tmux cases skipped inside the sandbox), with a guide of 12 steps from start to end at each width; the delivery rules in random orders, checked against separate books (`orders.py`); and deliberate breakages of the store that the checker must catch |
+| `python3 -m unittest discover -s tests/tray -t tests/tray` | The store and its commands; the check of a reply and the compaction hook (`test_hooks.py`); which lanes have stopped on a dialog (`test_dialogs.py`); what the pane and the window draw and what each key and click means; both in a tmux server of the test's own (`test_pane.py` and `test_window.py`, the tmux cases skipped inside the sandbox), with a guide of 12 steps from start to end at each width; the delivery rules in random orders, checked against separate books (`orders.py`); random keys, clicks and session edits on the pane and the window (`presses.py`, `test_presses.py`); and deliberate breakages of the store and of the keys that these checkers must catch |
 | `python3 tests/tray/orders.py SECONDS [FIRST_SEED]` | The random-order check for longer |
+| `python3 tests/tray/presses.py SECONDS [FIRST_SEED]` | The random keys for longer |
 | `claude plugin test skills/tray` | The plugin alone, with a stand-in for `tray-store` |
 | `python3 tests/tray/live.py [CASE ...]` | The plugin in real Claude Code sessions with scripted replies, so no usage. Needs tmux and the sandbox off |
