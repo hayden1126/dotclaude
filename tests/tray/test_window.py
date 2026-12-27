@@ -474,9 +474,10 @@ class TheWindow(InTmux):
         self.in_the_pane(44, 2)
 
     def test_ctrl_c_three_times_fast_never_reaches_claude(self):
+        tray = self.with_tray()
         for zoomed in (False, True):
             with self.subTest(zoomed=zoomed):
-                tray = self.with_tray() if not zoomed else tray
+                time.sleep(0.5)
                 if zoomed:
                     self.tmux("select-pane", "-t", self.claude)
                     self.tmux("resize-pane", "-Z", "-t", self.claude)
