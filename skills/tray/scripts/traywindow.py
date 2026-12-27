@@ -3,7 +3,7 @@ tab, with the dimmed tab drawn behind it (trayback.py), so that a click beside i
 import trayguide
 from traydraw import DIM, PURPLE, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix
 from trayterm import Key, Text, width
-from trayview import SMALL, Box, View, needs_him
+from trayview import SMALL, STILL, Box, View, needs_him
 
 WIDEST = 164        # columns of the whole Tray, and
 WIDEST_GUIDE = 140  # of a guide
@@ -23,7 +23,8 @@ class WindowView(View):
         self.is_whole, self.guide = is_whole, guide
         self.areas: list[list[tuple[int, int, str]]] = []  # by row: from, to, what scrolls there
         self.is_led = True  # he has just gone to a step, so the list has to show it
-        self.is_hidden = False  # whether there is no room for the window
+        self.is_hidden = False  # whether there is no room for what a key would act on
+        self.layered = float("-inf")  # when he last closed the guide over the whole Tray
 
     def starts_open(self, target: tuple) -> bool:
         """All that needs him is unfolded, and what is finished is folded."""
@@ -46,6 +47,7 @@ class WindowView(View):
     def on(self, event) -> list[tuple]:
         """What the window does differently from the pane. Nothing in it gives the focus away but closing."""
         if self.is_hidden and isinstance(event, Text) and self.typing_on() is None:
+            self.talk()  # he can't see what a letter would be for, also when there is room again
             return []
         guide, is_typing = self.shown_guide(), self.typing_on() is not None
         match event:
@@ -66,23 +68,26 @@ class WindowView(View):
             case ("shut",):
                 return self.shut("click")
             case ("window", guide):
-                self.guide, self.selected, self.is_led = guide, None, True
+                self.guide, self.selected, self.is_led, self.is_from_h = guide, None, True, False
                 return self.seen(self.item(guide))
             case ("small" | "width",):  # the pane's sizes
                 return []
         return super().act(target)
 
     def shut(self, by: str) -> list[tuple]:
-        """Closes what is on top."""
+        """Closes what is on top. The second click of two is for the layer that the first one closed."""
         if self.shown_guide() and self.is_whole:
             self.guide = self.selected = None
+            self.layered = self.clock()
+            return []
+        if by == "click" and self.clock() - self.layered < STILL:
             return []
         return [("shut", by)]
 
     def to_step(self, guide: dict, way: int) -> list[tuple]:
         steps = guide["steps"]
         at = min(max(0, steps.index(self.step_of(guide)) + way), len(steps) - 1)
-        self.selected, self.is_talking, self.letter_was = None, False, ""
+        self.selected, self.is_talking, self.letter_was, self.is_from_h = None, False, "", False
         return self.go_to(steps[at])
 
     def go_to(self, step: dict) -> list[tuple]:
@@ -98,7 +103,7 @@ class WindowView(View):
     def to_part(self, way: int) -> list[tuple]:
         """To the next part, command or field of the step."""
         targets = [stop.target for stop in self.stops if stop.target[0] in ("part", "copy", "type")]
-        self.is_talking, self.letter_was = False, ""
+        self.is_talking, self.letter_was, self.is_from_h = False, "", False
         if targets:
             n = targets.index(self.selected) + way if self.selected in targets else 0 if way > 0 else -1
             self.selected = self.reveal = targets[n % len(targets)]
@@ -181,9 +186,13 @@ class WindowView(View):
             self.areas.append(areas if isinstance(areas, list) else [])
         return out
 
-    def news(self, columns: int) -> list:
-        """What the Tray itself has to say, as rows for the top of the window."""
-        lines = self.bands(self.board, columns)
+    def news(self, columns: int, room: int) -> list:
+        """What the Tray itself has to say, as rows for the top of the window: as many as leave the rest of it
+        a row. Without even that, no key acts on what he can't see."""
+        if room < 1:
+            self.is_hidden = True
+            self.hide()
+        lines = self.bands(self.board, columns)[:max(0, room - 2)]
         return [lambda row, line=line: row.line(line, columns) for line in [*lines, *([Line([])] if lines else [])]]
 
     @staticmethod
@@ -216,7 +225,8 @@ class WindowView(View):
         split = min(range(1, len(boxes) + 1), key=lambda n: max(sum(tall[:n]), sum(tall[n:]))) if is_two else len(boxes)
         halves = [half for half in (boxes[:split], boxes[split:]) if half]
         self.stops, self.heights, columns_of = [], {}, []
-        top, news = picture.bar_rows + 1 if lines > 30 else 0, self.news(size - 6)
+        top = picture.bar_rows + 1 if lines > 30 else 0
+        news = self.news(size - 6, lines - top - 6)  # a box has a rim
         room = max(1, lines - top - 4 - len(news))
         for key, half in zip(("left", "right"), halves):
             rows: list = []
@@ -273,7 +283,8 @@ class WindowView(View):
         body, foot = pages[here["id"]]
         # as tall as the tallest step, so that it keeps its size from one to the next
         tall = max(len(rows), *(len(top) + 1 + len(end) for top, end in pages.values()))
-        top, news = picture.bar_rows + 2 if lines > 30 else 0, self.news(size - 6)
+        top = picture.bar_rows + 2 if lines > 30 else 0
+        news = self.news(size - 6, lines - top - 4 - len(foot))
         shown = max(len(foot) + 1, min(tall, lines - top - 4 - len(news)))
         self.stops, self.heights = [], {"step": (shown - len(foot), len(body))}
         if self.is_led:

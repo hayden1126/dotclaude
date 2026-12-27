@@ -54,6 +54,7 @@ class Frame(NamedTuple):
 
 ROWS = ("open", "type", "at", "part", "copy", "step")  # the kinds of target that letters act on
 LETTERS = set(" xucamwhdpl")  # those that are keys
+STEP_LETTERS = set(" cdpl")  # and of those, what step_letter has for a step
 UNDONE = ("tick", "answer", "value", "remove")  # the acts that `u` takes back
 
 
@@ -216,16 +217,20 @@ class View:
         if not item.get("parent"):
             return self.is_open(("open", item["id"]))
         guide = self.item(item["parent"])
-        return bool(guide and self.is_open(("open", guide["id"])) and self.step_of(guide)["id"] == item["id"])
+        here = self.step_of(guide) if guide and self.is_open(("open", guide["id"])) else None
+        return bool(here and here["id"] == item["id"])
 
-    def step_of(self, guide: dict) -> dict:
-        """The step a guide is open at: the one he chose, or the one to do now, or the last."""
+    def step_of(self, guide: dict) -> dict | None:
+        """The step a guide is open at: the one he chose, or the one to do now, or the last. None: it has none,
+        as when it is closed or a session has yet to add one."""
         steps = guide["steps"]
         return next((s for s in steps if s["id"] == self.steps.get(guide["id"])), None) \
-            or traysteps.current(steps) or steps[-1]
+            or traysteps.current(steps) or (steps[-1] if steps else None)
 
     def purpose(self, step: dict) -> str:
-        return self.purposes.get(step["id"], step["purpose"])
+        """What his words on a step are for: "" is the value it asks for. When a session took that question away
+        while he wrote, they are a question of his, so that he still sees them."""
+        return self.purposes.get(step["id"], step["purpose"]) or ("" if "ask" in step["body"] else "question")
 
     def shown_step(self, item: dict | None) -> dict | None:
         """What his keys act on when a row of this item is selected: of an open guide, the step it shows."""
@@ -814,8 +819,8 @@ class View:
                 item = self.item(rest[0]) if kind == "open" else None
                 # a guide starts open, so he has seen it also when he closes it
                 return self.seen(item) if item and (item["kind"] == "guide" or self.is_open(target)) else []
-            case "window":
-                self.field = None  # he goes on with it there: the store has his words
+            case "window":  # he goes on there: the store has his words, and a row that stays selected here
+                self.field = self.selected = None  # would be what he types to Claude acts on afterwards
                 return [*self.seen(self.item(rest[0])), (kind, rest[0])]
         if not (item := self.item(number_of(target))):
             return []
@@ -1076,7 +1081,9 @@ class View:
 
     def step_letter(self, text: str, step: dict) -> list[tuple]:
         """Space is for the part he is on, or else as d, for the step. A step that asks for a value is done
-        with that, so there both open its field."""
+        with that, so there both open its field. Any letter that isn't one of these does nothing."""
+        if text not in STEP_LETTERS:
+            return []
         kind = self.selected[0] if self.selected else ""
         if kind == "copy" and text == "c" or kind == "part" and text == " ":
             return self.act(self.selected)
@@ -1087,8 +1094,9 @@ class View:
             return []
         if text == "l" and step["wrong"]:
             return self.act(("fine", step["id"]))
-        if text != "l" and traysteps.is_paused(step, self.item(step["parent"])["steps"]):
-            return self.ask("tick", step["id"])  # the store says why not
+        if text != "l" and (why := traysteps.why_paused(step, self.item(step["parent"])["steps"])):
+            self.said(step["id"], f"Not saved: {why}")  # and no word to the store, where the pause may have ended
+            return []
         if text in "pl":
             return self.begin(step, "", "failed" if text == "p" else "problem")
         if "ask" in step["body"]:

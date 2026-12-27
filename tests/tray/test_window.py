@@ -409,6 +409,94 @@ class TheGuide(OnAStore):
         self.type(" did it")  # a Space that ticks nothing is still the start of words
         self.assertEqual(self.states(), "." * 12)
 
+    def pane(self):
+        """The Tray beside the window, on the same store, and what draws it."""
+        pane = traywindow.View(traylife.Settings())
+        pane.clock = self.clock
+        return pane, lambda: pane.rows(traystore.board(self.d, self.at), 52, 44)
+
+    def test_x_and_h_are_no_keys_of_a_step(self):
+        pane, draw = self.pane()
+        for step in (0, 3):  # one asks for a value
+            pane.steps[self.guide] = self.steps[step]
+            for key in "xhmw":
+                with self.subTest(step=step, key=key):
+                    draw()
+                    pane.selected = "at", self.steps[step]
+                    draw()
+                    self.clock.now += 1
+                    self.assertEqual([act for act in pane.on(Text(key)) if act[0] not in ("small", "width")], [])
+                    self.assertIsNone(pane.field)
+
+    def test_a_guide_that_gets_its_first_step(self):
+        pane, draw = self.pane()
+        new = self.op("add", kind="guide", title="Later")["id"]
+        draw()
+        self.op("add", kind="step", parent=new, title="One")
+        pane.open_files(traystore.board(self.d, self.at))
+        draw()
+
+    def test_opening_the_window_gives_up_the_row_in_the_pane(self):
+        pane, draw = self.pane()
+        for event in (Key("ctrl-f"), None):
+            draw()
+            pane.on(Key("down"))
+            draw()
+            self.assertIsNotNone(pane.selected)
+            pane.on(event) if event else pane.act(("window", self.guide))
+            draw()
+            self.assertIsNone(pane.selected)
+
+    def test_a_value_he_was_typing_when_none_is_asked_for_any_more(self):
+        """It stays where he sees it, as a question, and ticks nothing."""
+        self.does(*["down"] * 3, "d", Text("dom_1", True))
+        self.op("edit", id=self.steps[5], rev=1, body={})  # its commands use the value
+        self.op("edit", id=self.steps[3], rev=1, body={"text": "Click Deploy"})
+        self.look()
+        self.assertIn("dom_1", self.text)
+        self.assertIn("Your question goes with this step", self.text)
+        self.does("enter", "enter")
+        self.assertEqual(self.item(self.steps[3])["state"], "open")
+        self.assertEqual(self.d.execute("select data from event where what='question'").fetchone()[0], "dom_1")
+
+    def test_a_key_on_a_paused_step_sends_nothing(self):
+        """The pause may have ended since the last look, and then the store would take a tick."""
+        self.does("d", "l", "enter", "down")
+        for key in "dp ":
+            with self.subTest(key=key):
+                self.op("edit", id=self.steps[1], rev=self.rev(self.steps[1]), title=f"Add it {key}")
+                self.clock.now += 1
+                self.program.on(Text(key))
+                self.assertEqual(self.states()[2], ".")
+                self.assertIn("waits on step 2", self.view.message)
+                self.look()
+                traystore.hayden(self.d, KEY, {"do": "problem", "id": self.steps[1], "rev": self.rev(self.steps[1]), "text": ""})
+                self.look()
+
+    def test_a_low_window(self):
+        """What a key acts on is on the screen, also under a long message."""
+        for self.lines in range(1, 16):
+            for text in ("", "too long to copy from here (over 200,000 bytes). " * 4):
+                with self.subTest(lines=self.lines, text=bool(text)):
+                    self.setUp()
+                    self.columns = 44
+                    self.view.say(text, "ssh pc cat /a/b/c | pbcopy" if text else None)
+                    self.look()
+                    is_there = "Open the account" in self.text
+                    self.does("d")
+                    self.assertGreaterEqual(is_there, self.states()[0] == "x")
+                    self.assertGreaterEqual(self.states()[0] == "x", self.lines > 8)
+
+    def test_an_edit_that_changes_no_command_says_so(self):
+        self.op("edit", id=self.steps[4], rev=1, title="Save the key now")
+        self.op("edit", id=self.steps[5], rev=1, body={"copy": ["ls", "hook <domain>"]})
+        self.look()
+        self.does(*["down"] * 4)
+        self.assertNotIn("was: ", self.text)
+        self.does("down")
+        self.assertIn("was: hook --dry-run <domain>", self.text)
+        self.assertNotIn("was: hook <domain>", self.text)
+
     def test_it_draws_at_any_size(self):
         """With each step in turn, one of them paused and one done again."""
         traystore.hayden(self.d, KEY, {"do": "tick", "id": self.steps[0], "rev": 1, "text": None})
@@ -498,6 +586,44 @@ class TheWhole(OnAStore):
         self.look()
         self.does("d")
         self.assertEqual(self.states(), "x" + "." * 11)
+
+    def test_u_after_h_ticks_nothing(self):
+        self.op("withdraw", id=self.loose, rev=1, reason="done")
+        self.look()
+        self.does("h")
+        self.view.act(("window", self.guide))
+        self.look()
+        self.does("down", "u")
+        self.assertEqual(self.states(), "." * 12)
+
+    def test_a_draft_on_a_step_of_a_closed_guide(self):
+        self.view.guide = self.guide
+        self.look()
+        self.does("a", Text("why", True))
+        self.op("withdraw", id=self.guide, rev=1, reason="done")
+        self.look()
+        self.view.open_files(self.program.board)
+        self.op("edit", id=self.guide, rev=2, title="Once more")
+        self.program.read_store(True)
+        self.view.open_files(self.program.board)
+
+    def test_a_double_click_closes_one_layer(self):
+        for x, y in ((0, 20), (None, None)):
+            with self.subTest(x=x):
+                self.view.guide = self.guide
+                self.look()
+                self.clock.now += 1
+                if x is None:
+                    y, x = next((y, row.index(" close ") + 2) for y, row in enumerate(self.rows) if " close " in row)
+                for _ in range(2):
+                    self.program.on(Mouse("press", x, y))
+                    self.look()
+                    self.clock.now += 0.2
+                self.assertIsNone(self.view.guide)
+                self.assertIsNone(self.closed)
+                self.clock.now += 1
+        self.program.on(Mouse("press", 0, 20))
+        self.assertEqual(self.closed, "click")
 
     def test_tab_goes_from_box_to_box(self):
         self.op("add", kind="note", title="Good to know")

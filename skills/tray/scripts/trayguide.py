@@ -70,14 +70,14 @@ def step_row(view, step: dict, steps: list[dict], is_here: bool, columns: int, i
 # ---- one step, whole --------------------------------------------------------------------------
 def commands(view, step: dict, steps: list[dict], columns: int, indent: int) -> list[list[Line]]:
     """Each command as a block of its own, with a button of its own. One that can't be run now has none."""
-    out, is_new = [], bool(step["was"]) and not traysteps.is_done(step)
+    out, was = [], None if traysteps.is_done(step) or not step["was"] else traysteps.blocks(step["was"])
     is_paused = traysteps.is_paused(step, steps)
-    back = code_of(view.ground)
-    back = mix(back, YELLOW, 0.2) if is_new else back
+    code = code_of(view.ground)
     names = [name for name, (_, value) in traysteps.values(steps).items() if value is None]
     for n, command in enumerate(traysteps.blocks(step["body"])):
         text, why = traysteps.filled(command, steps)
         target = ("copy", step["id"], n)
+        back = code if was is None or command in was else mix(code, YELLOW, 0.2)
         right = [] if is_paused else [Seg(why, YELLOW)] if why else [
             chip("copied", *target, colour=GREEN) if view.is_copied == target else chip("copy", *target)]
         room = columns - indent - 3 - (cells(right) or len("copied") + 2)
@@ -156,6 +156,7 @@ def step_groups(view, step: dict, steps: list[dict], columns: int, indent: int =
     out.append(parts)
     if step["was"] and not is_done:
         out.append([Line([Seg(pad + "  " + row, DIM)]) for old in traysteps.blocks(step["was"])
+                    if old not in traysteps.blocks(body)
                     for row in folded("was: " + traysteps.filled(old, steps)[0], room - 2)])
     out += commands(view, step, steps, columns, indent)
     if "file" in body:
