@@ -6,14 +6,19 @@ different Tray change the items under him. After each event it checks, against i
     and a click or Enter only what the place says that he is on. Space ticks no step of the window's that
     has parts.
  3. What a key acts on shows on the screen, and no session or other Tray put it there less than STILL ago.
- 4. What he types goes to the field he sees, all of it. The field stays for as long as its item is open and
-    there is room for it, whatever a session does with the others.
+    `u` takes back the item of the row he is on, if that has something to take back.
+    limit: stories get there too seldom to rely on; test_window.TheWhole has that case.
+ 4. What he types goes to the field he sees, all of it, and from there to the session as what the field was for.
+    The field stays for as long as its item is open and there is room for it, whatever a session does with the
+    others.
+ 5. With a store that doesn't answer for a while, his words are there once it does.
 
     python3 tests/tray/presses.py SECONDS [FIRST_SEED]
 """
 import os
 import random
 import re
+import sqlite3
 import sys
 import time
 from unittest import mock
@@ -34,10 +39,11 @@ NAMES = ("up", "down", "tab", "back tab", "enter", "esc", "ctrl-c", "ctrl-d", "c
 WORDS = ("a plan", "add it", "did it", "have a look", "x", "xargs", "help", "cd ", "undo that", " ", "what", "please",
          "look", "make", "why not", "dddd", "    ")
 # What each letter may do, by the act the store gets
-FOR = {" ": {"tick"}, "d": {"tick"}, "u": {"untick"}, "x": {"remove"}, "l": {"fine"}}
+FOR = {" ": {"tick", "part"}, "c": {"copy"}, "d": {"tick"}, "u": {"untick"}, "x": {"remove"}, "l": {"fine"}}
+OPENS = {"a": "question", "p": "failed", "l": "problem", "d": "", " ": ""}  # what a letter's field on a step is for
 SENT = {"answer", "value", "note", "question", "failed", "problem"}
 ENDS_TALK = {"up", "down", "tab", "back tab", "enter", "esc", "ctrl-c", "blur"}
-PLACES = {"tick": {"tick"}, "undo": {"untick"}, "remove": {"remove"}, "fine": {"fine"}}
+PLACES = {"part": {"part"}, "copy": {"copy"}, "tick": {"tick"}, "undo": {"untick"}, "remove": {"remove"}, "fine": {"fine"}}
 
 
 class Broken(AssertionError):
@@ -49,7 +55,7 @@ class Story:
         self.random, self.now, self.log = random.Random(seed), 100.0, []
         self.d = traystore.connect(":memory:")
         self.at = traystore.At(f"{KEY}/lane-a", "/none", "/none/.git")
-        self.n, self.acts, self.closed = 0, [], None
+        self.n, self.acts, self.closed, self.is_down = 0, [], None, False
         for _ in range(3):
             self.session()
         self.is_window = seed % 3 > 0
@@ -71,6 +77,10 @@ class Story:
         take = self.program.do_item
         self.program.do_item = lambda do, item, rev, text=None: (
             self.acts.append((do, item, text)), take(do, item, rev, text))
+        tick = self.program.do_part
+        self.program.do_part = lambda item, rev, text, is_on: (
+            self.acts.append(("part", item, text)), tick(item, rev, text, is_on))
+        self.program.do_copy = lambda item, block=None: self.acts.append(("copy", item, block))
         self.is_talking = False  # a letter that is no key came, so those after it are for Claude too
         self.shown = {}  # by guide: the step it shows, and when one came there that he didn't go to
         self.look(False)
@@ -120,7 +130,9 @@ class Story:
     # ---- him
     def event(self, is_after_a_change):
         kind = self.random.random()
-        if self.view.field and kind < .6 or is_after_a_change and kind < .5:
+        if self.view.selected and self.view.selected[0] == "step" and kind < .4:
+            return [Text("u")]
+        if self.view.field and kind < .6 or is_after_a_change and kind < .7:
             return [Text(self.random.choice("dpl d" if is_after_a_change else "de"))]
         if kind < .3:
             return [Key(self.random.choice(NAMES))]
@@ -164,21 +176,28 @@ class Story:
         view = self.view
         self.acts, field, was = [], view.typing_on(), view.selected
         before = view.words(field) if field is not None else None
+        at, doing, self.typed = view.at, view.doing, None
         place = view.hit(view.hits, event.x, event.y) if isinstance(event, Mouse) else None
         items = {i["id"]: dict(i) for i in view.all_items(view.board)}
         shown, text, is_hidden = self.shown, self.text, self.columns < trayview.SMALL
         self.program.on(event)
-        for do, item, _ in self.acts:
+        if view.field is not None and field is None and items[view.field].get("parent"):
+            means = OPENS.get(event.text) if isinstance(event, Text) else \
+                place and (place[1] if place[0] == "say" else "".join(place[2:])) if isinstance(event, Mouse) else None
+            self.rule(means is None or view.doing == means, "a field for something else", event, place, view.doing)
+        for do, item, words in self.acts:
             if isinstance(event, Text):
                 self.rule(field is None and len(event.text) == 1 and not event.is_paste and do in FOR.get(event.text, ()),
                           "a letter did", do, event)
                 self.rule(not (is_in_a_word or is_talking), "a word did", do, event)
                 self.rule(not (event.text == " " and self.is_window and items[item].get("parent")
-                               and "parts" in items[item]["body"]), "Space ticked a step with parts", item)
+                               and "parts" in items[item]["body"] and do == "tick"), "Space ticked a step with parts", item)
             elif isinstance(event, Key):
                 target = was or ("",)
                 self.rule(event.name == "enter" and (do in SENT and field == item if field is not None
                           else do in PLACES.get(target[0], ()) and target[1] == item), "a key did", do, item, was, event)
+                own = {"waiting": "answer"}.get(items[item]["kind"], "value" if items[item].get("parent") else "note")
+                self.rule(field is None or (do, words) == (doing or own, before.strip()), "sent as something else", do, words, doing, before)
             else:
                 self.rule(event.what == "press" and place and do in PLACES.get(place[0], ()) and place[1] == item,
                           "a click did", do, item, place)
@@ -186,19 +205,36 @@ class Story:
             if isinstance(event, Mouse) or field is not None:
                 continue
             self.rule(not is_hidden, "a key on what doesn't show", do, item, event)
+            if do == "untick" and was and was[0] in ("at", "step") and items[was[1]]["state"] in ("ticked", "answered"):
+                self.rule(item == was[1], "u took back something else", item, was)
+            if do != "untick" and was and was[0] == "open" and it.get("parent") and self.columns >= 40 and not getattr(view, "guide", None):
+                self.rule(it["title"] in text, "a key on a step below the edge", do, item)
             if do != "untick" and it.get("parent"):
                 step, came = shown.get(it["parent"], (None, 0))
                 self.rule(step == item, "a key on a step that doesn't show", do, item, step)
                 self.rule(self.now - came >= trayview.STILL, "a key on a step that has just come", do, item)
             elif do != "untick":
                 self.rule(was and (it["title"][:8] in text or self.columns < 40), "a key on an item that doesn't show", do, item, was)
-        if isinstance(event, Text) and field is not None and not event.is_paste:
-            self.rule(view.words(field).replace(event.text, "", 1) == before or event.text in before or "never go" in view.message,
-                      "a lost letter", event, before, view.words(field))
+        if isinstance(event, Text) and field is not None:
+            self.typed = field, before[:at] + event.text + before[at:]
+
+    def failing(self, real):
+        """A function of the store that finds it locked while it is down."""
+        def call(*args):
+            if self.is_down:
+                raise sqlite3.OperationalError("locked")
+            return real(*args)
+        return call
 
     def run(self):
+        with mock.patch.multiple(traystore, **{name: self.failing(getattr(traystore, name)) for name in (
+                "keep_draft", "hayden", "tick_part", "opened")}):
+            self.turns()
+
+    def turns(self):
         for _ in range(STEPS):
-            is_changed = self.random.random() < .3
+            self.is_down = self.random.random() < (.7 if self.is_down else .04)
+            is_changed = self.random.random() < .3 and not self.is_down
             if is_changed:
                 self.log.append("session")
                 field, was = self.view.field, self.view.item(self.view.field) if self.view.field else None
@@ -216,14 +252,22 @@ class Story:
                 self.lines = self.random.choice((1, 3, 6, 9, 14, 30, 44))
                 self.log.append((self.columns, self.lines))
                 self.look(True)
+                if not self.is_down:
+                    self.rule(not self.view.unsaved(), "words the store doesn't have", self.view.unsaved())
             pause = self.random.choice((.05, .2, .5, 1))
             for n, event in enumerate(self.event(is_changed)):
                 self.now += pause
                 self.log.append((round(self.now, 2), event))
                 self.press(event, n > 0 and pause < trayview.STILL)
                 self.look(True)
+                if self.typed and self.view.typing_on() == self.typed[0]:
+                    self.rule(self.view.words(self.typed[0]) == self.typed[1] or "never go" in self.view.message,
+                              "a lost letter", event, self.typed, self.view.words(self.typed[0]))
+                self.rule(self.is_down or not self.view.unsaved(), "words the store doesn't have", self.view.unsaved())
                 field = self.view.field
                 self.rule(field is None or self.view.stop_of(("typing", field)), "a field he doesn't see", field)
+                if self.closed and self.view.unsaved():
+                    self.closed = None  # the program says so first (test_window.ItsLife)
                 if self.closed:
                     self.rule(self.is_window, "the pane closed")
                     self.start(self.random.random() < .5)

@@ -13,7 +13,7 @@ import presses
 
 SCRIPTS = os.path.join(presses.REPO, "skills", "tray", "scripts")
 CLEAN = 60       # stories the Tray as it is passes
-SECONDS = "60"   # a breakage gets at most
+SECONDS = "150"  # a breakage gets at most: the rarest is caught in about 1 of 570 stories
 
 # name: (file, the text it replaces, what with)
 BREAKAGES = {
@@ -37,7 +37,13 @@ BREAKAGES = {
         "traywindow.py", 'if text == " " and step["body"].get("parts") and not', "if False and not"),
     "a window with no room takes letters": (
         "traywindow.py", "if self.is_hidden and isinstance(event, Text)", "if False and isinstance(event, Text)"),
-    "a click tells no lies about what moved": (
+    "the words for one thing go out as another": (
+        "trayview.py", '                self.doing = rest[1] if rest[1:] else ""\n', ""),
+    "a letter in a field is lost": ("trayview.py", "        text = text[:self.at] + new + text[self.at:]",
+                                    "        text = text[:self.at] + new.replace('e', '') + text[self.at:]"),
+    "a letter acts on a step below the edge": ("trayview.py", "elif step and not self.in_sight(step):", "elif False:"),
+    "words the store couldn't take are forgotten": ("trayview.py", "elif n in self.missed or not is_news:", "elif not is_news:"),
+    "a click on undo ticks": (
         "trayview.py", "        kind, *rest = target\n        match kind:", "        kind, *rest = target\n        "
         'kind = "tick" if kind == "undo" else kind\n        match kind:'),
 }
