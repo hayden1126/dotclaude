@@ -84,8 +84,10 @@ most, starting with a letter or digit. He runs that command in a shell, so any o
 session alone, and he is told to ask for the command. A command whose placeholder isn't filled can't be
 copied, since a shell would take `<domain>` for a file. A name that no step fills is no placeholder to the
 store, since `<div>` in something to paste looks the same: it copies as it stands, and the session that wrote
-it is told so. A value that looks like a key or token is refused and
-not kept, not even as a draft. The check knows the marks that common services put in their keys, so it
+it is told so.
+
+A value that looks like a key or token is refused and not kept, not even as a draft. That goes for an answer
+on a `waiting` item outside a guide too. The check knows the marks that common services put in their keys, so it
 misses a password, or a key with no such mark.
 
 ## When a session files one
@@ -223,8 +225,14 @@ early or too late then reaches the Tray, which ignores it, and not Claude, where
 the session. Closing it gives the focus to Claude, except with Ctrl-C, which leaves it on the Tray and ends a
 zoom.
 
-**When the terminal grows,** the window opens again by itself at the same step, since a tmux popup can't
-get bigger than it was when it opened.
+**When the terminal grows,** the window opens again by itself at the same step and with the text he is
+writing, since a tmux popup can't get bigger than it was when it opened.
+
+**With two terminals on one tmux session,** the window is on the one where he pressed Ctrl-F. The other shows
+the Tray, which takes keys and clicks as ever, and Ctrl-F there moves the window over.
+
+**When the store doesn't answer,** closing the window once says that his last words aren't saved, and closing it
+again loses them.
 
 ## Settings of a device
 

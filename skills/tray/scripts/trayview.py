@@ -734,7 +734,8 @@ class View:
             case Key(name):
                 return self.key(name)
             case Text(text, is_paste):
-                is_word = is_paste or bool(set(text) - LETTERS)
+                # Letters that come in one go are a word, but for a key held down, which counts for nothing.
+                is_word = is_paste or bool(set(text) - LETTERS) or len(set(text)) > 1 and text[0] != "a"
                 acts = self.letter(text) if not is_word or not is_paste and text[0] == "a" else []
                 if is_word and self.field is None:
                     self.talk()
@@ -834,6 +835,16 @@ class View:
                 self.selected, self.reveal = None, ("typing", number)
                 return self.seen(item)
         return []
+
+    def resume(self, number: int, rev: int) -> None:
+        """Goes on where he was typing in a window that had to open again. rev: the item's as he began. With
+        nothing typed the store doesn't know what the field was for, so what comes next is no key either."""
+        item = self.item(number)
+        if item and item["state"] != "closed" and self.draft(item):
+            self.act(("type", number))
+            self.rev = rev
+        else:
+            self.talk()
 
     def unsaved(self) -> dict[int, str]:
         """What he typed that the store couldn't take, as when it was locked. Not all that differs from
@@ -1001,7 +1012,7 @@ class View:
             self.talk()  # so that the words he goes on with are no keys here, and Enter sends none
             if not item:
                 self.say("There is nothing to write on in that row. Select an open item first.")
-        elif is_word:
+        elif is_word or len(text) > 1:
             pass
         elif text in ("m", "w"):
             return self.act(("small" if text == "m" else "width",))
@@ -1012,7 +1023,11 @@ class View:
         elif self.has_new_words(self.selected) or self.has_new_words(("at", item["id"]) if item else None):
             pass
         elif text == "u" and (kind or item) and not self.is_from_h:
-            return self.undo_last(self.undone_by_u(kind, step))
+            number = self.undone_by_u(kind, step)
+            if step and not number:
+                self.say("There is nothing to take back in this guide.")
+                return []
+            return self.undo_last(number)
         elif text == "x" and row and not row.get("parent"):
             return self.ask("remove", row["id"])
         elif step:

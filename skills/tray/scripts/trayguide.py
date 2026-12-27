@@ -99,8 +99,8 @@ def folded(text: str, columns: int) -> list[str]:
     out, columns = [], max(1, columns)
     for line in text.splitlines() or [""]:
         line = clean(line)
-        while width(line) > columns:
-            row = chop(line, columns)[0]
+        while len(line) > columns * 4 or width(line) > columns:
+            row = chop(line[:columns * 4], columns)[0]  # not all that is left, each time
             if (at := row.rfind(" ") + 1) > len(row) // 2:
                 row = row[:at]
             out.append(row)

@@ -3,7 +3,7 @@ tab, with the dimmed tab drawn behind it (trayback.py), so that a click beside i
 import trayguide
 from traydraw import DIM, PURPLE, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix
 from trayterm import Key, width
-from trayview import SMALL, Box, View, needs_him
+from trayview import SMALL, STILL, Box, View, needs_him
 
 WIDEST = 164        # columns of the whole Tray, and
 WIDEST_GUIDE = 140  # of a guide
@@ -23,10 +23,16 @@ class WindowView(View):
         self.is_whole, self.guide = is_whole, guide
         self.areas: list[list[tuple[int, int, str]]] = []  # by row: from, to, what scrolls there
         self.is_led = True  # he has just gone to a step, so the list has to show it
+        self.at_step: tuple | None = None  # the guide and the step that show
+        self.moved = float("-inf")  # when a different step took its place, and not by his doing
 
     def starts_open(self, target: tuple) -> bool:
         """All that needs him is unfolded, and what is finished is folded."""
         return target[0] in ("open", "lane")
+
+    def is_open(self, target: tuple) -> bool:
+        """The guide on top is, also where he folded its row in the whole Tray."""
+        return target == ("open", self.guide) or super().is_open(target)
 
     def box_at(self, x: int, y: int) -> str | None:
         areas = self.areas[y] if 0 <= y < len(self.areas) else ()
@@ -111,6 +117,8 @@ class WindowView(View):
         if text in ("m", "w") or guide and text in ("h", "x"):
             self.talk()  # no keys here, so what follows is a word too
             return []
+        if guide and self.clock() - self.moved < STILL:
+            return []  # he meant the step that was there
         # The pointer takes the selection from a part, and Space then mustn't be for the whole step.
         if text == " " and guide and not self.selected and self.step_of(guide)["body"].get("parts"):
             return []
@@ -264,6 +272,9 @@ class WindowView(View):
         top, news = picture.bar_rows + 2 if lines > 30 else 0, self.news(size - 6)
         shown = max(len(foot) + 1, min(tall, lines - top - 4 - len(news)))
         self.stops, self.heights = [], {"step": (shown - len(foot), len(body))}
+        if not self.is_led and self.at_step != (guide["id"], here["id"]):
+            self.moved = self.clock()
+        self.at_step = guide["id"], here["id"]
         if self.is_led:
             self.offsets["step"], self.is_led = 0, False
             at = next((n for n, row in enumerate(rows) if row.target == ("step", here["id"])), 0)

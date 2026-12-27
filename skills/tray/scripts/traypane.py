@@ -20,7 +20,7 @@ from typing import NamedTuple
 import traystore
 import trayterm
 import trayview
-from traylife import ASK_IDLE, LOOK, PANE_ID, Program, TmuxFailed, TmuxSlow, settings, tmux
+from traylife import ASK_IDLE, LOOK, PANE_ID, TOOK, Program, TmuxFailed, TmuxSlow, settings, tmux
 
 NO_TMUX = 3        # exit code of `open`: no tmux here, so there will be no pane
 WIDTHS = (52, 60, 44)  # columns, in the order the width key steps through
@@ -30,7 +30,8 @@ BACK = 1.5         # seconds `open` waits for a Tray that is there to say so
 ASK = 1.0          # seconds between looks at Claude's pane while the tab shows this one's title,
                    # and ASK_IDLE otherwise
 UNREAD = 30.0      # seconds without a session before it closes
-AGAIN = "@tray_window"  # on the Tray's pane: how the window that has just closed wants to open again
+AGAIN = "@tray_window"  # on the Tray's pane: UP, or how the window that has just closed wants to open again
+UP = "up"
 SELF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tray-pane")
 
 
@@ -144,11 +145,14 @@ def look_around(me: str, claude: str) -> Place | None:
 
 
 class Layers(NamedTuple):
-    """What the big window shows (traypopup.py), as its three last arguments and the option AGAIN say it: a
-    guide at one of its steps, over the whole Tray or alone. 0: none."""
+    """What the big window shows (traypopup.py), as its last arguments and the option AGAIN say it: a guide at
+    one of its steps, over the whole Tray or alone, and the item he is typing on, with its rev as he began.
+    0: none."""
     is_whole: int
     guide: int
     step: int
+    field: int = 0
+    rev: int = 0
 
     @classmethod
     def read(cls, words: list[str]) -> "Layers":
@@ -196,6 +200,8 @@ class Pane(Program):
         self.beat = self.asked = self.read = float("-inf")
         self.began = time.monotonic()
         self.window: subprocess.Popen | None = None  # tmux's command for the big one, as long as that is open
+        self.client = ""             # the terminal it is on
+        self.ended = float("-inf")   # when it closed
 
     # ---- what it knows
     def look_now(self) -> str | None:
@@ -324,6 +330,11 @@ class Pane(Program):
         with contextlib.suppress(TmuxFailed):
             if not (client := client_of(self.me)):
                 return
+            if self.window:  # on a different terminal, and there is one at a time
+                with contextlib.suppress(TmuxFailed, subprocess.TimeoutExpired):
+                    tmux("display-popup", "-C", "-c", self.client)
+                    self.window.wait(TOOK)
+            self.client = client
             tmux("select-pane", "-Z", "-t", self.me, ";", "set-option", "-p", "-u", "-t", self.me, AGAIN)
             self.window = subprocess.Popen(
                 ["tmux", "-u", "display-popup", "-B", "-E", "-c", client, "-t", self.me, "-w", "100%", "-h", "100%",
@@ -335,18 +346,31 @@ class Pane(Program):
         """Opens it again when it closed for that alone: a popup can't grow with its terminal."""
         if self.window is None or self.window.poll() is None:
             return
-        self.window = None
+        self.window, self.ended = None, time.monotonic()
         with contextlib.suppress(TmuxFailed, ValueError, TypeError):
-            if words := tmux("show-options", "-p", "-q", "-v", "-t", self.me, AGAIN).split():
-                self.open_window(Layers.read(words))
+            if (said := self.window_says()) and said != UP:
+                self.open_window(Layers.read(said.split()))
+
+    def window_says(self) -> str:
+        return tmux("show-options", "-p", "-q", "-v", "-t", self.me, AGAIN).strip()
 
     # ---- what he does
     def on(self, event) -> bool:
-        """While the window is open, on its way or about to open again, no key and no click is for the Tray
-        under it."""
+        """While the window is up it hears his terminal, so what comes here is from a different one, such as
+        his phone, and counts. While it opens, closes or opens again, nothing does. Nor does a click or a
+        letter just after it: the second click of two beside it would press what was under it."""
+        self.look_at_window()
         if event == trayterm.Key("focus"):
             self.asked = float("-inf")  # its title shows from now on
-        elif self.window and event != trayterm.Key("blur"):  # also one that ended, until look_at_window
+        elif event == trayterm.Key("blur"):
+            pass
+        elif self.window:
+            is_up = False
+            with contextlib.suppress(TmuxFailed):
+                is_up = self.window_says() == UP
+            if not is_up:
+                return False
+        elif not isinstance(event, trayterm.Key) and time.monotonic() - self.ended < trayview.STILL:
             return False
         return super().on(event)
 

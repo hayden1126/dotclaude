@@ -11,8 +11,8 @@ import trayback
 import traystore
 import trayterm
 import traywindow
-from traylife import PANE_ID, Program, TmuxFailed, settings, tmux
-from traypane import AGAIN, NO_TMUX, Layers
+from traylife import PANE_ID, Program, TmuxFailed, TmuxSlow, settings, tmux
+from traypane import AGAIN, NO_TMUX, UP, Layers
 
 BEHIND = 2.0  # seconds between pictures of the tab behind it
 PANES = "#{pane_id} #{pane_left} #{pane_top} #{pane_width} #{pane_height} #{pane_active} #{window_zoomed_flag}"
@@ -53,9 +53,11 @@ class Window(Program):
             view.steps[layers.guide] = layers.step
         super().__init__(d, at, me, screen, view)
         self.claude, self.client = claude, client
+        self.resumes = layers.field, layers.rev
         self.picture: trayback.Picture | None = None
         self.read_at = self.pictured = float("-inf")
         self.closed_by: str | None = None  # what he closed it with: "ctrl-c", or anything else
+        self.is_warned = False  # that it would lose words
 
     def look_now(self) -> str | None:
         if self.closed_by:
@@ -66,15 +68,13 @@ class Window(Program):
         self.read_store(is_due)
         if is_due:
             self.read_at = traystore.now()
-        with self.trouble():
-            tray = traystore.pane_row(self.d, self.at.scope)
-            if not tray or not tray["id"].startswith(f"{traystore.pane_here(self.me)} "):
-                return "its Tray is gone"
+        if self.is_tray_gone():
+            return "its Tray is gone"
         self.look_at_files(time.monotonic())
         columns, lines = self.screen.size()
         with contextlib.suppress(TmuxFailed, ValueError):
             wide, high = size_of(self.client)
-            if wide > columns or high > lines:
+            if (wide > columns or high > lines) and not self.view.unsaved():
                 self.open_again()
                 return "the terminal has grown"
         if time.monotonic() - self.pictured >= BEHIND:
@@ -83,10 +83,22 @@ class Window(Program):
                 self.picture = picture_of(self.me, self.client, columns, lines)
         return None
 
+    def is_tray_gone(self) -> bool:
+        """Closed, or a newer one took over. One that has said nothing for a while is there as long as its
+        pane is: a store that is locked keeps it from saying so."""
+        with self.trouble():
+            if tray := traystore.pane_row(self.d, self.at.scope):
+                return not tray["id"].startswith(f"{traystore.pane_here(self.me)} ")
+        try:
+            return tmux("display-message", "-p", "-t", self.me, "#{pane_id}").strip() != self.me
+        except TmuxFailed as e:
+            return not isinstance(e, TmuxSlow)
+
     def open_again(self) -> None:
         """Asks the Tray for a new window, at the same place in it."""
-        guide = self.view.guide or 0
-        layers = Layers(int(self.view.is_whole), guide, self.view.steps.get(guide, 0))
+        view, guide = self.view, self.view.guide or 0
+        field = view.typing_on() or 0
+        layers = Layers(int(view.is_whole), guide, view.steps.get(guide, 0), field, view.rev if field else 0)
         tmux("set-option", "-p", "-t", self.me, AGAIN, " ".join(map(str, layers)))
 
     def resized(self) -> None:
@@ -96,18 +108,28 @@ class Window(Program):
     def draw(self) -> None:
         size = self.screen.size()
         if self.board:
+            if self.resumes[0]:
+                self.view.board = self.board
+                self.view.resume(*self.resumes)
+                self.resumes = 0, 0
             self.screen.draw(self.view.draw(self.board, self.picture or trayback.Picture(*size, [], []), *size))
 
     def do_shut(self, by: str) -> None:
+        for item, text in self.view.unsaved().items():
+            self.do_draft(item, text)
+        if self.view.unsaved() and not self.is_warned:
+            self.is_warned = True
+            return self.view.say("The store doesn't answer, so your last words aren't saved. Close again to lose them.")
         self.closed_by = by
 
     def give_focus(self) -> None:
-        """Its last act. After Ctrl-C the focus stays on the Tray, which does nothing on that key, and a zoom
+        """Its last act. After Ctrl-C the focus is on the Tray, which does nothing on that key, and a zoom
         ends, so that he sees where he is."""
         with contextlib.suppress(TmuxFailed):
-            if self.closed_by != "ctrl-c":
-                tmux("select-pane", "-Z", "-t", self.claude)
-            elif tmux("display-message", "-p", "-t", self.me, "#{window_zoomed_flag}").strip() == "1":
+            # He may have moved it meanwhile, on a different terminal.
+            tmux("select-pane", "-Z", "-t", self.me if self.closed_by == "ctrl-c" else self.claude)
+            is_zoomed = lambda: tmux("display-message", "-p", "-t", self.me, "#{window_zoomed_flag}").strip() == "1"
+            if self.closed_by == "ctrl-c" and is_zoomed():
                 tmux("resize-pane", "-Z", "-t", self.me)
 
 
@@ -118,6 +140,12 @@ def draw_window(at_text: str, me: str, claude: str, client: str, layers: Layers)
     at = traystore.At.read(at_text)
     with contextlib.closing(traystore.connect(traystore.store_path())) as d, trayterm.Screen() as screen:
         window = Window(d, at, me, claude, client, screen, layers)
-        if window.run() == "closed":
+        with contextlib.suppress(TmuxFailed):
+            tmux("set-option", "-p", "-t", me, AGAIN, UP)
+        why = window.run()
+        if why in ("closed", "switched off", "its Tray is gone"):
+            with contextlib.suppress(TmuxFailed):
+                tmux("set-option", "-p", "-u", "-t", me, AGAIN)
+        if why == "closed":
             window.give_focus()
     return 0

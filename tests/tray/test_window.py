@@ -16,6 +16,7 @@ import test_pane  # noqa: E402  (by module, or its tests would be collected here
 import trayback  # noqa: E402  (on sys.path through test_pane)
 import traylife  # noqa: E402
 import traypane  # noqa: E402
+import traypopup  # noqa: E402
 import traystore  # noqa: E402
 import traywindow  # noqa: E402
 from trayterm import Key, Mouse, Text, width  # noqa: E402
@@ -244,6 +245,53 @@ class TheGuide(OnAStore):
         self.does("up", "d")  # an arrow ends the talking
         self.assertEqual(self.states(), "x" + "." * 11)
 
+    def test_letters_that_come_together_are_a_word(self):
+        """As from a phone, or while the Tray was busy."""
+        for word in ("hall", "cd ", "lamp", "dump", "pull", "dd", "  "):
+            with self.subTest(word=word):
+                self.does("up", Text(word))
+                self.assertEqual(self.states(), "." * 12)
+                self.assertIsNone(self.view.field)
+        self.does("up", Text("why not"), "d")
+        self.assertEqual(self.states(), "." * 12)
+
+    def test_he_goes_on_writing_in_a_window_that_opened_again(self):
+        self.does("a", Text("why ", True))
+        was = self.view.field, self.view.rev
+        self.start()
+        self.view.resume(*was)
+        self.look()
+        self.does("d", "enter")
+        self.assertEqual(self.states(), "." * 12)
+        self.assertEqual(self.d.execute("select data from event where what='question'").fetchone()[0], "why d")
+        self.does("a")  # nothing typed yet, so there is no telling what the field was for
+        was = self.view.field, self.view.rev
+        self.start()
+        self.view.resume(*was)
+        self.look()
+        self.does("d")
+        self.assertEqual(self.states(), "." * 12)
+        self.does("down", "up", "d")
+        self.assertEqual(self.states(), "x" + "." * 11)
+
+    def test_a_key_is_never_for_a_step_that_has_just_come_in_anothers_place(self):
+        self.clock.now += 1
+        self.look()
+        self.op("withdraw", id=self.steps[0], rev=1, reason="replaced")
+        self.look()
+        self.clock.now += 0.1
+        self.program.on(Text("d"))
+        self.assertEqual(self.item(self.steps[1])["state"], "open")
+        self.does("d")
+        self.assertEqual(self.item(self.steps[1])["state"], "ticked")
+
+    def test_u_takes_back_nothing_outside_the_guide(self):
+        traystore.hayden(self.d, KEY, {"do": "tick", "id": self.loose, "rev": 1, "text": None})
+        self.look()
+        self.does("u")
+        self.assertEqual(self.item(self.loose)["state"], "ticked")
+        self.assertIn("nothing to take back", self.text)
+
     def test_space_is_for_a_part_and_never_for_the_step_that_has_them(self):
         for lost in (Mouse("move", 75, 20), Key("page down")):
             with self.subTest(lost=lost):
@@ -251,17 +299,6 @@ class TheGuide(OnAStore):
                 self.view.selected = None
                 self.does(" ")
                 self.assertEqual(self.states(), "." * 12)
-
-    def test_a_guide_opens_at_its_top(self):
-        self.lines = 12
-        self.is_whole = True
-        self.start()
-        self.does("page down", "page down", "page down")
-        self.view.offsets["step"] = 9
-        self.view.act(("window", self.guide))
-        self.look()
-        self.assertIn("Open the account  ", self.text)
-        self.assertEqual(self.view.offsets["step"], 0)
 
     def test_it_draws_at_any_size(self):
         """With each step in turn, one of them paused and one done again."""
@@ -323,6 +360,27 @@ class TheWhole(OnAStore):
         self.does("ctrl-f")
         self.assertEqual(self.closed, "ctrl-f")
 
+    def test_a_guide_opens_at_its_top(self):
+        self.lines = 9
+        self.look()
+        self.view.act(("window", self.guide))
+        self.look()
+        self.does("page down", "page down")
+        self.assertGreater(self.view.offsets["step"], 0)
+        self.does("esc")
+        self.view.act(("window", self.guide))
+        self.look()
+        self.assertEqual(self.view.offsets["step"], 0)
+
+    def test_a_guide_that_is_folded_here_has_its_keys_in_its_own_window(self):
+        self.does("down")
+        self.view.act(("open", self.guide))
+        self.look()
+        self.view.act(("window", self.guide))
+        self.look()
+        self.does("d")
+        self.assertEqual(self.states(), "x" + "." * 11)
+
     def test_tab_goes_from_box_to_box(self):
         self.op("add", kind="note", title="Good to know")
         self.look()
@@ -381,11 +439,48 @@ class ItsLife(unittest.TestCase):
         program.do_draft.assert_called_once_with(4, "why")
         program.screen.copy.assert_called_once_with("ls")
 
-    def test_no_key_is_for_the_tray_until_it_has_looked_at_a_window_that_ended(self):
+    def test_what_reaches_the_tray_beside_an_open_window(self):
+        """While it is up, his terminal sends the Tray nothing, so a key then is from a different one."""
         pane = self.program(traypane.Pane)
-        pane.window = mock.Mock(poll=lambda: 0)
-        self.assertFalse(pane.on(Text(" ")))
-        pane.view.on.assert_not_called()
+        pane.me, pane.asked, pane.ended, said = "%2", 0.0, float("-inf"), [""]
+        pane.view.on = mock.Mock(return_value=[])
+        events = Text(" "), Mouse("press", 3, 3), Key("ctrl-c")
+        with mock.patch.object(traypane, "tmux", lambda *a: said[0]):
+            for running, option, counts in ((None, "", 0), (None, "up", 3), (None, "1 0 0 0 0", 0), (0, "", 1)):
+                with self.subTest(running=running, option=option):
+                    pane.window, said[0] = mock.Mock(poll=lambda: running), option
+                    pane.view.on.reset_mock()
+                    for event in events:
+                        pane.on(event)
+                    self.assertEqual(pane.view.on.call_count, counts)  # just after it, only a key with a name
+        pane.ended -= 1
+        pane.on(Text(" "))
+        self.assertEqual(pane.view.on.call_count, 2)
+
+    def test_it_keeps_words_the_store_does_not_take(self):
+        window = self.program(traypopup.Window)
+        window.closed_by, window.is_warned = None, False
+        window.do_draft, window.view.unsaved = mock.Mock(), lambda: {4: "why"}
+        window.do_shut("esc")
+        self.assertIsNone(window.closed_by)
+        self.assertIn("aren't saved", window.view.say.call_args[0][0])
+        window.do_shut("esc")
+        self.assertEqual(window.closed_by, "esc")
+
+    def test_a_tray_that_says_nothing_for_a_while_is_still_there(self):
+        window = self.program(traypopup.Window)
+        window.d, window.at, window.me = None, mock.Mock(scope="k/x"), "%2"
+        here = f"{traystore.pane_here('%2')} 77"
+        with mock.patch.object(traystore, "pane_row") as row, mock.patch.object(traypopup, "tmux") as tmux:
+            row.return_value = {"id": here}
+            self.assertFalse(window.is_tray_gone())
+            row.return_value = {"id": "a newer one"}
+            self.assertTrue(window.is_tray_gone())
+            row.return_value = None  # a locked store keeps it from saying so
+            tmux.return_value = "%2"
+            self.assertFalse(window.is_tray_gone())
+            tmux.side_effect = traylife.TmuxFailed
+            self.assertTrue(window.is_tray_gone())
 
 
 class InTmux(test_pane.InTmux):
@@ -634,6 +729,34 @@ class TheWindow(InTmux):
         self.assertTrue(was)
         time.sleep(2)
         self.assertEqual(popup(), was)
+
+    def test_it_grows_while_he_writes(self):
+        self.in_window()
+        self.open_guide()
+        self.press("a", "w", "h", "y")
+        self.term("resize-window", "-t", "o", "-x", "200", "-y", "50")
+        edge = lambda: next((len(row.rstrip()) for row in self.seen().splitlines() if " close " in row), 0)
+        self.wait(lambda: self.show("#{client_width}", "t:") and edge() > 165, "it didn't grow", 15)
+        self.press("d", "Enter")
+        self.wait(lambda: [r[0] for r in self.d.execute("select data from event where what='question'")] == ["whyd"],
+                  self.seen())
+        self.assertEqual(self.states(), "." * 12)
+
+    def test_the_tray_answers_a_second_terminal(self):
+        self.in_window()
+        self.term("new-session", "-d", "-s", "o2", "-x", "188", "-y", "47",
+                  f"env -u TMUX -u TMUX_PANE tmux -u -S {self.sock} attach -t t")
+        there = lambda: self.term("capture-pane", "-p", "-t", "o2")
+        self.wait(lambda: "Owned by the shop" in there(), "no second terminal")
+        self.assertNotIn(" close ", there())
+        for key in ("Down", "d"):
+            time.sleep(0.6)
+            self.term("send-keys", "-t", "o2", key)
+        self.wait(lambda: self.states()[0] == "x", there())
+        self.assertIn(" close ", self.seen())
+        time.sleep(0.6)
+        self.term("send-keys", "-t", "o2", "C-f")
+        self.wait(lambda: " close " in there() and " close " not in self.seen(), "it didn't move over")
 
     def test_with_two_trays_in_a_tab_it_opens_the_one_beside_him(self):
         tray = self.with_tray()
