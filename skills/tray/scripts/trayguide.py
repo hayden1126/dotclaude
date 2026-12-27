@@ -191,6 +191,8 @@ def fields(view, step: dict, steps: list[dict], columns: int, indent: int) -> li
     if step["body"].get("ask") and not traysteps.is_done(step) and (
             writes == "" or view.draft(step) or not traysteps.is_paused(step, steps)):
         return [*out, *view.typing_rows(step, columns, indent)]
+    if not step["body"].get("ask") and view.draft(step):  # a value he was typing when a session took the question away
+        out += view.unsent_rows(step, columns, indent, [""])
     if step["body"].get("ask") and step["answer"]:
         out.append(Line([Seg(f"{pad}{view.icons.done} ", GREEN), Seg(in_a_row(step["answer"]), WHITE)]))
     return out

@@ -248,6 +248,20 @@ class TheGuide(OnAStore):
         self.clock.now += 1
         self.assertEqual(pane.on(Text("x")), [("item", "remove", self.guide, 1)])
 
+    def test_a_key_the_store_missed_is_not_kept_once_the_question_goes(self):
+        self.op("edit", id=self.steps[5], rev=1, body={})
+        self.look()
+        self.does(*["down"] * 3, "d")
+        with mock.patch.object(traystore, "keep_draft", side_effect=traystore.sqlite3.OperationalError("locked")):
+            self.program.on(Text("sk-" + "ant-" + "a1" * 20, True))
+        self.op("edit", id=self.steps[3], rev=1, body={"text": "Click"})
+        self.program.stamp = None
+        self.program.read_store(False)
+        self.view.draw(self.program.board, trayback.Picture(150, 44, [], []), 150, 44)
+        self.look()
+        self.assertNotIn("a1a1", "\n".join(self.d.iterdump()) + self.text)
+        self.assertIn("never go on the Tray", self.text)
+
     def test_a_key_never_reaches_the_store(self):
         self.does(*["down"] * 3)
         for step in self.steps[1:2]:
@@ -543,16 +557,81 @@ class TheGuide(OnAStore):
             self.assertIsNone(pane.selected)
 
     def test_a_value_he_was_typing_when_none_is_asked_for_any_more(self):
-        """It stays where he sees it, as a question, and ticks nothing."""
+        """It stays where he sees it, for him to copy or clear, and goes out as nothing else."""
         self.does(*["down"] * 3, "d", Text("dom_1", True))
         self.op("edit", id=self.steps[5], rev=1, body={})  # its commands use the value
         self.op("edit", id=self.steps[3], rev=1, body={"text": "Click Deploy"})
         self.look()
-        self.assertIn("dom_1", self.text)
-        self.assertIn("Your question goes with this step", self.text)
-        self.does("enter", "enter")
+        self.assertIn("it asks for no value any more. Your words are kept with it, not sent.", self.text)
+        self.assertRegex(self.text, r"not sent: dom_1 .* copy .* clear ")
+        self.does(Text("2", True), "enter", "enter")  # still a part of his text, until he ends it
         self.assertEqual(self.item(self.steps[3])["state"], "open")
-        self.assertEqual(self.d.execute("select data from event where what='question'").fetchone()[0], "dom_1")
+        self.assertEqual(self.d.execute("select count(*) from event where actor='Hayden'").fetchone()[0], 0)
+        self.assertRegex(self.text, "not sent: dom_12 ")
+        self.does("a", Text("which?", True), "enter")
+        self.assertRegex(self.text, "not sent: dom_12 ")
+        self.click("clear")
+        self.assertNotIn("dom_1", self.text)
+        self.assertEqual(self.d.execute("select count(*) from draft").fetchone()[0], 0)
+
+    def test_the_same_as_the_window_opens_again(self):
+        self.op("edit", id=self.steps[5], rev=1, body={})
+        self.look()
+        self.does(*["down"] * 3, "d", Text("dom_1", True))
+        p, was = self.program, (self.view.field, self.view.doing, self.view.at, self.view.rev)
+        self.op("edit", id=self.steps[3], rev=1, body={"text": "Click"})
+        p.view = traywindow.WindowView(traylife.Settings(), False, self.guide)
+        p.view.clock, p.resumes = self.clock, was
+        p.board = p.stamp = p.picture = p.warned = None
+        p.screen.size.return_value = (150, 44)
+        p.read_store(True)
+        traypopup.Window.draw(p)
+        p.on(Text("x"))
+        self.assertEqual([tuple(r) for r in self.d.execute("select * from draft")], [(self.steps[3], "dom_1x")])
+
+    def test_words_missed_on_one_step_for_two_things(self):
+        self.op("edit", id=self.steps[5], rev=1, body={})
+        self.look()
+
+        def show():
+            self.clock.now += 1
+            self.program.stamp = None
+            self.program.read_store(False)
+            self.view.draw(self.program.board, trayback.Picture(150, 44, [], []), 150, 44)
+        self.does(*["down"] * 3, "a")
+        with mock.patch.object(traystore, "keep_draft", side_effect=traystore.sqlite3.OperationalError("locked")):
+            self.program.on(Text("Which", True))
+        for event in Key("esc"), Text("d"), Text("dom", True):
+            show()
+            self.program.on(event)
+        show()
+        self.op("edit", id=self.steps[3], rev=1, body={"text": "Click"})
+        show()
+        self.look()
+        self.assertIn("Which", self.text)
+        self.assertIn("not sent: dom ", self.text)
+
+    def test_what_fails_is_said_until_that_works_again(self):
+        p = self.program
+        with mock.patch.object(traystore, "board", side_effect=traystore.sqlite3.DatabaseError("malformed")):
+            p.stamp = None
+            p.read_store(True)
+            with mock.patch.object(traypopup, "tmux", return_value="%2\n"):
+                traypopup.Window.is_tray_gone(p)
+            self.assertIn("malformed", p.view.trouble)
+        self.look()
+        self.assertEqual(p.view.trouble, "")
+
+    def test_that_words_are_not_saved_is_said_until_they_are(self):
+        self.does("a")
+        p = self.program
+        p.warned = p.closed_by = None
+        with mock.patch.object(traystore, "keep_draft", side_effect=traystore.sqlite3.OperationalError("locked")):
+            p.on(Text("why", True))
+            traypopup.Window.do_shut(p, "esc")
+        self.assertIn("aren't saved", self.view.message)
+        self.look()
+        self.assertNotIn("aren't saved", self.text)
 
     def test_a_letter_on_a_step_below_the_edge_brings_it_into_sight(self):
         for n in range(8):

@@ -138,6 +138,7 @@ class TheScreen(unittest.TestCase):
         for nasty in ("\x1b]52;c;eA==\x07", "\x9b2J", "a\rb", "a\u202eb", "a\u200bb", "\x7f", "\x00"):
             self.assertTrue(trayterm.safe(nasty).isprintable(), nasty)
         self.assertEqual(trayterm.safe("a\n\tb", keep="\n\t"), "a\n\tb")
+        self.assertEqual(trayterm.Keys().feed("\x1b[200~Which\xa0plan\u3000b\x1b[201~".encode()), [Text("Which plan b", True)])
 
     def test_wide_and_combining_characters(self):
         for text, want in (("abc", 3), ("你好", 4), ("e\u0301", 1), ("", 0), ("✍☝🏋", 6), ("㉈䷀", 4),

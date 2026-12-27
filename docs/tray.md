@@ -58,9 +58,9 @@ The guide itself can say what the session does after the last step (`then`).
 **What he can do on a step:** tick it or paste its value, say that it didn't work, say that it looks
 wrong, and ask about it. He can take a tick, a value or "looks wrong" back. A value he took back goes
 back into his field, to change and send again. What he begins to write as a question, as "didn't work",
-as "looks wrong" and as the value are four texts, each kept until he sends or clears it. When an edit
-takes away the question that the value was for, that text joins the one he had begun as a question. The step
-says how long ago a session last wrote it.
+as "looks wrong" and as the value are four texts, each kept until he sends or clears it. No edit
+turns one into another: when a step asks for no value any more, the one he had begun stays on it as "not
+sent", to copy or clear. The step says how long ago a session last wrote it.
 
 **"Looks wrong" pauses the step,** and every step that needs it, at any depth. A withdrawn step no
 longer counts there. The store refuses a tick or value on a paused step. The pause ends when the session

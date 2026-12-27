@@ -20,7 +20,7 @@ from typing import NamedTuple
 import traystore
 import trayterm
 import trayview
-from traylife import ASK_IDLE, LOOK, PANE_ID, TOOK, Program, TmuxFailed, TmuxSlow, settings, tmux
+from traylife import ASK_IDLE, LOOK, NOT_SAVED, PANE_ID, TOOK, Program, TmuxFailed, TmuxSlow, settings, tmux
 
 NO_TMUX = 3        # exit code of `open`: no tmux here, so there will be no pane
 WIDTHS = (52, 60, 44)  # columns, in the order the width key steps through
@@ -252,7 +252,7 @@ class Pane(Program):
     def tell(self, shown: str) -> bool:
         """The beat. False: a newer pane has the place. It needn't outlast a power cut, so it
         doesn't wait for the disk as his ticks do."""
-        with self.trouble():
+        with self.trouble("beat"):
             self.d.execute("PRAGMA synchronous=NORMAL")
             try:
                 is_mine = traystore.pane_beat(self.d, self.at.scope, self.name, self.beside, shown,
@@ -332,7 +332,7 @@ class Pane(Program):
         for words in self.view.unsaved():
             self.do_draft(*words)
         if self.view.unsaved():
-            return self.view.say("The store doesn't answer, so your last words aren't saved. Open the window once they are.")
+            return self.view.say(f"{NOT_SAVED} Open the window once they are.")
         self.open_window(Layers(guide is None, guide or 0, self.view.steps.get(guide, 0)))
 
     def open_window(self, layers: Layers, client: str = "") -> None:

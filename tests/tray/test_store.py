@@ -235,6 +235,31 @@ class Guides(Store):
         with self.assertRaisesRegex(traystore.Refused, why):
             self.him(do, item, text)
 
+    def test_an_edit_with_the_same_words_is_no_answer(self):
+        for do in ("problem", "question"):
+            with self.subTest(do=do):
+                guide, (a, b) = self.guide({"copy": "run x"}, {"needs": [1]})
+                self.him(do, a, "bad")
+                got = self.op("edit", id=a, rev=self.rev(a), body={"copy": "run x"})
+                self.assertIn("reply", got.get("error", ""))
+                self.assertIn("reply", self.op("edit", id=a, rev=self.rev(a), waits=True)["note"])
+                self.op("reply", id=a, rev=self.rev(a), text="It is right.")
+                self.assertEqual(self.op("edit", id=a, rev=self.rev(a), body={"copy": "run x"}), {"id": a, "rev": self.rev(a)})
+                self.op("withdraw", id=guide, rev=self.rev(guide), reason="done")
+
+    def test_the_lead_hears_a_question_on_a_step_he_then_ticked(self):
+        guide, (a, b) = self.guide("A", "B")
+        self.him("question", a, "why?")
+        self.him("tick", a)
+        self.op("finished", seqs=self.confirm()["seqs"])
+        self.op("withdraw", id=guide, rev=self.rev(guide), reason="done")
+        self.him("untick", guide)
+        self.clock += traystore.GONE + 1
+        self.assertIn('"why?"', self.op("turn", "main", lead=True)["alone"])
+
+    def test_a_long_text_beside_add_is_told_where_it_goes(self):
+        self.assertIn("body.text", self.op("add", kind="note", title="x", text="y" * 2500)["error"])
+
     def test_a_field_that_a_change_does_not_take_is_refused(self):
         """Passed over, the session would go on as if he saw it."""
         guide, (a,) = self.guide({"copy": "run x"})
@@ -251,27 +276,25 @@ class Guides(Store):
                 self.assertIn(f"{field}: {action} takes", self.op(action, **more).get("error", ""))
         self.assertTrue(self.drawn()[a]["wrong"])
 
-    def test_a_late_key_keeps_his_other_words(self):
-        """Typed before the Tray had seen that the step asks for nothing any more."""
-        for late, act, whole in (("why i", "question", "why i dom_1"), ("dom_12", "", "why dom_12")):
-            with self.subTest(act=act):
-                guide, (a,) = self.guide({"ask": "?"})
-                traystore.keep_draft(self.d, a, "dom_1")
-                traystore.keep_draft(self.d, a, "why", "question")
-                self.op("edit", id=a, rev=1, body={"text": "x"})
-                words = lambda: self.drawn()[a]["asides"]["question"]
-                traystore.keep_draft(self.d, a, late, act, 1)
-                self.assertEqual(words(), whole)
-                traystore.keep_draft(self.d, a, "both", "question", 2)  # now he has seen them as one
-                self.assertEqual(words(), "both")
-                self.op("withdraw", id=guide, rev=self.rev(guide), reason="done")
-
-    def test_a_late_key_that_may_not_be_kept_is_refused(self):
-        guide, (a,) = self.guide({"ask": "?"})
+    def test_his_texts_stay_what_they_are_when_the_question_goes(self):
+        """Also with a key typed before the Tray had seen that the step asks for nothing any more."""
+        guide, (a, b) = self.guide({"ask": "?"}, "B")
+        words = lambda: (self.drawn()[a]["draft"], self.drawn()[a]["asides"])
+        traystore.keep_draft(self.d, a, "dom_1")
+        traystore.keep_draft(self.d, a, "why", "question")
         self.op("edit", id=a, rev=1, body={"text": "x"})
+        self.assertEqual(words(), ("dom_1", {"question": "why"}))
+        traystore.keep_draft(self.d, a, "why i", "question")
+        traystore.keep_draft(self.d, a, "dom_12")
+        self.assertEqual(words(), ("dom_12", {"question": "why i"}))
         with self.assertRaises(traystore.Refused):
-            traystore.keep_draft(self.d, a, "sk-" + "ant-" + "a1" * 20, "", 1)
-        self.assertNotIn("a1a1", str(self.drawn()[a]))
+            traystore.keep_draft(self.d, a, "sk-" + "ant-" + "a1" * 20)
+        self.assertEqual(words(), ("", {"question": "why i"}))
+        traystore.keep_draft(self.d, a, "dom_1")
+        self.him("question", a, "why is that?")
+        self.assertEqual(words(), ("dom_1", {}))
+        self.op("edit", id=a, rev=self.rev(a), body={"ask": "?"})  # and it is in its field again
+        self.assertEqual(words(), ("dom_1", {}))
 
     def test_the_lead_hears_of_a_pause_that_came_back(self):
         guide, (a, b) = self.guide("A", "B")
@@ -496,20 +519,6 @@ class Guides(Store):
         traystore.keep_draft(self.d, a, "", "problem")
         self.him("value", a, "dom_1")
         self.assertEqual(words(a), ("", {}))
-
-    def test_what_he_typed_as_a_value_is_a_question_once_none_is_asked_for(self):
-        guide, (a, b) = self.guide({"ask": "?"}, "B")
-        words = lambda: (self.drawn()[a]["draft"], self.drawn()[a]["asides"])
-        traystore.keep_draft(self.d, a, "dom_1")
-        traystore.keep_draft(self.d, a, "why", "question")
-        self.op("edit", id=a, rev=1, body={"text": "x"})
-        self.assertEqual(words(), ("", {"question": "why dom_1"}))
-        traystore.keep_draft(self.d, a, "why dom_1?", "question")
-        self.assertEqual(words(), ("", {"question": "why dom_1?"}))
-        self.him("question", a, "why dom_1?")
-        self.assertEqual(words(), ("", {}))
-        traystore.keep_draft(self.d, a, "late")  # typed before the Tray had seen the edit
-        self.assertEqual(words(), ("", {"question": "late"}))
 
     def test_a_finished_step_stays_until_its_guide_goes(self):
         guide, (a, b, c) = self.guide("A", "B", {"ask": "?"})

@@ -85,9 +85,14 @@ def settings() -> Settings:
     return Settings(host if isinstance(host, str) else None, said.get("icons") == "plain")
 
 
+NOT_SAVED = "The store doesn't answer, so your last words aren't saved."
+
+
 # ---- a program on the screen ------------------------------------------------------------------
 class Program:
     """me: the Tray's own pane."""
+
+    failed = ""  # which use of the store failed last
 
     def __init__(self, d: sqlite3.Connection, at: traystore.At, me: str, screen: trayterm.Screen,
         view: trayview.View,
@@ -116,7 +121,9 @@ class Program:
         """is_due: also when nobody wrote to it, since times pass."""
         for words in self.view.unsaved() if is_due else ():
             self.do_draft(*words)  # before the store is read, or the older text would count again
-        with self.trouble():
+        if self.view.message.startswith(NOT_SAVED) and not self.view.unsaved():
+            self.view.say("")
+        with self.trouble("items"):
             stamp = self.d.execute("PRAGMA data_version").fetchone()[0]
             if stamp != self.stamp or is_due:
                 self.board, self.stamp = traystore.board(self.d, self.at), stamp
@@ -154,12 +161,15 @@ class Program:
         return [*([own] if own else []), os.path.dirname(self.at.common)]
 
     @contextlib.contextmanager
-    def trouble(self):
-        """A store that is locked or full doesn't end the pane: it says so, and looks again."""
+    def trouble(self, what: str):
+        """A store that is locked or full doesn't end the pane: it says so, and looks again. what: which use of it
+        this is, since one that goes well says nothing about a different one that failed."""
         try:
             yield
-            self.view.trouble = ""
+            if self.failed == what:
+                self.view.trouble = ""
         except sqlite3.Error as e:
+            self.failed = what
             self.view.trouble = f"The Tray's store doesn't answer ({e})"
 
     # ---- what he does
@@ -196,7 +206,7 @@ class Program:
         self.stamp = None
 
     def do_opened(self, item: int, rev: int) -> None:
-        with self.trouble():
+        with self.trouble("opened"):
             traystore.opened(self.d, self.at.key, item, rev)
         self.stamp = None
 
@@ -205,7 +215,7 @@ class Program:
         whether it is a text that may be kept."""
         at = trayview.slot(item, act)
         try:
-            traystore.keep_draft(self.d, item, text, act, self.view.seen_at.get(at, 0))
+            traystore.keep_draft(self.d, item, text, act)
         except traystore.Refused as e:
             self.view.drafts[at] = ""
             self.view.missed.discard(at)

@@ -576,7 +576,7 @@ def left_alone(d: sqlite3.Connection, at: At) -> str:
                          "done<(select max(seq) from event where event.item=id))) "
                          "order by scope, id",
                          (f"{at.key}/%", at.scope, NOT_FOR_THE_TRAY)).fetchall():
-        facts = facts_of(d, row["id"]) if row["parent"] and row["state"] == "open" else {"wrong": 0, "asked": 0}
+        facts = facts_of(d, row["id"]) if row["parent"] and row["state"] != "closed" else {"wrong": 0, "asked": 0}
         is_unanswered = bool(facts["wrong"] or facts["asked"])  # then a turn that ended on it finished nothing
         # A guide that a session opens again opens its steps, which says nothing on what he did there. Nor does
         # one it closed, where he waits for an answer on a step now that the guide is open again.
@@ -750,8 +750,10 @@ def checked(request) -> dict:
     different name (a lane, an author) as not there: who asks comes from `who` alone."""
     if not isinstance(request, dict):
         raise Refused("the request must be a JSON object")
-    return {name: check(request[name], name) for name, check in FIELDS.items()
-            if request.get(name) is not None}
+    given = {name: request[name] for name in FIELDS if request.get(name) is not None}
+    if isinstance(action := given.get("action"), str) and action in TAKES:
+        check_fields(action, given)  # first, or a session would learn how to write what doesn't go there
+    return {name: FIELDS[name](value, name) for name, value in given.items()}
 
 
 def needed(request: dict, name: str):
@@ -1100,7 +1102,14 @@ def edit(d: sqlite3.Connection, at: At, request: dict) -> dict:
     if new == old and not again:
         if row["state"] == "closed":
             raise Refused(f"T{row['id']} is still closed: only new words, in its title or body, open it again")
-        return {"id": row["id"], "rev": row["rev"]}
+        out = {"id": row["id"], "rev": row["rev"]}
+        said = facts_of(d, row["id"]) if guide else {"wrong": False, "asked": False}
+        if not (said["wrong"] or said["asked"]):
+            return out
+        note = f"Hayden still waits for your answer on T{row['id']}, and the words it had are none: use action reply"
+        if "title" in request or "body" in request:
+            raise Refused(note)
+        return {**out, "note": note}
     check_details(body, row["kind"], bool(guide))
     if guide:
         check_filled(d, row, body.get("fills"))
@@ -1209,7 +1218,6 @@ def op(d: sqlite3.Connection, at: At, session: str, request) -> dict:
         if action == "show":
             return show(d, at, request)
         if action in ("add", "edit", "withdraw", "reply"):
-            check_fields(action, request)
             reads(d, at, session)
             return {"add": add, "edit": edit, "withdraw": withdraw, "reply": reply}[action](d, at, request)
     raise Refused(f"action must be one of {', '.join(CLAUDES)}")
@@ -1237,8 +1245,7 @@ def hayden(d: sqlite3.Connection, scope_key: str, act: dict) -> dict:
                   (state, answer, reason, row["id"]))
         d.execute("update item set opened=words where id=?", (row["parent"],))
         if text is not None:  # he has sent what he was typing
-            is_one = row["parent"] and "ask" not in json.loads(row["body"])
-            drop_draft(d, row["id"], do if do in ASIDES else "", is_one)
+            drop_draft(d, row["id"], do if do in ASIDES else "")
         if row["kind"] == "guide" and do == "remove":
             close_steps(d, row["id"], GUIDE)
         elif row["kind"] == "guide" and do == "untick":
@@ -1309,20 +1316,15 @@ def tick_part(d: sqlite3.Connection, scope_key: str, item: int, rev: int, text: 
         d.execute("update item set opened=words where id in (?,?)", (item, row["parent"]))
 
 
-def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "", rev: int | None = None) -> None:
+def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "") -> None:
     """What he has typed on an item so far: as one of ASIDES, or for the item itself. It is his alone: no session
-    is told. Raises Refused for a key where an item asks for a value, and keeps nothing then.
-    rev: the item's as he typed it, or None for the present one. A session may have taken the question away since.
-    Then he hasn't seen that his value and his question are one text now, so the one he typed takes the place of
-    itself alone."""
+    is told. Each of those texts stays what it was typed for, whatever a session does with the item, and only its
+    sending or his clearing removes it. Raises Refused for a key as a value, and keeps nothing then."""
+    row = d.execute("select kind, parent from item where id=?", (item,)).fetchone()
+    is_value = not act and row and (row["kind"] == "waiting" or row["parent"])
+    is_secret = is_value and traysteps.SECRET.search(text)
     with transaction(d):
-        row = d.execute("select kind, parent, body, rev from item where id=?", (item,)).fetchone()
-        is_asked = row and (row["kind"] == "waiting" or "ask" in json.loads(row["body"]))
-        is_one = bool(row and row["parent"] and not is_asked and rev in (None, row["rev"]))
-        if is_one:
-            act = act or "question"  # as aside_of has it
-        is_secret = not act and row and (is_asked or row["parent"]) and traysteps.SECRET.search(text)
-        drop_draft(d, item, act, is_one)
+        drop_draft(d, item, act)
         if text and not is_secret:
             d.execute("insert into aside values(?,?,?)" if act else "insert into draft values(?,?)",
                       (item, act, text) if act else (item, text))
@@ -1332,7 +1334,7 @@ def keep_draft(d: sqlite3.Connection, item: int, text: str, act: str = "", rev: 
 
 def offer_value(d: sqlite3.Connection, item: int) -> None:
     """Puts an answer or value that no longer stands back where he typed it, as words he hasn't sent, unless he
-    has begun a new one there. Not on a step that asks for no value any more: he would never see it there."""
+    has begun a new one there. Not on a step that asks for no value any more: he could do nothing with it."""
     row = d.execute("select parent, body from item where id=?", (item,)).fetchone()
     if row["parent"] and "ask" not in json.loads(row["body"]):
         return
@@ -1341,22 +1343,11 @@ def offer_value(d: sqlite3.Connection, item: int) -> None:
               "and later.what='tick' and later.seq>event.seq) order by seq desc limit 1", (item,))
 
 
-def drop_draft(d: sqlite3.Connection, item: int, act: str = "", is_one: bool = False) -> None:
-    """is_one: he has seen his value as a part of his question, as aside_of shows it."""
+def drop_draft(d: sqlite3.Connection, item: int, act: str = "") -> None:
     if act:
         d.execute("delete from aside where item=? and act=?", (item, act))
-    if not act or act == "question" and is_one:
+    else:
         d.execute("delete from draft where item=?", (item,))
-
-
-def aside_of(item: dict, asides: dict[str, str]) -> dict:
-    """An item with his words beside it. On a step that asks for no value now, what he typed as one is shown
-    as a question, since nothing else there would show it. `apart`: the two, for a Tray that has words the store
-    couldn't take."""
-    if item["parent"] and "ask" not in item["body"] and item["draft"]:
-        words = asides.get("question", ""), item["draft"]
-        item, asides = {**item, "draft": "", "apart": words}, {**asides, "question": " ".join(filter(None, words))}
-    return {**item, "asides": asides}
 
 
 def opened(d: sqlite3.Connection, key: str, item: int, rev: int) -> None:
@@ -1379,8 +1370,8 @@ def shown_items(d: sqlite3.Connection, where: str, *args) -> list[dict]:
     asides: dict[int, dict[str, str]] = {}
     for item, act, text in d.execute("select * from aside"):
         asides.setdefault(item, {})[act] = text
-    return [aside_of({**dict(row), "body": json.loads(row["body"]), "new": bool(row["new"]),
-                      "waits": bool(row["waits"])}, asides.get(row["id"], {})) for row in rows.fetchall()]
+    return [{**dict(row), "body": json.loads(row["body"]), "new": bool(row["new"]), "waits": bool(row["waits"]),
+             "asides": asides.get(row["id"], {})} for row in rows.fetchall()]
 
 
 STEP_FACTS = ("parts", "wrong", "asked", "again", "talk", "was", "seq")

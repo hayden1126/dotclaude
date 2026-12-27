@@ -118,7 +118,6 @@ class View:
         self.cut: int | None = None  # the item he was typing on when the field went away under him
         self.at = self.rev = 0  # where in his text, and the item's rev as he began
         self.missed: set = set()  # the slots whose words the store couldn't take
-        self.seen_at: dict = {}  # slot -> the item's rev as he last saw his words there with the store's
         self.acted = float("-inf")  # when a letter last came, or the store's answer to one
         self.letter_was = ""  # which one
         self.was_key = False  # whether it counted as a key
@@ -392,10 +391,10 @@ class View:
             return [Seg(" " * columns)]
         return [Seg(" " * (columns - 1)), Seg("▍", None, target=target, back=FIELD)]
 
-    def unsent_rows(self, item: dict, columns: int, indent: int) -> list[Line]:
-        """What he typed on an item that is folded away by now."""
+    def unsent_rows(self, item: dict, columns: int, indent: int, acts: list[str] | None = None) -> list[Line]:
+        """What he typed where no field is for it now, as on an item that is folded away. acts: what for, or all."""
         out = []
-        for act in self.unsent(item):
+        for act in self.unsent(item) if acts is None else acts:
             here = (item["id"], *((act,) if act else ()))
             out.append(Line(spread([Seg(" " * indent + "not sent: ", YELLOW), Seg(in_a_row(self.draft(item, act)), TEXT)],
                                    [chip("copy", "copy draft", *here), chip("clear", "clear", *here)],
@@ -897,8 +896,6 @@ class View:
         act = self.doing if act is None else act
         self.reveal = ("typing", item)
         self.drafts[slot(item, act)] = text
-        if known := self.item(item):
-            self.seen_at.setdefault(slot(item, act), known["rev"])
         return [("draft", item, text, *((act,) if act else ()))]
 
     # ---- the field
@@ -916,9 +913,6 @@ class View:
         read since. The item he is typing on may have gone meanwhile."""
         there = {slot(i["id"], act): text for i in self.all_items(board) for act, text in (
             ("", i["draft"]), *((act, i.get("asides", {}).get(act, "")) for act in trayguide.SAYS))}
-        item = self.item(self.typing_on()) if self.typing_on() is not None else None
-        if item and item.get("parent") and "ask" not in item["body"]:
-            self.join_words(item, there[slot(item["id"], "question")])
         kept, number = {}, None if self.typing_on() is None else slot(self.typing_on(), self.doing)
         for n, text in self.drafts.items():
             if n not in there:
@@ -928,38 +922,20 @@ class View:
                 kept[n] = text
             elif n == number:
                 kept[n] = there[n]
-                if there[n] != text and not ("apart" in item and there[n].startswith(text)):
-                    self.at = len(there[n])  # he went on with it in a different Tray
+                if there[n] != text:  # he went on with it in a different Tray
+                    self.at = len(there[n])
         self.drafts, self.missed = kept, self.missed & kept.keys()
-        now = {i["id"]: i["rev"] for i in self.all_items(board)}
-        self.seen_at = {n: self.seen_at.get(n, 0) if n in self.missed else now.get(n[0] if type(n) is tuple else n, 0)
-                        for n in kept}
         if self.field is None:
             return
         item = self.item(self.field)
         is_about = item and item.get("parent") and self.doing and item["state"] != "closed"
-        if item is None or item["state"] != "open" and not is_about:  # he can ask about a finished step too
-            self.said(self.field, "it is gone" if item is None else "it was closed while you wrote."
-                      + (" Your words are kept with it, not sent." if self.draft(item, self.doing) else ""))
+        is_unasked = item and item.get("parent") and not self.doing and "ask" not in item["body"]
+        if item is None or is_unasked or item["state"] != "open" and not is_about:  # he can ask about a finished step too
+            why = "it is gone" if item is None else "it was closed while you wrote." if item["state"] != "open" \
+                else "it asks for no value any more."
+            kept = item and self.draft(item, self.doing)
+            self.said(self.field, why + (" Your words are kept with it, not sent." if kept else ""))
             self.cut_off()
-
-    def join_words(self, item: dict, stored: str) -> None:
-        """The step he is typing on asks for no value any more, so the store shows his value as a part of his
-        question. Here the same is done with what the store couldn't take, which it doesn't know."""
-        value, question = item["id"], slot(item["id"], "question")
-        was, typed = item.get("apart", (stored, ""))
-        if not self.doing:
-            self.doing, text = "question", self.drafts.pop(value, "")
-            if value in self.missed:
-                before = self.drafts[question] if question in self.missed else was
-                self.at += len(before) + 1 if before else 0
-                self.missed = self.missed - {value} | {question}
-                text = " ".join(filter(None, (before, text)))
-        elif question in self.missed and typed and self.seen_at.get(question) != item["rev"]:
-            text = " ".join(filter(None, (self.drafts[question], typed)))
-        else:
-            return
-        self.drafts[question], self.seen_at[question] = text, item["rev"]
 
     def field_key(self, name: str) -> list[tuple]:
         number = self.typing_on()

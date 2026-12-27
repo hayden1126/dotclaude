@@ -57,8 +57,12 @@ class Mouse(NamedTuple):
 
 
 def safe(text: str, keep: str = "") -> str:
-    """The text with nothing in it that a terminal acts on or that he couldn't see."""
-    return "".join(c for c in text if c in keep or c.isprintable())
+    """The text with nothing in it that a terminal acts on or that he couldn't see. A space of a different kind, as
+    web pages have between words, becomes a plain one."""
+    if text.isprintable():
+        return text
+    return "".join(" " if unicodedata.category(c) == "Zs" else c for c in text
+                   if c in keep or c.isprintable() or unicodedata.category(c) == "Zs")
 
 
 @functools.cache

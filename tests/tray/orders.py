@@ -529,7 +529,7 @@ class Story:
             empty = self.away.get(item.lane) == LONG_GONE or (
                 item.lane in self.away and item.lane in self.parked)
             if key_of(item.lane) == key_of(lead) and empty and not item.was:
-                is_unanswered = item.guide and item.state == "open" and self.is_unanswered(item)
+                is_unanswered = item.guide and item.state != "closed" and self.is_unanswered(item)
                 is_told_whole = item.state in ("ticked", "answered") or is_unanswered  # as when the lane closes
                 is_ended = lambda act: act.number in item.ended and not is_told_whole
                 acts = item.before * bool(is_unanswered) + item.since

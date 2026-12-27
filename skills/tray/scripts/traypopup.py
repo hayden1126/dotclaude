@@ -12,7 +12,7 @@ import trayback
 import traystore
 import trayterm
 import traywindow
-from traylife import PANE_ID, Program, TmuxFailed, TmuxSlow, settings, tmux
+from traylife import NOT_SAVED, PANE_ID, Program, TmuxFailed, TmuxSlow, settings, tmux
 from traypane import AGAIN, DOING, NO_TMUX, UP, Layers
 
 BEHIND = 2.0  # seconds between pictures of the tab behind it
@@ -91,7 +91,7 @@ class Window(Program):
     def is_tray_gone(self) -> bool:
         """Closed, or a newer one took over. One that has said nothing for a while is there as long as its
         pane is: a store that is locked keeps it from saying so."""
-        with self.trouble():
+        with self.trouble("beat"):
             if tray := traystore.pane_row(self.d, self.at.scope):
                 return not tray["id"].startswith(f"{traystore.pane_here(self.me)} ")
         try:
@@ -130,7 +130,7 @@ class Window(Program):
             return
         if self.view.unsaved() and (self.warned is None or start - self.warned < READING):
             self.warned = math.inf
-            return self.view.say("The store doesn't answer, so your last words aren't saved. Close again to lose them.")
+            return self.view.say(f"{NOT_SAVED} Close again to lose them.")
         self.closed_by = by
 
     def give_focus(self) -> None:
