@@ -1,7 +1,8 @@
 # Dated reminders for delegation upkeep, read by `delegation-ledger due`.
 #
 # From its date on, each item is printed at every session start until it is removed from this
-# file. Remove it in the same change as the work it asks for. This file is separate from
+# file. Remove it, or move its date, in the same change as the work it asks for, in a lane or
+# worktree that isn't installed (no session can edit the installed copy). This file is separate from
 # policy.toml on purpose: the policy hook fails closed on a malformed policy.toml, and a typo
 # in a reminder must never block a delegated agent. A malformed due.toml only silences the
 # reminders (the error goes to delegation-ledger.err, and `delegation-ledger due` names it).

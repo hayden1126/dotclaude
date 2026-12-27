@@ -1701,8 +1701,8 @@ find out who made it before anything else runs git in that repo.
 
 **Residuals (accepted).**
 
-- The lane that holds the install runs its own edits outside the sandbox by design; sync-main
-  doesn't cover them (DA1).
+- The installed hooks, skills and scripts of the lane that holds the install are its own unmerged
+  code, and run outside the sandbox by design; sync-main doesn't cover them.
 - When no lane holds the install, the checkout is a mix of old and new verified files while the
   files move. Anything that runs from it in that moment sees the mix.
 - `__pycache__` dirs and dirs holding nothing at any depth, outside setup.sh's `DIR_LINKS`, and
@@ -2597,12 +2597,18 @@ Run 2026-10-11 on Claude Code 2.1.296, with `claude -p` in a scratch repo with a
   still win.
   A lane that installs from its worktree (`lane lock install -- ./setup.sh`) points the installed
   hooks, skills, agents and bin at files its own sandboxed Bash can write, so the install adds the
-  lane's copies of the `~/dotclaude` paths to `denyWrite` (`merge-settings.py --checkout`); the
-  lead's reinstall from `main` drops them. While that install is live, the lane's own sandboxed
-  rebase, merge or switch that touches those paths fails or half-applies, as in `~/dotclaude`:
-  run it sandbox-off, or after the reinstall. The git guard (`hooks/git-protected-guard.sh`,
+  lane's copies of the `~/dotclaude` paths to `denyWrite` and to the Edit deny rules
+  (`merge-settings.py --checkout`); the lead's reinstall from `main` drops them. So a lane can't
+  edit its own hooks, skills, scripts or tests while they are live, with the Edit tool either. To
+  fix a bug in them it asks the lead to reinstall from `main`, edits, tests and commits, then
+  installs again at its turn. In 30 days to 2026-12-26, 7 of 81 lane installs had such an edit.
+  It must not write them with sandbox-off Bash instead. If a broken hook stops every session,
+  Hayden runs `./setup.sh` in the main checkout from his own terminal. While the lane's install
+  is live, its own sandboxed rebase, merge or switch that touches those paths fails or half-applies,
+  as in `~/dotclaude`: run it after the lead's reinstall. The git guard (`hooks/git-protected-guard.sh`,
   docs/delegation.md "The protected-path git guard") refuses such a command before it starts and
-  names the paths.
+  names the paths. Its message offers a rerun with the sandbox off, which is not for a lane that
+  holds the install: a conflict would put markers in hooks that every session runs.
 - **S4, compaction:** a SessionStart hook matched on `compact` gets its `additionalContext` to
   the model after `/compact` (`/compact` piped into `claude -p --resume` triggers a real
   compaction). `lane-identity.sh` on `compact` is therefore the safety net for an unplanned

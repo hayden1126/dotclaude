@@ -129,6 +129,10 @@ an unregistered worktree: `lane whoami` tells you which.
    setup.sh refuses to run from any other lane or clone until the lead's `./setup.sh` in the
    main checkout relinks everything after the next merge, whichever lane's it is (The lead,
    step 7.6 tells a lane whose install that released).
+   While it holds, your Edit tool and sandboxed Bash are refused on your own hooks, skills,
+   scripts, tests, settings.json and CLAUDE.md, as they always are in the main checkout. To fix a
+   bug in them, ask the lead to reinstall from main, then edit, test, commit, and install again at
+   your turn. Never write them with sandbox-off Bash instead.
    `lane ls` shows `install: held by lane <id>`, and adds `overdue` once a PR of that lane has
    merged after the install: the lead's reinstall (The lead, step 7.3) never ran. setup.sh also refuses a lane with no commit
    past `origin/main` (merged, or nothing committed yet): after the merge, install from the
@@ -481,10 +485,10 @@ inherits the lead from it.
 6. **Watch and order.** Watch `lane ls`. Keep the merge order in the project STATUS. Tell a lane
    when its turn comes (step 7.6 has the message), also when the order changes or a lane ahead
    of it drops out with no merge: a lane that hears nothing sits idle. A lane
-   whose install is live can't merge main sandboxed: its own hooks, skills and tests are
-   write-protected then (`docs/lanes.md` S3). It asks the lead to reinstall from main, which
-   releases its install; it then merges origin/main sandboxed, resolves, and reinstalls from its
-   worktree before ready. A lane never runs `lane sync-main`: only the lead does, with a merged
+   whose install is live can't merge main sandboxed or fix its own guard code: its hooks, skills
+   and tests are write-protected then (`docs/lanes.md` S3). It asks the lead to reinstall from
+   main, which releases its install; it then makes the fix or merges origin/main sandboxed,
+   resolves, and reinstalls from its worktree before ready. A lane never runs `lane sync-main`: only the lead does, with a merged
    PR's number (step 7.1). A lane's message before an act past its worktree
    (Lifecycle, step 3) gets a reply: ask Hayden first when the act needs his ok, and say so
    when another lane's install or the merge order stands in its way.

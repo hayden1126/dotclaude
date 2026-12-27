@@ -130,8 +130,15 @@ names every live value the baseline overrides (such as `theme`) and every live h
 it drops; put a value in the overlay to keep it. The baseline now owns a `permissions` object, so
 `setup.sh` replaces the live one (`merge-settings.py` names it on stderr): personal allow rules go
 in `settings.machine.json`, whose lists append. Installed from a checkout other than `~/dotclaude`
-(a lane's worktree), the copy's `denyWrite` also names that checkout's copies of the
-`~/dotclaude` paths, since the installed links point there.
+(a lane's worktree), the copy's `denyWrite` and Edit deny rules also name that checkout's copies of
+the `~/dotclaude` paths, since the installed links point there.
+
+Code that runs outside the sandbox is reviewed before it changes, so those rules keep every Claude
+session's Edit and Write tools and sandboxed Bash off the hooks, skills, agents, tests,
+`settings.json`, `CLAUDE.md`, `setup.sh`, the `setup-*.sh` scripts and the code they install, in
+`~/dotclaude` and in the checkout whose install is live (a lane's, or a clone kept elsewhere). Docs
+and status files stay open. Have Claude make such a change in a lane or another git worktree
+(`skills/lanes`), then merge it and run `./setup.sh`.
 
 A typical overlay sets a preference and the machine's own tools:
 
@@ -261,8 +268,8 @@ in, or run it as a `!` line, which permission rules don't bind. `tests/delegatio
 pins the list. The rest of `~/.claude/projects` (memory files), `plans` and `jobs` stay writable, and
 so does `~/.cache/claude-sandbox`. A deny also binds the permission check on Bash paths, which has
 two costs. A session's `rm`, `mv` or `sed -i` on those paths is refused, so you run it. And a skill or
-agent can't be written straight into `~/.claude/skills` or `agents`: put it in this repo and let
-`setup.sh` link it. Editing `settings.machine.json` from a session prompts each time, since
+agent can't be written straight into `~/.claude/skills` or `agents`: put it in this repo, from a
+lane or another worktree, and let `setup.sh` link it. Editing `settings.machine.json` from a session prompts each time, since
 `setup.sh` merges it into the live settings.
 
 Asks cover what an excluded command could still be made to run or read:
