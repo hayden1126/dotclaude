@@ -63,7 +63,7 @@ export const TOOL = {
       body: { type: 'object', description: 'Details. In an edit it replaces all of the old ones: text, copy (what to paste), '
         + 'file (the absolute path of a file they need). A guide itself takes only then (what you do after '
         + 'its last step). A step of a guide also takes parts (a list of things to set or check, ticked one by one), '
-        + 'stop (when not to go on), see (what it looks like when it worked), copy as a list (one button '
+        + 'stop (when not to go on, worded to follow "Stop if"), see (what it looks like when it worked), copy as a list (one button '
         + 'each), ask (what value to paste there, never a secret), fills (a placeholder such as <domain> '
         + 'that this value replaces in the guide\'s commands), needs (the steps it builds on: they pause '
         + 'it when one of them turns out wrong).' },

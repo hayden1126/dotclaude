@@ -237,8 +237,8 @@ class Story:
             self.rule((item, act) in self.but or now.get((item, act)) == text or not text.strip(), "lost words", item, act, text, now)
         if self.is_window and self.columns > 80 and self.lines > 40 and view.field is None and (guide := view.shown_guide()):
             step = view.step_of(guide)
-            self.rule("ask" in step["body"] and step["state"] == "open" or (step["id"], "") not in now
-                      or "not sent: " in self.text, "his words don't show", step["id"], now)
+            unsent = [act for item, act in now if item == step["id"]]
+            self.rule(self.text.count("not sent") >= len(unsent), "his words don't show", step["id"], unsent)
         values = {row[0] for row in self.d.execute("select id from item where kind='waiting' or parent is not null")}
         kept = [text for item, text in self.d.execute("select item, text from draft") if item in values]
         self.rule(not any(TOKEN in text for text in [*kept, *(now[at] for at in now if at[1] == "" and at[0] in values)]),
@@ -269,6 +269,7 @@ class Story:
         place = view.hit(view.hits, event.x, event.y) if isinstance(event, Mouse) else None
         items = {i["id"]: dict(i) for i in view.all_items(view.board)}
         shown, text, is_hidden = self.shown, self.text, self.columns < trayview.SMALL
+        there = {trayview.number_of(target) for row in view.hits for *_, target in row}  # the items with a row of theirs on it
         if field is not None and (isinstance(event, Text) or event in (Key("backspace"), Key("delete"))):
             self.but.add((field, doing))
         if place and place[0] == "clear":
@@ -279,7 +280,7 @@ class Story:
         self.program.on(event)
         if isinstance(event, Text) and field is None and not was:
             for number in {item for _, item, _ in self.acts} | ({view.field} if view.field is not None else set()):
-                self.alone(event, items, number, text)
+                self.alone(event, items, number, text, there)
         if view.field is not None and view.field != field:
             self.is_clicked = isinstance(event, Mouse)
             if isinstance(event, Text) and len(event.text) > 1:  # "add it" is `a` and the first words
@@ -319,11 +320,11 @@ class Story:
                 self.rule(step == item, "a key on a step that doesn't show", do, item, step)
                 self.rule(self.now - came >= trayview.STILL, "a key on a step that has just come", do, item)
             elif do != "untick":
-                self.rule(was and (it["title"][:8] in text or self.columns < 40), "a key on an item that doesn't show", do, item, was)
+                self.rule(was and (it["title"][:8] in text or f"T{item} ·" in text or self.columns < 40), "a key on an item that doesn't show", do, item, was)
         if isinstance(event, Text) and field is not None:
             self.typed, self.was_typed = (field, before[:at] + event.text + before[at:]), before
 
-    def alone(self, event, items, number, text):
+    def alone(self, event, items, number, text, there):
         """A letter did something with nothing selected: only in the window, on the step that shows, and with more than
         one guide unfolded only in one he has used."""
         it, view = items[number], self.view
@@ -334,7 +335,7 @@ class Story:
             others = [i for i in items.values() if i["kind"] == "guide" and i["state"] == "open" and i["steps"]
                       and i["id"] != it["parent"] and view.is_open(("open", i["id"]))]
             self.rule(not others or it["parent"] in self.touched, "a letter for one of several guides", event, number)
-            self.rule(event.text == "u" or self.columns < 40 or it["title"] in text or " ask " in text,  # or its buttons
+            self.rule(event.text == "u" or self.columns < 40 or it["title"] in text or number in there,
                       "a letter for a step that isn't on the screen", event, number)
         self.touched.add(it.get("parent") or number)
 

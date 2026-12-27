@@ -11,6 +11,7 @@ TWO = 110           # columns from which the whole Tray has two columns
 LIST = 44           # columns of a guide's steps, where
 WITH_LIST = 90      # the window has as many as this
 GAP = 3
+LOW = 8             # rows for a step, with fewer of which its title comes first
 QUIET = 1.0         # seconds with no key after which letters are keys again
 SILENT = "What you type goes nowhere · Esc close"
 ALONE = set("dplacu")  # the letters that act with nothing selected: not `x`, which would remove the guide
@@ -330,6 +331,8 @@ class WindowView(View):
         # as tall as the tallest step, so that it keeps its size from one to the next
         tall = max(len(rows), *(len(top) + 1 + len(end) for top, end in pages.values()))
         top = picture.bar_rows + 2 if lines > 30 else 0
+        if lines - top - 4 - len(foot) - len(self.bands(self.board, size - 6)) < LOW:
+            body, foot = trayguide.step_page(self, here, steps, page, True)
         news = self.news(size - 6, lines - top - 4 - len(foot))
         shown = max(len(foot) + 1, min(tall, lines - top - 4 - len(news)))
         self.stops, self.heights = [], {"step": (shown - len(foot), len(body))}

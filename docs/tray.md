@@ -60,7 +60,19 @@ wrong, and ask about it. He can take a tick, a value or "looks wrong" back. A va
 back into his field, to change and send again. What he begins to write as a question, as "didn't work",
 as "looks wrong" and as the value are four texts, each kept until he sends or clears it. No edit
 turns one into another: when a step asks for no value any more, the one he had begun stays on it as "not
-sent", to copy or clear. The step says how long ago a session last wrote it.
+sent", to copy or clear.
+
+**What a step looks like,** the same in the pane and the window, from the top:
+
+- Whose turn it is: "Your turn", the lane's while it checks a step he called wrong, or the step that this one
+  waits on, each with a sentence where there is more to say, such as "lane-a answered".
+- Its number and title, and how long ago a session last wrote it once that is more than a day.
+- His last words on it and the answer, with "2 earlier" to unfold the rest.
+- When to stop, what to do, how to check that it worked, and the value it asks for, each with its name in a
+  column at the left, or above it where a guide has fewer than 30 columns.
+- One button, "done", and beside it what to press when it isn't right: "didn't work", "looks wrong" and "ask".
+
+While a step is paused, what to do on it is folded behind "show the step". A text he hasn't sent always shows.
 
 **"Looks wrong" pauses the step,** and every step that needs it, at any depth. A withdrawn step no
 longer counts there. The store refuses a tick or value on a paused step. The pause ends when the session
@@ -125,10 +137,11 @@ Tray is switched off, and when no session has read for the lane for 30 seconds. 
 
 - A line under the title when the session has stopped. After an Esc nothing here reaches the session until
   he sends it a message. After an API error, an item it waits for still wakes it.
-- **For you:** the steps and questions that are open, those a session waits for first. A tinted one is
-  new. What he ticked or answered folds into one row until the session closes it, with an arrow that
-  takes back the latest. A guide is one row with how far he is, and opens to the step he is at. The steps
-  before and after that one are folded into a row each.
+- **For you:** the steps and questions that are open, those a session waits for first. One he hasn't
+  opened says "new". What he ticked or answered folds into one row until the session closes it, with an arrow that
+  takes back the latest. A guide is one row with how far he is, and opens to the step he is at. A click on
+  "step 6 of 12" there shows them all, with an arrow on each finished one that takes it back, and what the session
+  does after the last. Another click folds them again.
 - **Keep at hand:** notes, with nothing to tick.
 - **Lanes,** on the lead's Tray only: each lane that needs him, with its first item and a count. A lane that
   has stopped on a question, a plan or a permission prompt says which, with the number of its tab, and counts
@@ -205,7 +218,7 @@ last message came from his phone.
 It shows the whole Tray, or one guide, in the middle of the tab. A guide has the list of its steps beside the
 one he is at, where the window has 90 columns for both.
 Ctrl-F opens the whole Tray, from Claude's pane or the Tray's, and so does the icon at the top left of the
-Tray. The icon on a guide's row opens that guide. In a tab with no Tray, and in a pane that is
+Tray. "window" on a guide's row opens that guide (the same icon where the word has no room). In a tab with no Tray, and in a pane that is
 neither, Ctrl-F reaches the program there as before (`tmux/claude.conf`). In Claude's pane it no longer
 moves the cursor one character right, which the arrow does too.
 

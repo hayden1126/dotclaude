@@ -296,7 +296,7 @@ class View:
         target, colour = ("open", number), GRAY if is_note else YELLOW
         is_open, is_quiet = self.is_open(target), not (is_note or item["waits"])
         start = indent + (2 if is_note else 4)
-        right = self.copy_chip(item)
+        right = [*([Seg("new ", YELLOW, True)] if item["new"] else []), *self.copy_chip(item)]
         room = columns - start - (cells(right) + 1 if right else 0)
         title = wrap(item["title"], room)
         if len(title) > TITLE_ROWS and not is_open:
@@ -309,8 +309,7 @@ class View:
             fold = "  " if n else (self.icons.open if is_open else self.icons.shut) + " "
             segs = [Seg(" " * indent), *tick, Seg(fold, DIM),
                     Seg(text, DIM if is_quiet else TEXT, not is_quiet)]
-            out.append(Line(spread(segs, [] if n else right, columns), target,
-                            mix(self.ground, colour, 0.24) if item["new"] else None))
+            out.append(Line(spread(segs, [] if n else right, columns), target))
         if is_open:
             out += self.details(item, columns, start, colour)
         # in the window most items are open, so there a button stands for the empty field
@@ -365,7 +364,7 @@ class View:
             fill = Seg(" " * (room - cells(segs)), back=TYPING)
             here = ("typing", number)
             return [Line([*segs, fill], here, indent=start),
-                    Line([Seg(" " * start + "Enter sends · Esc keeps it for later", DIM)])]
+                    *(Line([Seg(" " * start + row, DIM)]) for row in wrap("Enter sends · Esc keeps it for later", room))]
         target = ("type", number, *more)
         if not draft:
             hint = clean(body_text(item, "ask")) if item.get("parent") else "Answer" if item["kind"] == "waiting" \
@@ -413,6 +412,8 @@ class View:
         for item in needs_him(items):
             if out and out[-1].segs and (not indent or item["kind"] == "guide"):
                 out.append(Line([]))
+            if out and item["kind"] == "guide" and self.is_open(("open", item["id"])):
+                out.append(Line([]))  # its title is as quiet as the end of what stands over it
             out += self.item_rows(item, columns, indent)
         for item in on_the_session(items):
             out += [*([Line([])] if out else []), *self.item_rows(item, columns, indent)]

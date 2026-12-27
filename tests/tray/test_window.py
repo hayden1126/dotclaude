@@ -119,7 +119,7 @@ class TheGuide(OnAStore):
         self.does("d", " ")
         self.assertEqual((self.states()[:3], self.shown()), ("xx.", self.steps[2]))
         self.does("l", Text("no such menu", True), "enter")
-        self.assertIn("Paused.", self.text)
+        self.assertIn("lane-a's turn", self.text)
         self.does("d")
         self.assertIn("being checked", self.text)
         self.assertEqual(self.states()[:3], "xx.")
@@ -155,9 +155,9 @@ class TheGuide(OnAStore):
 
     def test_a_question_and_what_he_saw_go_with_their_step(self):
         self.does("a", Text("Which plan?", True), "enter")
-        self.assertIn("You: Which plan?", self.text)
+        self.assertRegex(self.text, r"You +Which plan\?")
         self.does("p", "enter")  # that alone says enough
-        self.assertIn("You: It didn't work.", self.text)
+        self.assertRegex(self.text, r"You +It didn't work\.")
         self.assertEqual([tuple(r) for r in self.d.execute("select what,data from event where actor='Hayden'")],
                          [("question", "Which plan?"), ("failed", "")])
 
@@ -320,7 +320,7 @@ class TheGuide(OnAStore):
         self.op("reply", id=self.steps[0], rev=self.rev(self.steps[0]), text="Run it as root.")
         self.look()
         self.assertIn("Run it as root.", self.text)
-        self.assertIn("You: line 0", self.text)
+        self.assertRegex(self.text, r"You +line 0")
         self.assertRegex(self.text, r"\d+ more rows")
 
     def test_down_gets_past_a_value_that_is_not_sent(self):
@@ -335,7 +335,7 @@ class TheGuide(OnAStore):
             pane.on(Key("down"))
             draw()
             seen.append(pane.selected)
-        self.assertIn(("fold", self.guide, "after"), seen)
+        self.assertIn(("open", self.loose), seen)
 
     def test_enter_copies_no_command_that_has_just_changed(self):
         copied = []
@@ -378,11 +378,11 @@ class TheGuide(OnAStore):
 
     def test_it_is_fine_after_all(self):
         self.does("l", "enter")
-        self.assertIn("Paused.", self.text)
-        self.click("it's fine")
-        self.assertNotIn("Paused.", self.text)
+        self.assertIn("lane-a's turn", self.text)
+        self.click("take it back")
+        self.assertIn("Your turn", self.text)
         self.does("l", "enter", "l")
-        self.assertNotIn("Paused.", self.text)
+        self.assertIn("Your turn", self.text)
 
     def test_copying_fills_in_what_he_gave(self):
         copied = []
@@ -775,7 +775,7 @@ class TheGuide(OnAStore):
 
     def test_a_low_window(self):
         """What a key acts on is on the screen, also under a long message."""
-        for self.lines in range(1, 16):
+        for self.lines in range(1, 32):
             for text in ("", "too long to copy from here (over 200,000 bytes). " * 4):
                 with self.subTest(lines=self.lines, text=bool(text)):
                     self.setUp()
@@ -917,7 +917,7 @@ class TheWhole(OnAStore):
 
     def test_a_guide_opens_over_it_and_closes_to_it(self):
         self.assertIn("Look at the page", self.text)
-        self.click(self.view.icons.expand[:1])
+        self.click(" window ")
         self.assertIsNotNone(self.view.shown_guide())
         self.does("esc")
         self.assertIsNone(self.view.shown_guide())
@@ -956,8 +956,8 @@ class TheWhole(OnAStore):
         for n in (self.steps[0], self.loose):
             traystore.hayden(self.d, KEY, {"do": "tick", "id": n, "rev": 1, "text": None})
         self.look()
-        self.does("down", "down")
-        self.assertEqual(self.view.selected, ("step", self.steps[0]))
+        self.click("step 2 of 12")
+        self.view.selected = "step", self.steps[0]
         self.does("u")
         self.assertEqual((self.item(self.steps[0])["state"], self.item(self.loose)["state"]), ("open", "ticked"))
 
@@ -1031,6 +1031,100 @@ EAR = """import os,sys,tty
 tty.setraw(0); log=open(sys.argv[1],'ab',0); os.write(1,b'CLAUDE '*9)
 while data := os.read(0,4096): log.write(data)
 """
+
+
+class ItsLook(OnAStore):
+    """What a step shows, in the whole Tray's window. The Tray beside Claude draws it with the same code."""
+
+    is_whole = True
+
+    def below(self, text):
+        """The rows from the one with this text."""
+        return self.text[self.text.index(text):]
+
+    def test_all_steps_show_on_a_click_with_an_undo_on_each_finished_one(self):
+        self.does("d", "d")
+        for text in ("Step number 9", "Open the account", "Then lane-a"):
+            self.assertNotIn(text, self.text)
+        self.click("step 3 of 12")
+        for text in ("Step number 9", "Then lane-a: watch it."):
+            self.assertIn(text, self.text)
+        undo = [y for y, row in enumerate(self.rows) if self.view.icons.undo in row]
+        self.assertEqual([("Open the account" in self.rows[y], "Add the domain" in self.rows[y]) for y in undo],
+                         [(True, False), (False, True)])
+        self.does(Mouse("press", self.rows[undo[0]].index(self.view.icons.undo) + 1, undo[0]))
+        self.assertEqual(self.states()[:3], ".x.")  # the one he clicked, not the last one
+        self.click("step 1 of 12")
+        self.assertNotIn("Step number 9", self.text)
+
+    def test_a_step_he_called_wrong_folds_and_keeps_his_words(self):
+        self.does("d", "l", Text("no such menu", True), "enter")
+        self.assertRegex(self.text, r"● lane-a's turn[ │]+\n[ │]+It checks what you wrote")
+        self.assertRegex(self.text, r"You +no such menu")
+        self.assertNotIn("Domains, Add.", self.text)
+        self.assertNotIn(" done ", self.below("Add the domain"))
+        self.does("a", Text("or is it", True), "esc")
+        self.assertRegex(self.text, r"or is it +not sent")  # words are never folded away with the step
+        self.click("show the step")
+        self.assertRegex(self.text, r"Do +Domains, Add\.")
+        self.click("hide the step")
+        self.assertNotIn("Domains, Add.", self.text)
+        self.assertRegex(self.text, r"or is it +not sent")
+
+    def test_a_step_that_waits_says_on_which(self):
+        self.does("d", "l", "enter")
+        self.view.act(("step", self.steps[2]))
+        self.look()
+        self.assertRegex(self.text, r"● Waits on step 2 +That one is being checked\.")
+        self.assertNotIn("a record is there already", self.text)
+        self.assertNotIn("didn't work", self.text)
+        self.click("show the step")
+        self.assertRegex(self.text, r"Stop if +a record is there already")
+
+    def test_the_newest_words_show_and_the_rest_unfolds(self):
+        step = self.steps[0]
+        for his, answer in (("first", "one"), ("second", "two")):
+            self.does("a", Text(his, True), "enter")
+            self.op("reply", id=step, rev=self.rev(step), text=answer)
+            self.look()
+        self.assertRegex(self.text, r"● Your turn +lane-a answered\.")
+        self.assertRegex(self.text, r"(?s)You +second.*Answer +two.*Do ")
+        self.assertNotIn("first", self.text)
+        self.click("2 earlier")
+        self.assertRegex(self.text, r"(?s)You +first.*Answer +one.*You +second.*Answer +two")
+
+    def test_an_answer_that_changed_the_step_says_so(self):
+        step = self.steps[4]
+        self.view.act(("step", step))
+        self.look()
+        self.does("l", Text("renamed", True), "enter")
+        self.op("edit", id=step, rev=self.rev(step), body={"copy": "read -r K"})
+        self.look()
+        self.assertRegex(self.text, r"● Your turn +lane-a changed the step\.")
+        self.assertRegex(self.text, r"(?s)was: read -rs K.*read -r K +copy")
+
+    def test_how_old_it_is_shows_once_that_matters(self):
+        self.assertNotIn("written", self.text)
+        with mock.patch.object(traystore.time, "time", lambda now=time.time: now() + 90000):
+            self.look()
+        self.assertIn("written 1 d ago", self.text)
+
+    def test_every_word_to_press_fits_at_any_width(self):
+        for self.columns in range(44, 100):
+            with self.subTest(columns=self.columns):
+                self.look()
+                for text in ("done", "didn't work", "looks wrong", "ask", "step 1 of 12"):
+                    self.assertIn(text, self.text)
+                hits = {hit for row in self.view.hits for *_, hit in row}
+                self.assertLessEqual({("say", act, self.steps[0]) for act in ("failed", "problem", "question")}
+                                     | {("tick", self.steps[0]), ("window", self.guide)}, hits)
+
+    def test_a_new_item_says_so_in_a_word(self):
+        self.assertRegex(self.text, r"new step 1 of 12")
+        self.assertRegex(self.text, r"Look at the page +new +copy")
+        for _ in range(2):  # unfolding it is what counts as having seen it
+            self.click("Look at the page")
+        self.assertNotRegex(self.text, r"Look at the page +new")
 
 
 class Behind(unittest.TestCase):
@@ -1211,9 +1305,10 @@ class InTmux(test_pane.InTmux):
 
     def open_guide(self):
         """From the whole Tray, by the button in the guide's row. The picture behind has one too."""
-        icon = traylife.trayview.NERD.expand
-        self.click_at(*min((row.index(icon), y) for y, row in enumerate(self.seen().splitlines()) if icon in row))
-        self.sees("Set up the mail", "of 12")
+        rows = self.seen().splitlines()
+        name = next(name for name in (" window ", traylife.trayview.NERD.expand) if any(name in row for row in rows))
+        self.click_at(*min((row.index(name) + (name == " window "), y) for y, row in enumerate(rows) if name in row))
+        self.sees("lane-a: Set up", "of 12")  # the title of its window, which is cut in a narrow one
 
     def states(self):
         return "".join({"open": ".", "ticked": "x", "answered": "v"}[self.item(s)["state"]] for s in self.steps)
@@ -1275,11 +1370,11 @@ class TheWindow(InTmux):
             self.press("C-f")
             self.sees(" close ")
             self.open_guide()
-        self.sees("0 of 12", "Owned by the shop")
+        self.sees("step 1 of 12" if tray else "0 of 12", "Owned by the shop")
         self.press("d", "d")
         self.sees("Point the domain")
         self.press("l", "Enter")
-        self.sees("Paused.")
+        self.sees("lane-a's turn")
         self.attended("reply", id=self.steps[2], rev=self.item(self.steps[2])["rev"], text="Look under DNS.")
         self.sees("Look under DNS.")
         self.press("d")
@@ -1293,7 +1388,7 @@ class TheWindow(InTmux):
         self.press("d", "Enter")  # what he gave is in the field again
         self.press(*"dddddddd")
         self.wait(lambda: self.states() == "xxxvxxxxxxxx", self.states())
-        self.sees("12 of 12" if not tray else "checking")
+        self.sees("All done", "Now it's lane-a's turn.")
 
     def test_a_guide_in_the_window_at_188(self):
         self.with_tray()
