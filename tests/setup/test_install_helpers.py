@@ -287,6 +287,18 @@ class MergeCli(unittest.TestCase):
         self.assertIn("become ask rules", err)
         self.assertIn("installing from", err)
 
+    def test_a_reinstall_from_main_on_macos_drops_the_copies_without_a_reset(self):
+        main, lane, _ = self.checkouts()
+        asks = list(merge_settings.ASK_ON_MACOS)
+        absent = os.path.join(self.dir.name, "absent.json")
+        with mock.patch.dict(os.environ, HOME=os.path.join(self.dir.name, "home")):
+            self.protect(lane, self.DENY, rules=self.RULES + asks)   # writes the baseline
+            live, _ = self.merged_on("darwin", "--checkout", lane, self.base)
+            out, err = self.merged_on("darwin", "--checkout", main, self.base, absent, self.live(live))
+        self.assertEqual(json.loads(out)["permissions"], {"deny": self.RULES, "ask": asks})
+        self.assertNotIn(lane, out)
+        self.assertNotIn("resets", err)
+
     def test_the_edit_rules_follow_the_install(self):
         # Main, lane a, lane b, main: each install names its own checkout only, and none calls
         # the last one's copies a reset, whose advice would keep them.
