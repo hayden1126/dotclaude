@@ -1384,9 +1384,10 @@ OPTION = re.compile(r"\s*(?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?(?: [<\[]|  |$)"
 def help_options(text):
     """(short, long, second long) of each option in a --help text, "" for none. Every section but
     "Examples:" is read, so a flag under a new heading is seen, and a layout it can't read raises.
-    A line indented more than 8 is an option's wrapped text."""
+    A line indented more than 8 is an option's wrapped text, one not indented is a description's,
+    and "- " starts a list item."""
     text = re.sub(r"^Examples:\n(?:[ \t].*\n|\n)*", "", text + "\n", flags=re.M)
-    lines = re.findall(r"^[ \t]{0,8}-.*", text, re.M)
+    lines = re.findall(r"^[ \t]{1,8}-\S.*", text, re.M)
     found = [OPTION.match(line) for line in lines]
     unread = [line for line, m in zip(lines, found) if not m]
     if unread or ("Options:" in text and not found):  # `claude attach` has neither
@@ -1413,17 +1414,22 @@ class HelpOptions(unittest.TestCase):
     def test_a_flag_outside_the_options_section_is_read(self):
         page = "Usage: claude x\n\nOptions:\n  -h, --help  Help\n"
         for more in ("\nAdvanced options:\n  --zap  Text\n", "\nExamples:\n  claude x\n\n"
-                     "Flags:\n  --zap  Text\n", "\t--zap  Text\n", "--zap  Text\n"):
+                     "Flags:\n  --zap  Text\n", "\t--zap  Text\n"):
             with self.subTest(more=more):
                 self.assertEqual(help_options(page + more),
                                  [("-h", "--help", ""), ("", "--zap", "")])
         self.assertEqual(help_options("Usage: claude x\n\nFlags:\n  --zap  Text\n"),
                          [("", "--zap", "")])
 
+    def test_a_dash_in_prose_is_no_option(self):
+        self.assertEqual(help_options(
+            "Usage: claude x\n\nStarts a session, use\n-p/--print for output\n\nNotes:\n"
+            "  - Needs a trusted folder\n\nOptions:\n  -h, --help  Help\n"), [("-h", "--help", "")])
+
     def test_a_layout_it_cant_read_raises(self):
         for line in ("  --debug, -x  text", "  --model|--zap <v>", "  --a, --b, --c  text",
                      "  --[no-]foo  text", "  -xy, --foo  text",
-                     "                    --far  text", "--flush|--zap  text", ""):
+                     "                    --far  text", "--flush  text", ""):
             with self.subTest(line=line), self.assertRaises(AssertionError):
                 help_options(f"Usage: claude x\n\nOptions:\n{line}\n")
 

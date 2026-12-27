@@ -634,7 +634,8 @@ class Hook(StateTest):
         self.settled()
         long = "x" * 60
         for source in ("teleport", long, "teleport"):
-            self.start(source=source)
+            message = self.start(source=source)
+        self.assertIn(f"source 'teleport', '{long}', which", message)
         self.assertEqual(self.state("due.json")["new_sources"], ["teleport", long])
         listed = checks.SESSION_START_SOURCES + (long,)
         with mock.patch.object(checks, "SESSION_START_SOURCES", listed):
