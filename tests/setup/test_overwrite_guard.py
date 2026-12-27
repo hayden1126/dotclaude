@@ -452,6 +452,19 @@ class BashGuard(Fixture):
         self.entries([said])
         self.denied(command)
 
+    def test_the_marker_counts_only_in_an_errored_bash_result(self):
+        command = f"echo x > {self.NAME}"
+        reason = self.denied(command)
+        for rows in ([use("t1", "Bash", command="echo it"), result("t1", content=reason)],
+                     [use("t1", "Read", file_path="/a/b.log"), result("t1", content=reason)],
+                     [use("t1", "Read", file_path="/a/b"), result("t1", error=True, content=reason)]):
+            with self.subTest(rows=rows[0]["message"]["content"][0]["name"]):
+                self.entries(rows)
+                self.denied(command)
+        # A deny whose own call a compaction dropped still counts, so it can't repeat forever.
+        self.entries([result("t1", error=True, content=reason)])
+        self.assertIsNone(self.run_bash(command))
+
     def test_a_marker_in_a_list_content_counts(self):
         command = f"echo x > {self.NAME}"
         reason = self.denied(command)
@@ -492,6 +505,104 @@ class BashGuard(Fixture):
                         't="$(mktemp -d)"; echo x > $t', 'cd "$TMPDIR" && echo x > out.txt'):
             with self.subTest(command=command):
                 self.assertIsNone(self.run_bash(command))
+
+    def test_a_path_is_temp_by_where_it_leads(self):
+        os.symlink(self.proj, os.path.join(self.scratch, "l"))
+        os.symlink(self.file, os.path.join(self.scratch, "f.md"))
+        for command in (f"echo x > {self.scratch}/l/{self.NAME}", f"echo x > {self.scratch}/f.md",
+                        f"cd {self.scratch}/l && echo x > {self.NAME}",
+                        # A `..` after a link goes up from where the link leads.
+                        f"echo x > {self.scratch}/l/../{os.path.basename(self.proj)}/{self.NAME}"):
+            with self.subTest(command=command):
+                self.denied(command)
+        # A temp root that is itself a link, as /tmp is on macOS, holds temp files all the same.
+        root = os.path.join(self.tmp, "root")
+        os.symlink(self.scratch, root)
+        self.write(os.path.join(self.scratch, "out.txt"), "z" * 100)
+        self.fire_env = {"OVERWRITE_GUARD_TEMP_ROOTS": root}
+        self.assertIsNone(self.run_bash(f"echo x > {root}/out.txt"))
+
+    def test_a_tmpdir_the_command_sets_is_read_as_what_it_holds(self):
+        kept = os.path.join(self.scratch, "out.txt")
+        self.write(kept, "z" * 100)
+        for command in (f"TMPDIR={self.proj}; echo x > $TMPDIR/{self.NAME}",
+                        f'TMPDIR={self.proj}; echo x > "${{TMPDIR}}/{self.NAME}"',
+                        f"true && TMPDIR={self.proj}; echo x > $TMPDIR/{self.NAME}"):
+            with self.subTest(command=command):
+                self.denied(command)
+        self.denied(f"TMPDIR={self.proj}/a; echo x > $TMPDIR/../{self.NAME}")
+        self.denied(f"export TMPDIR={self.proj}; echo x > $TMPDIR/{self.NAME}", "bash-unresolved")
+        for command in (f"TMPDIR={self.scratch}; echo x > $TMPDIR/out.txt",
+                        "TMPDIR=$(mktemp -d); echo x > $TMPDIR/out.txt",
+                        f"TMPDIR={self.proj} make > $TMPDIR/out.txt"):  # for make only
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_bash(command))
+
+    def test_a_path_that_climbs_out_of_tmpdir_is_not_temp(self):
+        self.denied("echo x > $TMPDIR/../f.md", "bash-unresolved")
+        self.denied("echo x > $TMPDIR/a/../../f.md", "bash-unresolved")
+        self.assertIsNone(self.run_bash("echo x > $TMPDIR/a/../f.md"))
+
+    def test_tmpdir_outside_the_sandbox_is_plain_tmp(self):
+        # Outside it the shell's TMPDIR is the hook's own, or /tmp. self.tmp stands in for that.
+        self.write(os.path.join(self.tmp, "log.txt"), "z" * 100)
+        self.fire_env["TMPDIR"] = self.tmp
+
+        def off(command, **kw):
+            return {"tool_input": {"command": command, "dangerouslyDisableSandbox": True}, **kw}
+        command = 'make > "$TMPDIR/log.txt"'
+        self.assertIsNone(self.run_bash(command))
+        self.denied(command, **off(command))
+        self.assertIsNone(self.run_bash(command, **off('make > "$TMPDIR/new.txt"')))
+        # Set where it may not run, it may still hold what it held before.
+        maybe = "true && TMPDIR=/a/b; make > $TMPDIR/log.txt"
+        self.denied(maybe, **off(maybe))
+        other = 'make > "${TMPDIR:-/var/tmp}/log.txt"'
+        self.assertIsNone(self.run_bash(other))
+        self.denied(other, "bash-unresolved", **off(other))
+        # A file this session's own sandbox-off command named is known, however it was spelled.
+        for spelled in ('"$TMPDIR/log.txt"', "$TMPDIR/log.txt", "${TMPDIR}/log.txt",
+                        '"$TMPDIR"/log.txt', "${TMPDIR:-/tmp}/log.txt"):
+            for ran_off in (True, False):
+                with self.subTest(spelled=spelled, ran_off=ran_off):
+                    self.entries([dict(use("t1", "Bash", command=f"make > {spelled}",
+                                           dangerouslyDisableSandbox=ran_off), cwd=self.proj),
+                                  result("t1")])
+                    if ran_off:
+                        self.assertIsNone(self.run_bash(command, **off(command)))
+                    else:  # sandboxed, $TMPDIR was another folder
+                        self.denied(command, **off(command))
+
+    def test_a_tmpdir_with_a_trailing_slash_names_the_same_file(self):  # macOS's own form
+        self.write(os.path.join(self.tmp, "log.txt"), "z" * 100)
+        self.fire_env["TMPDIR"] = self.tmp + "/"
+        command = 'make > "$TMPDIR/log.txt"'
+        inp = {"command": command, "dangerouslyDisableSandbox": True}
+        self.denied(command, tool_input=inp)
+        self.entries([dict(use("t1", "Bash", **inp), cwd=self.proj), result("t1")])
+        self.assertIsNone(self.run_bash(command, tool_input=inp))
+
+    def test_a_command_that_sets_tmpdir_proves_nothing_about_the_plain_one(self):
+        log = os.path.join(self.tmp, "log.txt")
+        self.write(log, "z" * 100)
+        self.fire_env["TMPDIR"] = self.tmp
+        self.entries([dict(use("t1", "Bash", command="TMPDIR=/a/b; cat $TMPDIR/log.txt",
+                               dangerouslyDisableSandbox=True), cwd=self.proj), result("t1")])
+        self.denied(f"echo x > {log}")
+
+    def test_a_bash_c_script_reads_the_tmpdir_it_is_given(self):
+        self.denied(f"TMPDIR={self.proj} bash -c 'echo x > $TMPDIR/{self.NAME}'")
+        self.assertIsNone(self.run_bash(f"D={self.scratch}/a; echo x > $D/../f.md"))
+        self.denied(f"env TMPDIR={self.proj} bash -c 'echo x > $TMPDIR/{self.NAME}'")
+        self.denied(f"nice env A=1 TMPDIR={self.proj} bash -c 'echo x > $TMPDIR/{self.NAME}'")
+        self.assertIsNone(self.run_bash("bash -c 'echo x > $TMPDIR/f.md'"))
+
+    def test_an_unreadable_commands_tmpdir_write_follows_the_same_rule(self):
+        guard = load_guard()
+        self.assertFalse(guard.raw_writes("echo x > $TMPDIR/a", None))
+        self.assertTrue(guard.raw_writes("echo x > $TMPDIR/a", None, off=True))
+        self.assertTrue(guard.raw_writes("echo x > $TMPDIR/../a", None))
+        self.assertTrue(guard.raw_writes("TMPDIR=/a/b; echo x > ${TMPDIR}/a", None))
 
     def test_pwd_loops_and_a_temp_cwd_resolve(self):
         for command in (f'S=$PWD/memory; echo x > "$S/karaoke-personal-product.md"',

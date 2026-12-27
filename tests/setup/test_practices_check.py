@@ -113,6 +113,11 @@ def result(tid, content="ok", error=False, sidechain=False):
     return row
 
 
+def reviewed(tid, prompt, name="Agent", **inp):
+    """A reviewer's Agent call and its result: a review counts only when the call ran."""
+    return [use(tid, name, prompt=prompt, **inp), result(tid, "no findings")]
+
+
 def load(tid, name, sidechain=False, uuid=None, error=False, **inp):
     """A Skill call or Read and its result: a load counts only with a result that isn't an
     error."""
@@ -3122,6 +3127,23 @@ class L3r(BashBase):
         self.assertIn("resend", reason)
         self.assertIsNone(self.pre("gh pr create --title x --body 'Skipped: nothing'"))
 
+    def test_a_review_counts_only_when_its_agent_call_succeeded(self):
+        brief = use("t-rev", "Agent", subagent_type="reviewer", prompt=self.marker())
+        for n, rows in enumerate(([brief], [brief, result("t-rev", "denied", error=True)])):
+            with self.subTest(rows=len(rows)):
+                self.rows(rows)
+                self.assertIn(self.marker(), self.pre("gh pr ready 12", session_id=f"s-ran-{n}"))
+        self.rows([brief, result("t-rev", "no findings")])
+        self.assertIsNone(self.pre("gh pr ready 12", session_id="s-ran-ok"))
+
+    def test_an_earlier_review_carries_over_only_when_it_ran(self):
+        brief = use("t-rev", "Agent", subagent_type="reviewer", prompt=self.marker())
+        self.commit(**{"notes.txt": "x\n"})  # nothing a skill watches
+        self.rows([brief, result("t-rev", "denied", error=True)])
+        self.assertIn(self.marker(), self.pre("gh pr ready 12", session_id="s-carry-0"))
+        self.rows([brief, result("t-rev", "no findings")])
+        self.assertIsNone(self.pre("gh pr ready 12", session_id="s-carry-1"))
+
     def test_a_repo_flag_before_the_subcommand_is_dropped(self):
         # Review round 2, low 2: `gh -R o/r pr ready 12` needed pr and ready at fixed places.
         for n, command in enumerate(("gh -R o/r pr ready", "gh --repo o/r pr ready",
@@ -3144,8 +3166,8 @@ class L3r(BashBase):
                 self.assertIsNone(self.pre(command))
 
     def test_a_marked_reviewer_brief_satisfies_it(self):
-        self.add(use("t-rev", "Agent", subagent_type="reviewer",
-                     prompt=f"Review this.\n{self.marker()} demo ..."))
+        self.add(*reviewed("t-rev", f"Review this.\n{self.marker()} demo ...",
+                           subagent_type="reviewer"))
         self.assertIsNone(self.pre("gh pr ready 12"))
 
     def pre_watching(self, command, sid):
@@ -3174,7 +3196,7 @@ class L3r(BashBase):
         for n, name in enumerate(("Agent", "Task"), 1):
             with self.subTest(name=name):
                 self.rows([])
-                self.add(use(f"t-{name}", name, prompt=f"Review this.\n{self.marker()} demo ..."))
+                self.add(*reviewed(f"t-{name}", f"Review this.\n{self.marker()} demo ...", name))
                 before = self.log()
                 self.assertEqual(self.pre_watching("gh pr ready", f"s-head-{n}"), (None, []))
                 self.assertIn("l3r-reuse", self.log()[len(before):])
@@ -3394,15 +3416,15 @@ class L3r(BashBase):
     def test_a_review_clears_only_the_commit_it_judged(self):
         # Review round 1: one marked reviewer satisfied L3r for the rest of the session, for
         # any PR. The marker names the head it judged.
-        self.add(use("t-rev", "Agent", prompt=f"{self.marker()} demo ..."))
+        self.add(*reviewed("t-rev", f"{self.marker()} demo ..."))
         self.assertIsNone(self.pre("gh pr ready"))
         self.commit(**{"app__api__y__route.ts": "export const y = 1\n"})
         self.assertIn(self.marker(), self.pre("gh pr ready", session_id="s-next"))
-        self.add(use("t-old", "Agent", prompt="[practices:review] the old, bare marker"))
+        self.add(*reviewed("t-old", "[practices:review] the old, bare marker"))
         self.assertIsNotNone(self.pre("gh pr ready", session_id="s-bare"))
 
     def review(self, rev="HEAD"):
-        self.add(use(f"t-rev-{next(self.ids)}", "Agent", prompt=f"{self.marker(rev)} demo ..."))
+        self.add(*reviewed(f"t-rev-{next(self.ids)}", f"{self.marker(rev)} demo ..."))
 
     def off_history(self, parent, **files):
         """A commit with these files (None removes one) on top of parent, on no branch, through
@@ -3493,7 +3515,7 @@ class L3r(BashBase):
         # that the head doesn't descend from. A rebase leaves the old head the same way.
         side = self.off_history(self.base, **{"app__api__x__route.ts": "export const x = 1\n"})
         self.review(side)
-        self.add(use("t-nowhere", "Agent", prompt="[practices:review:0123456789ab] demo ..."))
+        self.add(*reviewed("t-nowhere", "[practices:review:0123456789ab] demo ..."))
         reason = self.pre("gh pr ready", session_id="s-forged")
         self.assertIn(f"{self.marker()} Review the changes of main", reason)
         self.assertIn("app/api/x/route.ts", reason)
@@ -3907,7 +3929,7 @@ class L3r(BashBase):
         os.makedirs(d)
         self.rows([], path=os.path.join(d, f"agent-{agent}.jsonl"))
         self.assertIsNotNone(self.pre("gh pr ready", agent_id=agent))
-        self.add(use("t-rev", "Task", prompt=f"{self.marker()} go"))
+        self.add(*reviewed("t-rev", f"{self.marker()} go", name="Task"))
         self.assertIsNone(self.pre("gh pr ready", agent_id=agent, session_id="s3"))
 
     def test_the_base_comes_from_the_flag_then_origin_head_main_master(self):
@@ -3956,7 +3978,7 @@ class L3r(BashBase):
         self.skill("keys", KEYS, where="user")
         self.commit(**{"k.ts": "a = 'TOKEN_ABCDEFGH'\n"})
         self.commit(**{"k.ts": "a = process.env.A\n"})  # gone at HEAD, still in the history
-        self.add(use("t-rev", "Agent", prompt=self.marker()))
+        self.add(*reviewed("t-rev", self.marker()))
         reason = self.pre("gh pr ready")
         self.assertIn("KEY-1 (keys) at k.ts:1", reason)
         self.assertNotIn("TOKEN_", reason)
@@ -4061,7 +4083,7 @@ class LaterCommit(BashBase):
     def told(self, command, session):
         """The deny in this session, with the head already reviewed."""
         head = self.sh("rev-parse", "HEAD")[:12]
-        self.add(use(f"t-{session}-{head}", "Agent", prompt=f"[practices:review:{head}]"))
+        self.add(*reviewed(f"t-{session}-{head}", f"[practices:review:{head}]"))
         return self.pre(command, session_id=session)
 
     def test_a_later_fix_or_marker_clears_nothing_and_the_resend_passes(self):

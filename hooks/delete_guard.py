@@ -32,7 +32,9 @@ one of its paths
     ..., and a Windows home /mnt/c/Users/<name>; on macOS also /Users/<name>, /System, /Library,
     /Applications, /Volumes, /private and its tmp, var and etc, /opt/homebrew, and ~/Library,
     ~/Documents and the other home folders), or a glob matching everything directly inside
-    one (`~/*`, `~/.*`, `/tmp/?*`; a narrower `/tmp/pytest-*` is ordinary cleanup);
+    one (`~/*`, `~/.*`, `/tmp/?*`; a narrower `/tmp/pytest-*` is ordinary cleanup). A relative
+    path is read from the folder the shell is in, the event's cwd until a `cd`, and a path
+    through a link also counts as where it leads (`rm link` takes only the link);
   - is relative, by its value (`for f in *; do rm -rf "$f"`), after a `cd` into an untrusted or
     possibly empty path (`cd "$TMPDIR" && rm -rf ./*`) or into a catastrophic target. An
     untrusted cd holds for the rest of the command, or of its ( ... ), since a later one may not
@@ -67,13 +69,15 @@ command reads (`d=~/code x=$(...)`), `$_`, a default assigned in place (`${d:=..
 substitution inside arithmetic or an unquoted heredoc, a loop over a quoted variable that may be
 empty, a `$((a; b) | c)` that comes back empty, more than 64 brace or loop values, a `)` inside
 `$(case ...)`, a stray `)` in double quotes nested twice (it can only over-deny), and a value a
-loop gives a variable after the delete that uses it.
+loop gives a variable after the delete that uses it, a `cd` that fails (the walk goes on in its
+target).
 
 Fails closed: on an error, or a command or substitution it can't parse, this module exits 3, and
 the shim then denies a command that names a delete and passes any other. Errors, unparsable
 commands and denies are logged to $XDG_STATE_HOME/dotclaude/delete-guard.log. Of 1,818 sandbox-off
 commands naming a delete in this machine's transcripts (2026-12-25), none failed to parse.
 """
+import functools
 import importlib.util
 import itertools
 import json
@@ -103,6 +107,7 @@ SUBSHELL = "%SUBSHELL%"  # the same for `$((a; b) | c)`, whose value is read as 
 SUBSTITUTION = re.compile(f"{SUBST}|{OUTPUT}")
 
 DELETERS = {"rm", "rmdir", "shred", "unlink"}
+MKTEMPS = {"mktemp", "/usr/bin/mktemp", "/bin/mktemp"}
 STABLE = {"HOME", "USER"}
 TAINT = object()      # a value built from something untrusted
 EMPTYABLE = object()  # a lone command substitution or a read, which can come back empty
@@ -115,6 +120,7 @@ VAR = re.compile(r"\$(?:\{([^}]*)\}|([A-Za-z_][A-Za-z0-9_]*)|([0-9@*#?!-]))")
 FIND_FILTERS = {"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-regex",
                 "-iregex", "-newer", "-mtime", "-mmin", "-user", "-size", "-empty"}
 FIND_NOTS = {"!", "-not", "-exclude"}  # -exclude: bfs's, which takes all that doesn't match
+FIND_FOLLOWS = {"-L", "-H", "-follow"}
 FIND_EXECS = {"-exec", "-execdir", "-ok", "-okdir"}
 MAX_CANDIDATES = 64
 
@@ -134,16 +140,19 @@ def log(line):
 # bash_words.py has the pre-pass, the segment split and the wrapper walk.
 
 def mark(body, plain):
-    """The placeholder of a substitution: plain (SUBST or ARITH) when it runs mktemp and nothing
-    else, which names a path it has just made (or prints nothing); OUTPUT or SUBSHELL otherwise,
+    """The placeholder of a substitution: plain (SUBST or ARITH) when it runs mktemp (MKTEMPS: a
+    program of that name elsewhere can print any path) and nothing else, which names a path it has just made (or prints nothing); OUTPUT or SUBSHELL otherwise,
     or when it won't parse. ARITH is left out of segments()' bodies, as arithmetic is, so a body
     that holds a substitution of its own never gets it."""
     other = OUTPUT if plain == SUBST else SUBSHELL
     if plain == ARITH and ("$(" in body or "`" in body):
         return other
     try:
-        names = [bash_words.command_words(words)[0] for words in bash_words.segments(body)]
+        commands = list(bash_words.segments(body))
+        names = [bash_words.command_words(words)[0] for words in commands]
     except ValueError:
+        return other
+    if any(os.path.basename(w) == "mktemp" and w not in MKTEMPS for words in commands for w in words):
         return other
     return plain if names and set(names) == {"mktemp"} else other
 
@@ -379,7 +388,12 @@ DARWIN_HOME_TREES = ("Library", "Desktop", "Documents", "Downloads", "Applicatio
 
 
 def catastrophic(platform=sys.platform):
-    home = os.path.expanduser("~")
+    return trees_of(os.path.expanduser("~"), platform)
+
+
+@functools.lru_cache(maxsize=None)
+def trees_of(home, platform):
+    """catastrophic() for a home, worked out once: a delete can name thousands of files."""
     tops = {"/", "/tmp", "/var", "/usr", "/etc", "/opt", "/bin", "/lib", "/boot", "/root",
             "/home", "/mnt", "/mnt/c", "/mnt/c/Users", "/srv", "/proc", "/sys", "/dev"}
     dirs = (".claude", ".config", ".local", ".local/share", ".local/state", ".ssh", "code",
@@ -388,16 +402,28 @@ def catastrophic(platform=sys.platform):
         tops |= DARWIN_TOPS
         dirs += DARWIN_HOME_TREES
     trees = {home} | {os.path.join(home, d) for d in dirs}
-    return tops | trees
+    return tops | trees | {os.path.realpath(t) for t in trees}
+
+
+def real(target):
+    """Where an absolute path leads: links in its folders followed, one in its last name not, since
+    rm takes the link itself there (`link/` and `link/..` go through it)."""
+    folder, name = os.path.split(target)
+    return os.path.normpath(os.path.join(os.path.realpath(folder), name))
 
 
 def is_catastrophic(target, platform=sys.platform):
     """A top-level or home tree itself (a Windows home, /mnt/c/Users/<name>, too; on macOS any
     /Users/<name>), or a glob that matches everything directly inside one (`~/*`, `~/.*`,
-    `/tmp/?*`). A narrower glob (`/tmp/pytest-*`) is ordinary cleanup."""
+    `/tmp/?*`), by the path as written or by where it leads. A narrower glob (`/tmp/pytest-*`)
+    is ordinary cleanup."""
     target = os.path.expanduser(target)
-    if not target.startswith("/"):
-        return False
+    return target.startswith("/") and (names_tree(target, platform)
+                                       or names_tree(real(target), platform))
+
+
+def names_tree(target, platform):
+    """is_catastrophic() for one spelling of an absolute path."""
     target = "/" + os.path.normpath(target).lstrip("/")
     if re.fullmatch(r"[*?.\[\]!]*", os.path.basename(target)):
         target = os.path.dirname(target) or "/"
@@ -408,20 +434,21 @@ def is_catastrophic(target, platform=sys.platform):
 
 # --- The walk ---------------------------------------------------------------------------------
 
-def judge(command):
-    """None to allow, or (reason, note) to deny. The command is walked twice, and either walk can
+def judge(command, cwd=None):
+    """None to allow, or (reason, note) to deny. cwd is the folder the shell starts in, None when
+    that isn't known. The command is walked twice, and either walk can
     deny. The first is flat: it reads the words as bash_words' other callers do, and what a
     ( ... ) sets outlives it. The second is exact (prepass), and goes back to the cwd and values
     from before a ( ... ) when it closes. So a delete the flat walk denies stays denied, whatever
     the exact one learns to read. Raises ValueError when the command or a substitution's body
     can't be parsed, or bodies are nested too deep."""
-    return walk(command, new_state(), False) or walk(command, new_state(), True)
+    return walk(command, new_state(cwd), False) or walk(command, new_state(cwd), True)
 
 
-def new_state():
-    # cwd: None (unchanged or unknown), a known path, or TAINT. $_ (the last argument) is set.
+def new_state(cwd=None):
+    # cwd: None (unknown), a known path, or TAINT. $_ (the last argument) is set.
     # output: the variables that ever held a path from a command other than mktemp (store).
-    return {"vars": {"_": UNKNOWN}, "cwd": None, "output": set()}
+    return {"vars": {"_": UNKNOWN}, "cwd": cwd, "output": set()}
 
 
 def copy_of(state):
@@ -519,7 +546,8 @@ def walk(command, state, exact, depth=0):
             filtered = all_filtered(args)
         else:
             continue
-        verdict = check(name, paths, state, filtered, exact)
+        verdict = check(name, paths, state, filtered, exact,
+                        name == "find" and not FIND_FOLLOWS.isdisjoint(args))
         if verdict:
             return verdict
     return None
@@ -610,9 +638,16 @@ def all_filtered(find_args):
     return True
 
 
-def check(name, paths, state, filtered, exact):
+def shown_real(target):
+    """A path for a deny's reason, with where it leads when a link takes it elsewhere."""
+    plain, led = os.path.normpath(target), real(os.path.expanduser(target))
+    return plain if led == os.path.normpath(os.path.expanduser(target)) else f"{plain}, really {led}"
+
+
+def check(name, paths, state, filtered, exact, follows=False):
     """A deny for the first untrusted or catastrophic path. A filtered find (the module docstring
-    says which) is only held to the untrusted rules, the cwd's included in the exact walk."""
+    says which) is only held to the untrusted rules, the cwd's included in the exact walk. follows:
+    a find that goes through a root that is a link, so its root is read with a slash too."""
     for p in paths:
         shown = SUBSTITUTION.sub("$(...)", p).replace(SUBSHELL, "$(...)")
         why = problem(p, state)
@@ -625,9 +660,12 @@ def check(name, paths, state, filtered, exact):
         if filtered and not exact:
             continue
         cands = candidates(p, state)
+        if follows:
+            cands += [f"{c}/" for c in cands if c]
         for target in cands:
             if not filtered and is_catastrophic(target):
-                return (f"delete-guard: this sandbox-off {name} would delete {p} ({target}), a "
+                return (f"delete-guard: this sandbox-off {name} would delete {p} "
+                        f"({shown_real(target)}), a "
                         "top-level or home tree. Name the specific path inside it.",
                         f"deny catastrophic {name} {target}")
         # Relative paths, judged by their values: `for f in *; do rm -rf "$f"` deletes relative ones.
@@ -639,9 +677,12 @@ def check(name, paths, state, filtered, exact):
                     "a path this command doesn't set, or one that can come back empty or name "
                     "any directory. Spell out the absolute path.",
                     f"deny untrusted-cwd {name} {shown}")
+        if name in DELETERS:  # an empty path is none to rm, while find reads its folder
+            relative = [c for c in relative if c]
         for rel in relative if isinstance(cwd, str) and not filtered else []:
             if is_catastrophic(os.path.join(cwd, rel)):
-                return (f"delete-guard: this sandbox-off {name} would delete {p} inside {cwd}, a "
+                return (f"delete-guard: this sandbox-off {name} would delete {p} inside {cwd} "
+                        f"({shown_real(os.path.join(cwd, rel))}), a "
                         "top-level or home tree. Name the specific path inside it.",
                         f"deny catastrophic {name} {os.path.join(cwd, rel)}")
     return None
@@ -657,8 +698,9 @@ def main():
     command = inp.get("command")
     if not isinstance(command, str):
         return
+    cwd = event.get("cwd")
     try:
-        verdict = judge(command)
+        verdict = judge(command, cwd if isinstance(cwd, str) and cwd.startswith("/") else None)
     except ValueError as e:  # shlex: an unbalanced quote
         log(f"unparsed {type(e).__name__}: {e}: {command[:200]!r}")
         sys.exit(3)  # the shim denies it if it names a delete

@@ -21,7 +21,8 @@ Which paths each form writes, worked out ahead from git's objects (Repo):
     hard reset to its target and adds the same (a switch -c, -C or --detach with no start point
     stays on HEAD's commit and touches nothing; a forced switch --orphan empties the tree and
     adds them). A name that isn't a rev but one remote's branch of that name is the target
-    (git's --guess); for checkout, any other name is a pathspec restored from the index, which
+    (git's --guess), and for checkout every remote's branch of that name counts, since
+    checkout.defaultRemote may pick one; for checkout, any other name is a pathspec restored from the index, which
     writes no protected path git didn't already have there.
   - merge <rev>...: what each rev changed since its merge base with HEAD (its whole tree when
     there is none); no rev is @{upstream}. With an autostash, also what a hard reset writes
@@ -428,6 +429,13 @@ class Repo:
                         f"refs/remotes/*/{name}").split()
         return tips[0] if len(tips) == 1 else None
 
+    def remote_tips(self, name):
+        """The commits of every remote's branch named `name`, whatever characters it holds: with
+        several, checkout.defaultRemote may pick one."""
+        if re.search(r"[*?\[\\]", name):  # no ref name holds one, and the pattern would read it
+            return []
+        return self.run("for-each-ref", "--format=%(objectname)", f"refs/remotes/*/{name}").split()
+
     @staticmethod
     def names(out):
         return {p for p in out.split("\0") if p}
@@ -660,7 +668,10 @@ def checkout_paths(repo, opts, pos, paths):
     if target and len(pos) > 1:
         return tree_paths(repo, opts, pos[0], pos[1:])
     if target is None and len(pos) == 1:
-        target = repo.guess(first)
+        tips = repo.remote_tips(first)
+        if tips:
+            h = head(repo)
+            return forced(repo, opts, set().union(*(repo.between(h, t) for t in tips)), "force")
     if target is None:
         if len(pos) > 1 and repo.rev(first, "tree"):
             return tree_paths(repo, opts, pos[0], pos[1:])
