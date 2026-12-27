@@ -1,7 +1,7 @@
 """The big window: the whole Tray, or one guide, in the middle of the tab. It is a tmux popup as big as the
 tab, with the dimmed tab drawn behind it (trayback.py), so that a click beside it can close it."""
 import trayguide
-from traydraw import DIM, PURPLE, RED, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix
+from traydraw import DIM, PURPLE, RED, WHITE, WINDOW, YELLOW, Line, Painter, Seg, cells, chip, clean, cut, mix, number_of
 from trayterm import Key, Text, width
 from trayview import SMALL, STILL, Box, View, needs_him
 
@@ -11,6 +11,9 @@ TWO = 110           # columns from which the whole Tray has two columns
 LIST = 44           # columns of a guide's steps, where
 WITH_LIST = 90      # the window has as many as this
 GAP = 3
+QUIET = 1.0         # seconds with no key after which letters are keys again
+SILENT = "What you type goes nowhere · Esc close"
+ALONE = set("dplacu")  # the letters that act with nothing selected: not `x`, which would remove the guide
 
 
 class WindowView(View):
@@ -25,6 +28,7 @@ class WindowView(View):
         self.is_led = True  # he has just gone to a step, so the list has to show it
         self.is_hidden = False  # whether there is no room for what a key would act on
         self.layered = float("-inf")  # when he last closed the guide over the whole Tray
+        self.used: int | None = None  # the guide he last did something in
 
     def starts_open(self, target: tuple) -> bool:
         """All that needs him is unfolded, and what is finished is folded."""
@@ -46,6 +50,7 @@ class WindowView(View):
     # ---- what he does
     def on(self, event) -> list[tuple]:
         """What the window does differently from the pane. Nothing in it gives the focus away but closing."""
+        self.rest()
         if self.is_hidden and isinstance(event, Text) and self.typing_on() is None:
             self.talk()  # he can't see what a letter would be for, also when there is room again
             return []
@@ -63,7 +68,14 @@ class WindowView(View):
                 return self.turn_page(1 if name == "page down" else -1)
         return [act for act in super().on(event) if act != ("leave",)]
 
+    def rest(self) -> None:
+        """After a pause he is done with the words that were no keys. The pane beside Claude stays silent."""
+        if self.is_talking and self.clock() - self.acted >= QUIET:
+            self.is_talking = False
+
     def act(self, target: tuple) -> list[tuple]:
+        if (item := self.item(number_of(target))) and (item.get("parent") or item["kind"] == "guide"):
+            self.used = item.get("parent") or item["id"]
         match target:
             case ("shut",):
                 return self.shut("click")
@@ -118,10 +130,30 @@ class WindowView(View):
     def selected_row(self) -> dict | None:
         return self.shown_guide() or super().selected_row()
 
+    def only_guide(self) -> dict | None:
+        """In the whole Tray with nothing selected, the guide whose step his letters are for: the one that is
+        unfolded, and of several the one he last used."""
+        if self.selected or self.shown_guide():
+            return None
+        guides = [i for i in self.all_items(self.board) if i["kind"] == "guide" and i["state"] == "open" and self.shown_step(i)]
+        return next((g for g in guides if g["id"] == self.used), guides[0] if len(guides) == 1 else None)
+
     def in_sight(self, step: dict) -> bool:
-        return bool(self.shown_guide()) or super().in_sight(step)
+        return bool(self.shown_guide()) or (super().in_sight(step) if self.selected else self.is_shown(("at", step["id"])))
 
     def letter(self, text: str) -> list[tuple]:
+        """With nothing selected, as after a click, a letter is for the step he sees, as if its guide's row were
+        selected."""
+        guide = self.only_guide() if text[0] in ALONE else None
+        if not guide or not self.in_sight(self.step_of(guide)):
+            return self.any_letter(text)
+        self.selected = "open", guide["id"]
+        acts = self.any_letter(text)
+        if self.selected == ("open", guide["id"]):
+            self.selected = None
+        return acts
+
+    def any_letter(self, text: str) -> list[tuple]:
         guide = self.shown_guide()
         if text in ("m", "w") or guide and text in ("h", "x"):
             self.talk()  # no keys here, so what follows is a word too
@@ -136,6 +168,7 @@ class WindowView(View):
 
     # ---- the frame
     def draw(self, board: dict | None, picture, columns: int, lines: int) -> list[str]:
+        self.rest()
         return self.drawn(board, lambda: self.layer(board, picture, columns, lines))
 
     def layer(self, board: dict | None, picture, columns: int, lines: int) -> list[str]:
@@ -264,6 +297,11 @@ class WindowView(View):
                            [*news, *(paint(n) for n in range(shown))], self.hints(size - 6), top)
 
     def hints(self, columns: int) -> str:
+        if self.is_talking:
+            return SILENT
+        guide = self.only_guide() if self.typing_on() is None else None
+        if guide and self.in_sight(step := self.step_of(guide)):
+            return self.keys_of(["Tab box", *trayguide.keys(step, guide["steps"], True)], columns)
         text = super().hints(columns).replace("w width", "Esc close")
         return text if "Esc" in text or width(text) + 12 > columns else f"{text} · Esc close"
 
@@ -330,9 +368,13 @@ class WindowView(View):
         if self.field is not None:
             return "Enter sends · Esc keeps it for later"
         if self.is_talking:
-            return "What you type goes nowhere · Esc close"
+            return SILENT
         keys = ["↑↓ step", *(["space tick"] if self.selected and self.selected[0] == "part" else []),
                 *trayguide.keys(step, steps, True)]
+        return self.keys_of(keys, columns)
+
+    @staticmethod
+    def keys_of(keys: list[str], columns: int) -> str:
         text = " · ".join([*keys, "Esc close"])
         while width(text) > columns and len(keys) > 1:  # Esc has to stay
             keys.pop()

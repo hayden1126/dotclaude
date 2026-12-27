@@ -214,7 +214,10 @@ can close it. It reads and writes the store as the pane does, so closing it lose
 sent included.
 
 **Keys** are those of the pane, but `m` and `w` do nothing. On a guide the letters are for the step that shows,
-with nothing to select first, and Space ticks a step only when it has no parts. These differ too:
+with nothing to select first, and Space ticks a step only when it has no parts. In the whole Tray, `d`, `p`, `l`,
+`a`, `c` and `u` are for the step that shows too while nothing is selected, as after a click: that of the one
+guide that is unfolded, or of several the one he last used. The last row lists them. After a letter that is no key, or a
+paste, letters are keys again once he has pressed none for a second. These differ too:
 
 | Key | What it does |
 |---|---|

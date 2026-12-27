@@ -57,6 +57,7 @@ class Broken(AssertionError):
 class Story:
     def __init__(self, seed):
         self.random, self.now, self.log = random.Random(seed), 100.0, []
+        self.touched = set()  # the guides he did anything in, or selected a row of
         self.had, self.but, self.is_due, self.is_clicked = {}, set(), True, False  # see kept(); rule 7
         self.changes = self.texts = 0
         self.d = traystore.connect(":memory:")
@@ -96,6 +97,7 @@ class Story:
             self.acts.append(("part", item, text)), tick(item, rev, text, is_on))
         self.program.do_copy = lambda item, block=None: self.acts.append(("copy", item, block))
         self.is_talking = False  # a letter that is no key came, so those after it are for Claude too
+        self.last_text = float("-inf")  # in the window only until a pause
         self.shown = {}  # by guide: the step it shows, and when one came there that he didn't go to
         self.look(False)
 
@@ -250,7 +252,11 @@ class Story:
 
     def press(self, event, is_in_a_word):
         """is_in_a_word: it came right after a different letter of the same word."""
+        if self.is_window and self.now - self.last_text >= traywindow.QUIET:
+            self.is_talking = False
         is_talking = self.is_talking
+        if isinstance(event, Text) and self.view.typing_on() is None:
+            self.last_text = self.now
         if isinstance(event, Mouse) and event.what == "press" or isinstance(event, Key) and event.name in ENDS_TALK:
             self.is_talking = False
         elif isinstance(event, Text) and self.view.typing_on() is None and (event.is_paste or {*event.text} - {*" xucamwhdpl"}):
@@ -267,7 +273,13 @@ class Story:
             self.but.add((field, doing))
         if place and place[0] == "clear":
             self.but.add((place[1], "".join(place[2:])))
+        for target in (was, place if isinstance(event, Mouse) and event.what == "press" else None):
+            if target and (number := next((n for n in target[1:] if type(n) is int), None)) in items:
+                self.touched.add(items[number].get("parent") or number)
         self.program.on(event)
+        if isinstance(event, Text) and field is None and not was:
+            for number in {item for _, item, _ in self.acts} | ({view.field} if view.field is not None else set()):
+                self.alone(event, items, number, text)
         if view.field is not None and view.field != field:
             self.is_clicked = isinstance(event, Mouse)
             if isinstance(event, Text) and len(event.text) > 1:  # "add it" is `a` and the first words
@@ -310,6 +322,21 @@ class Story:
                 self.rule(was and (it["title"][:8] in text or self.columns < 40), "a key on an item that doesn't show", do, item, was)
         if isinstance(event, Text) and field is not None:
             self.typed, self.was_typed = (field, before[:at] + event.text + before[at:]), before
+
+    def alone(self, event, items, number, text):
+        """A letter did something with nothing selected: only in the window, on the step that shows, and with more than
+        one guide unfolded only in one he has used."""
+        it, view = items[number], self.view
+        guide = view.shown_guide() if self.is_window else None  # its own window, where the step is all there is
+        self.rule(self.is_window and (guide or event.text[0] in "dplacu"), "a letter with nothing selected", event, number)
+        self.rule(it.get("parent") or event.text == "u", "a letter with nothing selected, on no step", event, number)
+        if it.get("parent") and not guide:
+            others = [i for i in items.values() if i["kind"] == "guide" and i["state"] == "open" and i["steps"]
+                      and i["id"] != it["parent"] and view.is_open(("open", i["id"]))]
+            self.rule(not others or it["parent"] in self.touched, "a letter for one of several guides", event, number)
+            self.rule(event.text == "u" or self.columns < 40 or it["title"] in text or " ask " in text,  # or its buttons
+                      "a letter for a step that isn't on the screen", event, number)
+        self.touched.add(it.get("parent") or number)
 
     def failing(self, real):
         """A function of the store that finds it locked while it is down."""

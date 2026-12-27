@@ -450,7 +450,10 @@ class TheGuide(OnAStore):
                 self.does("up", Text(word))
                 self.assertEqual(self.states(), "." * 12)
                 self.assertIsNone(self.view.field)
-        self.does("up", Text("why not"), "d")
+        self.does("up", Text("why not"))
+        self.clock.now += 0.5
+        self.program.on(Text("d"))
+        self.look()
         self.assertEqual(self.states(), "." * 12)
 
     def test_he_goes_on_writing_in_a_window_that_opened_again(self):
@@ -846,6 +849,71 @@ class TheWhole(OnAStore):
         self.assertIn("Starter or Pro", self.text)
         self.does("esc")
         self.assertIn("Starter or Pro", self.text)
+
+    def test_letters_are_for_the_step_that_shows_with_nothing_selected(self):
+        """Hayden's first try: he ticked two steps with the mouse, and then no letter did anything until Tab."""
+        self.assertIn("d done", self.text)
+        self.click(" done ")
+        self.assertIsNone(self.view.selected)
+        self.does("d")
+        self.assertEqual(self.states()[:3], "xx.")
+        for key, act in (("l", "problem"), ("p", "failed"), ("a", "question")):
+            self.does(key)
+            self.assertEqual((self.view.field, self.view.doing), (self.steps[2], act))
+            self.does("esc")
+        self.does("u")
+        self.assertEqual(self.states()[:3], "x..")
+
+    def test_no_other_letter_does_anything_with_nothing_selected(self):
+        self.does("x", " ", "h", "m", "w")
+        self.assertEqual((self.states(), self.item(self.guide)["state"], self.item(self.loose)["state"]),
+                         ("." * 12, "open", "open"))
+
+    def test_a_folded_guide_or_a_step_out_of_sight_takes_no_letter(self):
+        self.view.act(("open", self.guide))
+        self.look()
+        self.does("d")
+        self.assertEqual(self.states(), "." * 12)
+        self.view.act(("open", self.guide))
+        self.lines = 9
+        self.look()
+        self.view.offsets["left"] = 99
+        self.look()
+        self.does("d")
+        self.assertEqual(self.states(), "." * 12)
+
+    def test_of_two_guides_letters_are_for_the_one_he_last_used(self):
+        other = self.op("add", kind="guide", title="Second", steps=[{"title": f"Other {n}"} for n in range(3)])
+        self.look()
+        self.does("d")
+        done = lambda: (self.states()[0], self.item(other["steps"][0])["state"], self.item(other["steps"][1])["state"])
+        self.assertEqual(done(), (".", "open", "open"))
+        self.click(" done ", 1)
+        self.assertEqual(done(), (".", "ticked", "open"))
+        self.does("d")
+        self.assertEqual(done(), (".", "ticked", "ticked"))
+        self.op("withdraw", id=other["id"], rev=1, reason="no longer applies")
+        self.look()
+        self.does("d")
+        self.assertEqual(self.states()[0], "x")
+
+    def test_letters_work_again_a_second_after_a_key_that_is_none(self):
+        for self.is_whole in (True, False):
+            with self.subTest(is_whole=self.is_whole):
+                self.start()
+                was = self.states().count("x")
+                self.does("I")
+                self.assertIn("goes nowhere", self.text)
+                for _ in range(3):  # he goes on typing
+                    self.clock.now += 0.7
+                    self.program.on(Text("d"))
+                    self.look()
+                self.assertEqual(self.states().count("x"), was)
+                self.clock.now += 1
+                self.look()
+                self.assertNotIn("goes nowhere", self.text)
+                self.does("d")
+                self.assertEqual(self.states().count("x"), was + 1)
 
     def test_a_guide_opens_over_it_and_closes_to_it(self):
         self.assertIn("Look at the page", self.text)

@@ -28,6 +28,11 @@ BREAKAGES = {
         "trayview.py", "elif is_word or len(text) > 1:", "elif len(text) > 1:"),
     "a word that comes in one go counts": (
         "trayview.py", "is_word = is_paste or bool(set(text) - LETTERS) or len(set(text)) > 1 and text[0] != \"a\"", "is_word = False"),
+    "any letter counts with nothing selected": ("traywindow.py", 'ALONE = set("dplacu")', 'ALONE = set("dplacu x")'),
+    "a letter is for the first of several guides": ("traywindow.py", "guides[0] if len(guides) == 1 else None", "guides[0] if guides else None"),
+    "a letter with nothing selected is for a step he doesn't see": (
+        "traywindow.py", "if not guide or not self.in_sight(self.step_of(guide)):", "if not guide:"),
+    "a short pause ends his words": ("traywindow.py", "self.clock() - self.acted >= QUIET", "self.clock() - self.acted >= 0.45"),
     "the letters after a word count": (
         "trayview.py", "        if self.is_talking:\n            pass\n        elif step", "        if step"),
     "a key on a paused step asks for a tick": (
