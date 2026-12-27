@@ -681,12 +681,16 @@ test('a plan he is asked about is told as its call starts, and taken back unless
   const seen = engine(on)
   let answer = () => {}
   on('tool.call', { tool: 'ExitPlanMode' }, () => new Promise<any>(done => { answer = () => done({ result: 'yes' }) }))
-  on('tool.call', { tool: 'Bash' }, () => ({ result: 'ran' }) as any)
+  let ran = () => {}
+  on('tool.call', { tool: 'Bash' }, () => new Promise<any>(done => { ran = () => done({ result: 'ran' }) }))
   await start($)
   const ask = (tool: string) => ($ as any).tool.call({ tool, plan: 'x', command: 'x' })
   await turn($)
-  await ask('Bash')
+  const beside = ask('Bash')
   const first = ask('ExitPlanMode')
+  await seen.clock.settle()
+  ran()
+  await beside
   await seen.clock.settle()
   expect(stops(seen)).toEqual(['plan'])
   answer()

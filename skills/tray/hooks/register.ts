@@ -86,7 +86,7 @@ export const register: Register = on => {
       try {
         return await next(e)
       } finally {
-        toolEnded($)
+        toolEnded($, e.tool)
       }
     })
 

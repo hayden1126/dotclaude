@@ -469,7 +469,8 @@ export function toolStarted($: EngineInterface, tool: string) {
   if (session.rang) look($)
 }
 
-export function toolEnded($: EngineInterface) {
+export function toolEnded($: EngineInterface, tool: string) {
   session.tools = Math.max(0, session.tools - 1)
-  if (session.stopped === 'plan') stoppedBy($, 'no')  // an Esc on the plan may have said its own
+  // An Esc on the plan may have said its own.
+  if (tool === 'ExitPlanMode' && session.stopped === 'plan') stoppedBy($, 'no')
 }

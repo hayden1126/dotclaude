@@ -188,7 +188,7 @@ It goes by wording, so where it is unsure it lets the reply through:
 | A question, or a request for an approval | Nothing. Those belong in the dialog and the chat |
 | Names an open item that isn't marked `waits` | The hook marks it, with no second reply, unless the entry says that it holds nothing up |
 | A step or a value that is on no item | The reply goes back, to drop the entry or else file it |
-| Names an item that is ticked, answered or closed, or, in a lane, one of a different lane | The reply goes back |
+| Names an item that is ticked, answered or closed, or, in a lane, one of a different lane | The reply goes back, unless what he did is on its way to wake the session |
 
 `hooks/stop_check.py` reads the list, so this check and the stop check agree on what a list is.
 

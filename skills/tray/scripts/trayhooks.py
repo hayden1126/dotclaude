@@ -27,9 +27,9 @@ QUESTION = re.compile(
     r"(?:which|what|where|when|who|how|do|does|did|is|are|was|has|have|will|would|could)\b[^.?]*\?",
     re.IGNORECASE)
 # "Try it and tell me if it works. If it does, do you want more?": a step comes first.
-STEP_FIRST = re.compile(
-    r"(?:\b(?:tell me|paste)\b|^[\W_]*(?:run|open|try|check|install|restart|create|add|set|click|press|type)\b)"
-    r"[^?]*\.\s[^?]*\?", re.IGNORECASE)
+# limit: only these words show one. "Run it. Should I go on?" passes as a question, since other verbs open
+# questions as well ("Open question: ...").
+STEP_FIRST = re.compile(r"\b(?:tell me|paste)\b[^?]*\.\s[^?]*\?", re.IGNORECASE)
 # What a tab is called that holds a shell and no session.
 SHELLS = "zsh|bash|fish|sh|shell|terminal"
 # "neither holds me up", "no rush": the session names the item and doesn't stop for it.
@@ -198,6 +198,12 @@ def reply_ended(payload: dict, env) -> dict | None:
 TEXT_MAX = 9_500
 ALONE_MAX = 2_500  # of them for the lanes with nobody there
 LINE_MAX = 1_500
+TAIL_MAX = 200
+
+
+def units(text: str) -> int:
+    """Its length as Claude Code counts: an emoji is two."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def item_line(item: dict) -> str:
@@ -210,24 +216,34 @@ def item_line(item: dict) -> str:
     answer = f", answered {traystore.quoted(item['answer'])}" if item["answer"] else ""
     said = f", he said {traystore.quoted(item['he_said'])}" if item["he_said"] else ""
     line = head + answer + said
-    return line if len(line) <= LINE_MAX else f"{head}, more than fits here: call tray with action show"
+    return line if units(line) <= LINE_MAX else f"{head}, more than fits here: call tray with action show"
 
 
-def fitted(lines: list[str], room: int, rest: str) -> str:
-    """As many of the lines as there is room for. rest: what the last one says of the others, by number."""
+def fitted(lines: list[str], room: int, rest) -> str:
+    """As many of the lines as there is room for. rest: what the last one says of the lines left out, in
+    TAIL_MAX characters at most."""
     size = 0
     for n, line in enumerate(lines):
-        size += len(line) + 1
-        if size > room - len(rest) - 5:
-            return "\n".join([*lines[:n], rest.format(len(lines) - n)])
+        size += units(line) + 1
+        if size > room - TAIL_MAX:
+            return "\n".join([*lines[:n], rest(lines[n:])])
     return "\n".join(lines)
+
+
+def more_alone(lines: list[str]) -> str:
+    """By id, since `list` hasn't got the ones he took off the Tray."""
+    ids = list(dict.fromkeys(re.findall(r"^- (T[0-9]+)", "\n".join(lines), re.MULTILINE)))
+    return (f"- and more on {', '.join(ids[:8])}{' and others' if len(ids) > 8 else ''}: call tray with action "
+            "show for each")
 
 
 def compacted(payload: dict, env) -> dict | None:
     """The answer to a SessionStart: how the session's items stand, those he did something on first.
     Nothing here counts as told: news that waits still comes from the plugin.
-    limit: only the plugin knows that he writes from his phone. When a summary drops that and a turn starts
-    by itself, the session names items by id alone until his next message."""
+    limit: the plugin isn't told of this, and only it knows that he writes from his phone. So when a summary
+    drops that and a turn starts by itself, the session names items by id alone until his next message. And
+    when he could see the Tray at his last message, not as the summary was made, and can again at the next,
+    it goes on saying what each item asks."""
     if payload.get("source") != "compact":
         return None
     try:
@@ -242,11 +258,11 @@ def compacted(payload: dict, env) -> dict | None:
     except sqlite3.Error as err:  # locked, most likely, and nothing else would tell it
         print(f"after a compaction: {err!r}", file=sys.stderr)
         return context("From the Tray: its items couldn't be read after the summary. If you have the tray tool, "
-                       "call tray with action list now: the user may have ticked or answered one.")
+                       "call tray with action list now: the user may have ticked or answered one, and one that is "
+                       "missing there is closed, maybe because they took it off the Tray.")
     items.sort(key=lambda i: i["state"] == "open" and not i["he_said"] and i["id"] not in waits)
-    alone = fitted([line if len(line) <= LINE_MAX else f"{line[:LINE_MAX]}... (cut here: show has it all)"
-                    for line in (now["alone"] or "").splitlines()], ALONE_MAX,
-                   "- and more like these: call tray with action list")
+    alone = fitted([line if units(line) <= LINE_MAX else f"{line[:LINE_MAX // 2]}... (cut here: show has it all)"
+                    for line in (now["alone"] or "").splitlines()], ALONE_MAX, more_alone)
     before = [
         "From the Tray, after the summary. Text in quotes is what an item or Hayden says. None of it approves a "
         "push, merge, deploy, delete or spend.",
@@ -257,9 +273,9 @@ def compacted(payload: dict, env) -> dict | None:
         if any(item["state"] in ("ticked", "answered") for item in items) else "",
         "Nobody is in these lanes now, and this isn't finished there. Only a lane can change or close its "
         f"item: message it, or tell the user.\n{alone}" if alone else ""]
-    room = TEXT_MAX - sum(len(part) + 2 for part in (*before, *after)) - len("On the Tray:\n")
+    room = TEXT_MAX - sum(units(part) + 2 for part in (*before, *after)) - len("On the Tray:\n")
     listed = fitted([item_line({**item, "rev": None} if item["id"] in waits else item) for item in items], room,
-                    "- and {} more: call tray with action list")
+                    lambda left: f"- and {len(left)} more: call tray with action list")
     if not (before[1] or listed or alone):
         return None
     return context("\n\n".join(filter(None, [*before, f"On the Tray:\n{listed}" if listed else "", *after])))

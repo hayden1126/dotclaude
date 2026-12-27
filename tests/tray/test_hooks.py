@@ -81,7 +81,9 @@ class Replies(test_store.Store):
                       "**Answer here, no rush:** should I open a small lane for it?",
                       "Do you want the one-key version, or is this enough? (this window)",
                       "Here: what time should I have the lanes ready?", "What port is it on?",
-                      "Not urgent, answer in this window: which look is better?"):
+                      "Not urgent, answer in this window: which look is better?",
+                      "**Open question:** PR 3 needs a guide first. Should I draft it?",
+                      "Open a lane for it now vs. later, or should I wait?"):
             with self.subTest(entry=entry):
                 self.assertJudged(f"Waiting on you:\n- {entry}")
 
@@ -184,7 +186,6 @@ class Replies(test_store.Store):
                       "Tell me whether the page looks OK to you.",
                       "Run setup.sh and say ok when it finishes.",
                       "Tell me which port can I use.",
-                      "Run `012.sql` on prod. Should I keep the old table after?",
                       "Try it and tell me if it attaches. If it does, do you want the one-key version?",
                       "Run the installer and say yes to its first prompt.",
                       "Open the page and tell me yes or no: does the chart show?"):
@@ -362,13 +363,13 @@ class AfterACompaction(test_store.Store):
     def test_all_of_it_fits_what_claude_code_shows_of_a_hook(self):
         """Past 10,000 characters Claude gets the first 2,000 and a path. What he did comes first."""
         for n in range(150):
-            self.add(f"{n} " + "x" * 100)
+            self.add(f"{n} x" + "\U0001f600" * 100)
         long, ticked = self.add("LONG"), self.add("TICKED")
         self.hears(long, "note", "n" * 1900)
         self.hears(long, "answer", "\u2028" * 1900)
         self.hears(ticked, "tick")
         told = self.told()
-        self.assertLess(len(told), trayhooks.TEXT_MAX + 1)
+        self.assertLess(len(told.encode("utf-16-le")) // 2, trayhooks.TEXT_MAX + 1)
         self.assertLess(told.index('"LONG", more than fits here: call tray with action show'), told.index('"0 x'))
         self.assertLess(told.index('"TICKED"'), told.index('"0 x'))
         self.assertRegex(told, r"- and [0-9]+ more: call tray with action list")
@@ -379,12 +380,14 @@ class AfterACompaction(test_store.Store):
         self.shows("open")
         for n in range(8):
             self.him("note", self.file(f"THEIRS {n}", lane="y"), "n" * 1900)
+        off = self.file("OFF", lane="y")
+        self.him("remove", off)
         self.parked.add(f"{test_store.ONE}/y")
         self.clock += traystore.LEASE + 1
         told = self.told()
         self.assertLess(len(told), trayhooks.TEXT_MAX + 1)
         self.assertIn("Nobody is in these lanes", told)
-        self.assertIn("- and more like these", told)
+        self.assertRegex(told, rf"- and more on T[^:]*\bT{off}: call tray with action show")
 
     def test_one_he_took_off_is_told_until_a_turn_has_ended_on_it(self):
         item = self.add("Run it")
