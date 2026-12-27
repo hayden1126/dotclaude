@@ -12,8 +12,8 @@ different Tray change the items under him. After each event it checks, against i
     The field stays for as long as its item is open and there is room for it, whatever a session does with the
     others.
  5. With a store that doesn't answer for a while, his words are there once it does.
- 6. Every text he hasn't sent or cleared stays somewhere on its item, whatever else he types there and whatever a
-    session does with the item, also between two looks of the Tray.
+ 6. Every text he hasn't sent or cleared stays on its item, and stays what he began it as, whatever else he types
+    there and whatever a session does with the item, also between two looks of the Tray and as the window opens again.
  7. Enter on a text that he began with a click gives the focus back to Claude, in the pane.
 
     python3 tests/tray/presses.py SECONDS [FIRST_SEED]
@@ -57,6 +57,7 @@ class Story:
     def __init__(self, seed):
         self.random, self.now, self.log = random.Random(seed), 100.0, []
         self.had, self.but, self.is_due, self.is_clicked = {}, set(), True, False  # see kept(); rule 7
+        self.changes = self.texts = 0
         self.d = traystore.connect(":memory:")
         self.at = traystore.At(f"{KEY}/lane-a", "/none", "/none/.git")
         self.n, self.acts, self.closed, self.is_down = 0, [], None, False
@@ -73,7 +74,7 @@ class Story:
                                               else self.random.choice(guides))
         else:
             self.view = trayview.View(traylife.Settings())
-        self.view.clock, self.closed = lambda: self.now, None
+        self.view.clock, self.closed, self.changes = lambda: self.now, None, 0
         self.program = traylife.Program(self.d, self.at, "%2", mock.Mock(), self.view)
         self.program.do_shut = lambda by: setattr(self, "closed", by)
         for name in ("window", "small", "width", "text"):
@@ -89,6 +90,23 @@ class Story:
         self.is_talking = False  # a letter that is no key came, so those after it are for Claude too
         self.shown = {}  # by guide: the step it shows, and when one came there that he didn't go to
         self.look(False)
+
+    def open_again(self):
+        """The terminal has grown, so the window opens anew at what he is typing (traypopup.Window.open_again)."""
+        was, field = self.view, self.view.typing_on()
+        self.log.append("opens again")
+        self.start(was.is_whole)
+        if self.view.is_whole == was.is_whole:
+            self.view.guide = was.guide
+            self.view.steps = dict(was.steps)
+        if field:
+            if self.random.random() < .5:
+                self.session()
+            self.view.board = self.program.board = traystore.board(self.d, self.at)
+            self.view.resume(field, was.doing, was.at, was.rev)
+            if (item := self.view.item(field)) and item["state"] != "closed":
+                self.rule((self.view.field, self.view.doing) == (field, was.doing), "opened again at something else", field)
+        self.look(True)
 
     # ---- the others
     def op(self, **request):
@@ -154,6 +172,9 @@ class Story:
                 (first, y) for y, row in enumerate(self.view.hits) for first, _, target in row
                 if target and target[0] in ("say", "type") and target[1] == self.view.field]):
             return [Mouse("press", *self.random.choice(beside))]  # to write something else on the same step
+        if self.view.field and kind < .4:  # each text is one of a kind, so none can pass for a different one
+            self.texts += 1
+            return [Text(f"{self.texts}w", True)]
         if self.view.field and kind < .6 or is_after_a_change and kind < .7:
             return [Text(self.random.choice("dpl d" if is_after_a_change else "de"))]
         if kind < .3:
@@ -173,7 +194,9 @@ class Story:
 
     def look(self, is_his):
         """What the program does between two events, and which steps came to show by nobody's key."""
-        self.program.stamp, self.is_due = None, self.random.random() < (.4 if self.view.missed else .8)
+        self.is_due = self.random.random() < (.4 if self.view.missed else .8)
+        if self.d.total_changes != self.changes:  # as with a store that a different process writes to
+            self.program.stamp, self.changes = None, self.d.total_changes
         self.program.read_store(self.is_due)
         self.program.look_at_files(self.now)
         board = self.program.board
@@ -190,13 +213,12 @@ class Story:
         view, now = self.view, {}
         for item in view.all_items(view.board):
             now.update({(item["id"], act): text for act in ("", *traystore.ASIDES) if (text := view.draft(item, act))})
-            if "apart" in item and item["id"] in view.missed:  # the store has an older text for the value
-                now[item["id"], "question"] = item["apart"][0]
         for (item, act), text in self.had.items():
-            here = {what: there for (i, what), there in now.items() if i == item}
-            whole = " ".join(filter(None, (here.get("question"), here.get(""))))  # one text while the step has no `ask`
-            self.rule((item, act) in self.but or any(text in there for there in (*here.values(), whole)),
-                      "lost words", item, act, text, now)
+            self.rule((item, act) in self.but or now.get((item, act)) == text, "lost words", item, act, text, now)
+        if self.is_window and self.columns > 80 and self.lines > 40 and view.field is None and (guide := view.shown_guide()):
+            step = view.step_of(guide)
+            self.rule("ask" in step["body"] or (step["id"], "") not in now or "not sent: " in self.text,
+                      "his words don't show", step["id"], now)
         self.had, self.but = now, set()
 
     def rule(self, holds, *what):
@@ -226,6 +248,8 @@ class Story:
         self.but |= {(item, do if do in traystore.ASIDES else "") for do, item, _ in self.acts if do in SENT}
         if view.field is not None and view.field != field:
             self.is_clicked = isinstance(event, Mouse)
+            if isinstance(event, Text) and len(event.text) > 1:  # "add it" is `a` and the first words
+                self.but.add((view.field, view.doing))
         if is_typing and view.field is None and event == Key("enter"):
             self.rule(self.has_left or not self.is_clicked or self.is_window, "the focus stayed", field, doing)
         if view.field is not None and field is None and items[view.field].get("parent"):
@@ -301,6 +325,8 @@ class Story:
                 self.look(True)
                 if not self.is_down:
                     self.rule(not self.is_due or not self.view.unsaved(), "words the store doesn't have", self.view.unsaved())
+            if self.is_window and not self.is_down and not self.view.missed and self.random.random() < (.1 if self.view.field else .01):
+                self.open_again()
             pause = self.random.choice((.05, .2, .5, 1))
             for n, event in enumerate(self.event(is_changed)):
                 self.now += pause
@@ -308,9 +334,7 @@ class Story:
                 self.press(event, n > 0 and pause < trayview.STILL)
                 self.look(True)
                 if self.typed and self.view.typing_on() == self.typed[0]:
-                    now, item = self.view.words(self.typed[0]), self.view.item(self.typed[0])
-                    self.rule(now == self.typed[1] or "never go" in self.view.message
-                              or item and item["parent"] and "ask" not in item["body"] and self.typed[1] in now,
+                    self.rule(self.view.words(self.typed[0]) == self.typed[1] or "never go" in self.view.message,
                               "a lost letter", event, self.typed, self.view.words(self.typed[0]))
                 self.rule(self.is_down or not self.is_due or not self.view.unsaved(), "words the store doesn't have", self.view.unsaved())
                 field = self.view.field

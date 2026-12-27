@@ -43,8 +43,14 @@ BREAKAGES = {
                                     "        text = text[:self.at] + new.replace('e', '') + text[self.at:]"),
     "a letter acts on a step below the edge": ("trayview.py", "elif step and not self.in_sight(step) and text != \"x\":", "elif False:"),
     "words the store couldn't take are forgotten": ("trayview.py", "elif n in self.missed or not is_news:", "elif not is_news:"),
-    "a late key takes the words beside it": ("traystore.py", "and not is_asked and rev in (None, row[\"rev\"]))", "and not is_asked)"),
-    "words the store missed go with the question": ("trayview.py", "            if value in self.missed:", "            if False:"),
+    "a late key takes the words beside it": ("traystore.py", "where item=? and act=?\", (item, act))", "where item=?\", (item,))"),
+    "a value begun on a step that asks for none any more is hidden": (
+        "trayguide.py", "out += view.unsent_rows(step, columns, indent, [\"\"])", "pass"),
+    "a text begun as one thing is kept as another": (
+        "traylife.py", "traystore.keep_draft(self.d, item, text, act)", "traystore.keep_draft(self.d, item, text, act and \"question\")"),
+    "the window opens again at a different text": (
+        "trayview.py", "self.act((\"say\", act, number) if act else (\"type\", number))\n            self.at",
+        "self.act((\"say\", \"question\", number))\n            self.at"),
     "Enter after a click stays on the Tray": ("trayview.py", 'self.is_clicked = target[0] in ("type", "say")', 'self.is_clicked = target[0] == "type"'),
     "a click on undo ticks": (
         "trayview.py", "        kind, *rest = target\n        match kind:", "        kind, *rest = target\n        "
