@@ -2,7 +2,9 @@
 //
 //   osascript -l JavaScript profile.js <key script> <profile name> <connect command>
 //
-// The profile inherits everything from your default profile except what is set here. Its own
+// The profile inherits everything from your default profile except what is set here: iTerm2 fills
+// each missing key from it whenever it loads this file. Fonts come that way (Special Font Config,
+// the icon font, too), and aren't copied, since a copy would win over a later change there. Its own
 // Keyboard Map would replace the default profile's, so this copies that map, without any Ctrl+V,
 // and adds Ctrl+V = Run Coprocess <key script>. The connect command is typed into a login shell
 // (Initial Text), so it finds Homebrew's programs and its last error stays on screen. A Ctrl+V

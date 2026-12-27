@@ -1,6 +1,7 @@
 """hooks/improver_collect.py and hooks/improver-due.sh: the setup improver's weekly collector. Its
 own made-up transcript (sample) is the fixture: nothing here reads a real session."""
 import collections
+import concurrent.futures
 import contextlib
 import datetime
 import glob
@@ -16,6 +17,8 @@ import tempfile
 import time
 import unittest
 from unittest import mock
+
+import _host
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HOOKS = os.path.join(REPO, "hooks")
@@ -441,6 +444,11 @@ class RunTest(unittest.TestCase):
         patch = mock.patch.dict(os.environ, self.env, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
+        if not _host.PROCESS_POOL:   # threads scan the same files, through the same calls
+            threads = mock.patch.object(concurrent.futures, "ProcessPoolExecutor",
+                                        concurrent.futures.ThreadPoolExecutor)
+            threads.start()
+            self.addCleanup(threads.stop)
 
     def session(self, name, recs=None, project="p", **over):
         os.makedirs(os.path.join(self.projects, project), exist_ok=True)
@@ -818,12 +826,14 @@ class Due(RunTest):
             time.sleep(0.05)
         return self.state()
 
+    @_host.NEEDS_POOL
     def test_the_hook_starts_a_run_that_passes(self):
         self.session("one")
         self.assertIsNone(self.hook())
         self.assertIn("passed", self.finished())
         self.assertIsNone(self.hook())
 
+    @_host.NEEDS_POOL
     def test_the_hook_tells_a_failure_at_the_next_start(self):
         self.assertIsNone(self.hook())
         self.finished()

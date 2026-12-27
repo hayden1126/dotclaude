@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 import unittest
 
+import _host
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SHIM = os.path.join(REPO, "bin", "npx")
 PREFIX = "--prefix=/"
@@ -306,6 +308,8 @@ class NpxShim(unittest.TestCase):
         bash_dir = os.path.join(self.tmp, "bash only")
         os.makedirs(bash_dir)
         os.symlink(shutil.which("bash"), os.path.join(bash_dir, "bash"))
+        if not os.path.isdir("/proc/self"):   # the shim names its parent with ps there
+            os.symlink(shutil.which("ps"), os.path.join(bash_dir, "ps"))
         path = os.pathsep.join([self.shim_dir, self.pwd_dir, bash_dir])
         self.assertEqual(self.npx("some-mcp", parent="claude", cwd=self.proj, path=path),
                          ["/", PREFIX, "some-mcp"])
@@ -426,7 +430,9 @@ class SetupLinksTheShim(unittest.TestCase):
 
     def run_block(self, path_before=()):
         """The block's stderr, run with ~/.local/bin first on PATH, after PATH_BEFORE."""
-        path = os.pathsep.join([*path_before, os.path.dirname(self.dst), "/usr/bin", "/bin"])
+        # Apple's /usr/bin/python3 is a stub that warns on stderr in the sandbox
+        python = [_host.python_dir(self.tmp)] if _host.SYSTEM_PYTHON_OLD else []
+        path = os.pathsep.join([*path_before, os.path.dirname(self.dst), *python, "/usr/bin", "/bin"])
         env = dict(os.environ, HOME=self.home, REPO_DIR=self.repo, PATH=path,
                    CLAUDE_DIR=os.path.join(self.home, ".claude"),
                    BACKUP_DIR=os.path.join(self.tmp, "backup"))

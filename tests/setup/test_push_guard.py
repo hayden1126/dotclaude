@@ -5,6 +5,7 @@ asks, and a private denylist hit in a public repo's pushed range is refused.
 Every denylist word here is invented (WORD); the state dir and the index are patched in process,
 and GitHub's answer on public or private is a patched function, so no test reads a real list or
 calls gh."""
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -13,6 +14,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import types
 import unittest
 from unittest import mock
 
@@ -38,6 +41,16 @@ def load(path, name):
 
 P = load(MODULE, "push_guard")
 REAL_GITHUB_PRIVATE = getattr(P, "github_private", None)
+
+
+def made_up_time():
+    """For a test that takes made-up seconds off the event's time (P._END). On a Mac only those
+    count: under a throwaway home Apple's git takes about 65 ms a call in the sandbox, and the real
+    calls alone would use the time up."""
+    if sys.platform != "darwin":
+        return contextlib.nullcontext()
+    now = time.monotonic()
+    return mock.patch.object(P, "time", types.SimpleNamespace(monotonic=lambda: now))
 
 
 def git(*args, cwd):
@@ -1295,7 +1308,8 @@ class DeviceAddress(Base):
         git("remote", "set-url", "--push", "origin", self.tmp + "/fork.git", cwd=self.main)
         git("config", "remote.origin.url", "", cwd=self.main)
         sha = self.commit_as(author="me@quux-box.local")
-        with self.github(fork=None):
+        # git 2.54 names the remote itself where the fetch URL is empty
+        with self.github(origin=None, fork=None):
             self.assertIn(sha[:12], self.assertKind("ask", "git status && git push",
                                                     cwd=self.lane))
 
@@ -1359,7 +1373,7 @@ class DeviceAddress(Base):
             P._END[0] -= P.left(P.GH_WAIT)
         self.lists(WORD)
         self.commit_as()
-        with mock.patch.object(P, "git", slow):
+        with mock.patch.object(P, "git", slow), made_up_time():
             with self.github(origin=False, fork=False):
                 for c in (self.OTHER, "git status && git push"):
                     with self.subTest(command=c):
@@ -1700,7 +1714,7 @@ class StaleRecord(Base):
             tip = {"target": {"oid": sha}} if 'name:"a"' in args[2] else None
             return json.dumps({"data": {"repository": {"main": None, "r0": tip}}}).encode()
         with mock.patch.object(P, "github_private", REAL_GITHUB_PRIVATE), \
-                mock.patch.object(P, "gh_api", gh):
+                mock.patch.object(P, "gh_api", gh), made_up_time():
             for _ in range(2):  # the answers are one event's
                 calls.clear()
                 self.assertKind("none", self.UNREAD, cwd=self.lane)
@@ -1713,7 +1727,7 @@ class StaleRecord(Base):
         def hangs(*args):
             P._END[0] -= P.left(P.GH_WAIT)
         with mock.patch.object(P, "github_private", REAL_GITHUB_PRIVATE), \
-                mock.patch.object(P, "gh_api", hangs):
+                mock.patch.object(P, "gh_api", hangs), made_up_time():
             for c in (self.OTHER, self.UNREAD):
                 with self.subTest(command=c):
                     self.assertIn(sha[:12], self.assertKind("ask", c, cwd=self.lane))
@@ -1755,7 +1769,8 @@ class StaleRecord(Base):
             return b"false" if args[0] != "graphql" else json.dumps({"data": {"repository": {
                 "main": {"name": "main", "target": {"oid": sha}}}}}).encode()
         with mock.patch.object(P, "github_private", REAL_GITHUB_PRIVATE), \
-                mock.patch.object(P, "gh_api", gh), mock.patch.object(P, "git", slow):
+                mock.patch.object(P, "gh_api", gh), mock.patch.object(P, "git", slow), \
+                made_up_time():
             for size in (P.TEXT_MAX, P.TEXT_MAX, 5000):  # the next event scans anew
                 scans.clear()
                 with self.subTest(size=size), mock.patch.object(P, "TEXT_MAX", size):
@@ -1918,6 +1933,7 @@ class StaleRecord(Base):
                              ("""echo '{"data": {"repository": {"main": null, "r0": {"target": {"oid": "--all"}}}}}'""",
                               none)):
             P._SAID.clear()
+            P._END[0] = None   # not what an earlier test left of its event's time
             with self.subTest(script=script), self.fake_gh(script):
                 self.assertEqual(P.live_tips(url, ["x", "y"]), says)
         log = os.path.join(self.tmp, "argv")
@@ -2499,7 +2515,6 @@ class Nested(Base):
     def test_push_text_is_read_in_linear_time(self):
         """A pattern with `.*` between the words rescanned the text from each git word: 64 KiB
         of them took 5 s, in the hook and in the shim's fallback."""
-        import time
         for text in ("git " * 16000, "git\n" * 16000 + "pus", "push " * 12000 + "git"):
             start = time.monotonic()
             self.assertFalse(P.push_words(text))
@@ -2590,7 +2605,6 @@ class Shim(unittest.TestCase):
         # the shim reads fd 0 itself, so a socketpair event reaches the module, and a large one
         # stays inside the settings line's 15-second timeout (2.2 s at worst on a loaded machine).
         import socket
-        import time
         with open(os.path.join(self.tmp, "push_guard.py"), "w") as f:
             f.write("import json, sys\n"
                     "cmd = json.loads(sys.stdin.read())['tool_input']['command']\n"
@@ -2664,7 +2678,6 @@ class Shim(unittest.TestCase):
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", c)
 
     def test_the_fallback_reads_a_long_command_fast(self):
-        import time
         start = time.monotonic()
         self.assertIsNone(self.run_shim("git " * 16000 + "pushx"))  # past the *push* prefilter
         self.assertLess(time.monotonic() - start, 3)
@@ -2677,7 +2690,6 @@ class Shim(unittest.TestCase):
         for sep in ("\x0c", "\x08", "\x0b", "\x1f", "\x7f"):
             out = self.run_shim(f"git{sep}push origin main")
             self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask", repr(sep))
-        import time
         start = time.monotonic()
         self.run_shim('\\"' * 16000 + " git push")
         self.assertLess(time.monotonic() - start, 3)

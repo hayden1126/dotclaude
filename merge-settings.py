@@ -7,9 +7,10 @@ goes in ~/.claude/settings.machine.json instead: hooks for local scripts, exclud
 local tools. setup.sh installs baseline + overlay.
 
 Usage: merge-settings.py [--checkout DIR] BASELINE [OVERLAY [LIVE]]
-  Prints the merged JSON. A missing OVERLAY (and nothing to keep from LIVE or to protect in DIR)
-  prints BASELINE byte for byte. An overlay or live file that isn't a JSON object, or doesn't
-  parse, exits 1 and prints nothing, so setup.sh stops before it touches the live file.
+  Prints the merged JSON. A missing OVERLAY (and nothing to keep from LIVE, to protect in DIR or
+  to turn into an ask on a Mac) prints BASELINE byte for byte. An overlay or live file that isn't
+  a JSON object, or doesn't parse, exits 1 and prints nothing, so setup.sh stops before it touches
+  the live file.
 
 Merge rule: objects merge key by key; lists concatenate, dropping any overlay item already
 present (so hooks groups and excludedCommands entries append); any other value in the
@@ -30,6 +31,13 @@ setup.sh links the hooks, skills, agents and bin it installs into DIR, so when D
 checkout (a lane's worktree) each such entry and rule gets one for DIR/<path> beside it. The next
 install drops them again. A DIR no rule can name (a glob character in its path) exits 1.
 The subagent policy adds the live denyWrite to its own list, so delegated agents get it too.
+
+On macOS two of the baseline's deny rules become ask rules (ASK_ON_MACOS), and stderr says so.
+Claude Code hands Edit deny rules to the Bash sandbox too, and macOS's applies one with a wildcard.
+So a deny on every project's .claude/settings.json also stops git: in a repo that tracks the file a
+sandboxed clone, merge or worktree add fails, and a switch leaves the file missing (measured on
+Claude Code 2.1.358). With an ask rule git works, and an Edit or Write to those files prompts, in
+auto mode too. A deny rule the overlay names is kept.
 """
 
 # macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
@@ -62,6 +70,21 @@ def merge(base, over):
                 out.append(item)
         return out
     return over
+
+
+ASK_ON_MACOS = ("Edit(//**/.claude/settings.json)", "Edit(//**/.claude/settings.local.json)")
+
+
+def for_macos(settings):
+    """settings with the deny rules in ASK_ON_MACOS made ask rules, or None when it has none."""
+    permissions = settings.get("permissions") or {}
+    deny = permissions.get("deny") or []
+    moved = [rule for rule in deny if rule in ASK_ON_MACOS]
+    if not moved:
+        return None
+    return dict(settings, permissions=dict(
+        permissions, deny=[rule for rule in deny if rule not in moved],
+        ask=merge(permissions.get("ask") or [], moved)))
 
 
 DOTCLAUDE = "~/dotclaude/"
@@ -200,6 +223,12 @@ def main(argv):
     if overlay is None or live is None:
         return 1
     base = json.loads(text)
+    adapted = for_macos(base) if sys.platform == "darwin" else None
+    if adapted:
+        base = adapted
+        sys.stderr.write("merge-settings: macOS: the deny rules on a project's "
+                         ".claude/settings.json and settings.local.json become ask rules, since "
+                         "they would stop sandboxed git in a repo that tracks one\n")
     keep = {k: v for k, v in live.items() if k not in base and k not in overlay}
     out = merge(base, overlay)
     if keep:
@@ -220,7 +249,8 @@ def main(argv):
                          "from a lane, ask the lead to reinstall from the main checkout, then "
                          "edit, commit and install again. When this is your only checkout, edit "
                          "in another git worktree and merge\n")
-    verbatim = not keep and not protected and not (overlay_path and os.path.exists(overlay_path))
+    verbatim = (not keep and not protected and not adapted
+                and not (overlay_path and os.path.exists(overlay_path)))
     if verbatim:
         sys.stdout.write(text)  # verbatim, so a machine without an overlay installs the file as is
         return 0

@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import unittest
 
 DARWIN = sys.platform == "darwin"
 
@@ -52,6 +53,23 @@ def _can_bind_localhost():
 
 LOCAL_BIND = _can_bind_localhost()
 NO_BIND = "this sandbox refuses binding 127.0.0.1 (local binding off); runs outside it"
+
+
+def _process_pool_runs():
+    """Whether a ProcessPoolExecutor starts here: it first asks for a semaphore limit, which
+    Claude Code's macOS sandbox refuses."""
+    try:
+        os.sysconf("SC_SEM_NSEMS_MAX")
+    except PermissionError:
+        return False
+    except (AttributeError, ValueError):   # no such limit: the pool goes on without it
+        pass
+    return True
+
+
+PROCESS_POOL = _process_pool_runs()
+NEEDS_POOL = unittest.skipUnless(PROCESS_POOL, "this sandbox refuses the semaphore limit "
+                                 "a process pool asks for; runs outside it")
 
 
 def _system_python_too_old():
