@@ -1147,6 +1147,39 @@ def pane(world, check):
           s.requests[-1].text.count("can't see the Tray now") == 2, s.requests[-1].text[-600:])
 
 
+def write_plan(s: Session):
+    """ExitPlanMode reads the plan from the file that the session's first request names."""
+    plan = Path(re.search(r"/\S+/\.claude/plans/[\w-]+\.md", s.requests[0].text)[0])
+    plan.parent.mkdir(exist_ok=True)
+    plan.write_text("1. Do it.\n")
+
+
+@case
+def plan_a_hook_accepts(world, check):
+    """With no dialog of its own (hooks/plan_start.py), so the lane goes on, and never shows as stopped."""
+    accept = world.root / "accept.py"
+    accept.write_text("""import json, sys
+print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {
+    "behavior": "allow", "updatedInput": json.load(sys.stdin)["tool_input"]}}}))""")
+    world.write_settings(hooks={"PermissionRequest": [{"matcher": "ExitPlanMode", "hooks": [
+        {"type": "command", "command": f"{sys.executable} {accept}"}]}]})
+    lead = world.session("lead").start().reads()
+    tray = lead.shows("empty")
+    lane = world.session("lane-d").start("--permission-mode", "plan").reads()
+    lane.play("hello")
+    write_plan(lane)
+    lane.begin("now the plan", [("tool", "ExitPlanMode", {"plan": "1. Do it."})], [bash(9)], [say("done")])
+    lane.wait(lambda: len(lane.requests) >= 3, 10, "the step after the plan")
+    lane.wait(lambda: lane.stopped == "no", 5, "the store to hear that it goes on")
+    seen, end = [], time.monotonic() + 8
+    while time.monotonic() < end:
+        seen.append(world.tmux("capture-pane", "-p", "-t", tray).strip())
+        time.sleep(0.5)
+    check("the lead's Tray never shows it as stopped", not any("1" in s for s in seen), seen[-1])
+    check("control: the plan was accepted, and the turn went on", lane.requests[2].reply == [bash(9)],
+          lane.requests[-1].text[-600:])
+
+
 @case
 def dialogs_of_lanes(world, check):
     """A lane stops on each kind of dialog. The lead's Tray says which, and in what tab, until it is
@@ -1164,10 +1197,8 @@ def dialogs_of_lanes(world, check):
             ("question", ("tool", "AskUserQuestion", {"questions": [question]}), ["Enter"]),
             ("permission", ("tool", "Bash", {"command": "touch made-by-the-test"}), ["Down", "Enter"]),
             ("plan", ("tool", "ExitPlanMode", {"plan": "1. Do it."}), ["Enter"])):
-        if kind == "plan":  # it reads the plan from the file it named in its first request
-            plan = Path(re.search(r"/\S+/\.claude/plans/[\w-]+\.md", lane.requests[0].text)[0])
-            plan.parent.mkdir(exist_ok=True)
-            plan.write_text("1. Do it.\n")
+        if kind == "plan":
+            write_plan(lane)
         lane.script.replies = [[tool], [say("done")]]
         lane.type(f"now the {kind}")
         if not is_open:
