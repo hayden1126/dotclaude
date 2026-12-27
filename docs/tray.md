@@ -230,13 +230,15 @@ It is a tmux popup as big as the tab, and draws the dimmed tab behind itself, so
 can close it. It reads and writes the store as the pane does, so closing it loses nothing, a text he hasn't
 sent included.
 
-**Keys** are those of the pane, but `m` and `w` do nothing. On a guide the letters are for the step that shows,
-with nothing to select first, and Space ticks a step only when it has no parts. In the whole Tray, `d`, `p`, `l`,
-`a` and `c` are for the step that shows too while nothing is selected, as after a click, and `u` takes back what he
-did last. The step is that of the one guide that is unfolded, or of several the one he last used. The last row lists them. In a guide's own window `u` takes back nothing outside it. The letters do nothing while
-something else is lit under the pointer, a different step in the list included, since that looks selected. A letter that
-does something puts that light out until the pointer moves, and so does a row that moves from under it. After a letter that is no key, or a paste, letters are
-keys again once he has pressed nothing for a second, and Enter and Backspace count as words until then. These differ too:
+**Keys** are those of the pane, but `m` and `w` do nothing. On a guide the letters are for the step that shows, with
+nothing to select first, and Space ticks a step only when it has no parts. In the whole Tray, `d`, `p`, `l`, `a` and
+`c` are for the step that shows too while nothing is selected, as after a click, and `u` takes back what he did last.
+The step is that of the one guide that is unfolded, or of several the one he last used. The last row lists them. In a
+guide's own window `u` takes back nothing outside it. The letters do nothing while something else is lit under the
+pointer, a different step in the list included, since that looks selected. A letter that does something puts that
+light out until the pointer moves, and so does a row that moves from under it. After a letter that is no key, or a
+paste, letters are keys again once he has pressed nothing for a second, and Enter and Backspace count as words until
+then. These differ too:
 
 | Key | What it does |
 |---|---|
