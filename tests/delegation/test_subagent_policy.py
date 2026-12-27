@@ -83,6 +83,12 @@ class Base(unittest.TestCase):
             self.home, "etc", "dotclaude", "policy.local.toml"))
         overlay.start()
         self.addCleanup(overlay.stop)
+        # And the managed settings file, which outranks every tier these tests write. A subprocess
+        # still reads the machine's: a case whose result needs its settings runs main_in_process.
+        self.managed = os.path.join(self.home, "etc", "claude-code", "managed-settings.json")
+        managed = mock.patch.object(sp.dc, "MANAGED_SETTINGS", self.managed)
+        managed.start()
+        self.addCleanup(managed.stop)
         os.environ["DELEGATION_NO_OVERLAY"] = "1"
         os.makedirs(os.path.join(self.home, ".claude"))
         self.write_settings({"sandbox": BASELINE["sandbox"]})
@@ -175,14 +181,14 @@ class Gate(Base):
         self.assertEqual((p.returncode, p.stdout), (0, ""))
 
     def test_a_denial_is_a_pretooluse_deny_with_rule_intent_and_footer(self):
-        p = self.run_main(self.ev("Bash", {"command": "git push origin main"}))
-        out = json.loads(p.stdout)["hookSpecificOutput"]
+        text = self.main_in_process(self.ev("Bash", {"command": "git push origin main"}))
+        out = json.loads(text)["hookSpecificOutput"]
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn("(manual_only)", out["permissionDecisionReason"])
         self.assertIn("blocked_actions", out["permissionDecisionReason"])
 
     def test_a_denial_writes_a_policy_row_and_a_heartbeat(self):
-        self.run_main(self.ev("Bash", {"command": "git push"}))
+        self.main_in_process(self.ev("Bash", {"command": "git push"}))
         state = os.path.join(self.home, "state", "dotclaude")
         with open(os.path.join(state, "delegations.jsonl")) as f:
             row = json.loads(f.readline())
@@ -191,8 +197,8 @@ class Gate(Base):
 
     def test_the_deadline_deny_is_one_message_with_its_own_footer(self):
         self.index("a1", minutes=61)
-        p = self.run_main(self.ev("WebFetch", {"url": "https://example.com"}))
-        reason = json.loads(p.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+        text = self.main_in_process(self.ev("WebFetch", {"url": "https://example.com"}))
+        reason = json.loads(text)["hookSpecificOutput"]["permissionDecisionReason"]
         self.assertTrue(reason.startswith(
             "[subagent-policy] deadline (stop_and_explain): this activation has run 61 min, past "
             "the 60 min stop for general-purpose. Only SubagentHandback, SendMessage and "
@@ -206,8 +212,7 @@ class Gate(Base):
                          ("policy", "deadline", "stop_and_explain", "WebFetch"))
 
     def test_an_allowed_call_prints_nothing(self):
-        p = self.run_main(self.ev("Bash", {"command": "ls -la src"}))
-        self.assertEqual((p.returncode, p.stdout), (0, ""))
+        self.assertEqual(self.main_in_process(self.ev("Bash", {"command": "ls -la src"})), "")
 
     def test_policy_error_denies_policed_tools_and_allows_handbacks(self):
         bad = os.path.join(self.home, "bad.toml")
@@ -225,7 +230,7 @@ class Gate(Base):
         # Skipped, a settings file would drop its deny lists, and a meta.json a writer's root.
         self.meta("w1", agentType="writer", worktreePath=self.wt)
         payload = self.ev("Bash", {"command": "touch x"}, atype="writer", cwd=self.wt, aid="w1")
-        self.assertEqual(self.run_main(payload).stdout, "")
+        self.assertEqual(self.main_in_process(payload), "")
         settings = os.path.join(self.home, ".claude", "settings.json")
         meta = os.path.join(self.slug_dir, "s1", "subagents", "agent-w1.meta.json")
         for path in (settings, meta):
@@ -234,11 +239,10 @@ class Gate(Base):
             for text in ("{", "[" * 100000, "[]"):  # RecursionError in json; not an object
                 with open(path, "w") as f:
                     f.write(text)
-                p = self.run_main(payload)
-                self.assertIn("policy-error", p.stdout, (path, text[:5]))
+                self.assertIn("policy-error", self.main_in_process(payload), (path, text[:5]))
                 handback = self.ev("SubagentHandback", {"message": "r"}, atype="writer",
                                    cwd=self.wt, aid="w1")
-                self.assertEqual(self.run_main(handback).stdout, "")
+                self.assertEqual(self.main_in_process(handback), "")
             with open(path, "w") as f:
                 f.write(good)
 
@@ -253,7 +257,7 @@ class Gate(Base):
         self.addCleanup(signal.signal, signal.SIGALRM, signal.getsignal(signal.SIGALRM))
         out = io.StringIO()
         with mock.patch("sys.stdin", io.StringIO(json.dumps(payload))), \
-                contextlib.redirect_stdout(out):
+                mock.patch.dict(os.environ, HOME=self.home), contextlib.redirect_stdout(out):
             self.assertEqual(sp.main(), 0)
         return out.getvalue()
 
@@ -322,6 +326,19 @@ class Sandbox(Base):
         with open(os.path.join(self.proj, ".claude", "settings.json"), "w") as f:
             json.dump({"sandbox": {"enabled": False}}, f)
         self.assertDenied(self.bash("ls"), "sandbox-off")
+
+    def test_a_managed_sandbox_setting_outranks_the_project_s(self):
+        os.makedirs(os.path.join(self.proj, ".claude"), exist_ok=True)
+        os.makedirs(os.path.dirname(self.managed))
+        for managed, project in ((True, False), (False, True)):
+            for path, on in ((self.managed, managed),
+                             (os.path.join(self.proj, ".claude", "settings.json"), project)):
+                with open(path, "w") as f:
+                    json.dump({"sandbox": {"enabled": on, "failIfUnavailable": True}}, f)
+            if managed:
+                self.assertIsNone(self.bash("ls"))
+            else:
+                self.assertDenied(self.bash("ls"), "sandbox-off")
 
     def test_project_settings_are_found_from_a_subdirectory(self):
         self.write_settings({})

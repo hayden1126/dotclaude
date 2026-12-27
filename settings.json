@@ -409,7 +409,10 @@
       "Edit(~/.claude/daemon.json)",
       "Edit(~/.claude/scheduled_tasks.json)",
       "Edit(~/.claude/launch.json)",
-      "Edit(~/.claude/loop.md)"
+      "Edit(~/.claude/loop.md)",
+      "Edit(//**/.claude/settings.json)",
+      "Edit(//**/.claude/settings.local.json)",
+      "Edit(~/.claude/projects/**/*.jsonl)"
     ]
   },
   "sandbox": {
