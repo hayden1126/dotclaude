@@ -1576,7 +1576,7 @@ class ItsLook(OnAStore):
 
     def test_how_old_it_is_shows_once_that_matters(self):
         self.assertNotIn("written", self.text)
-        with mock.patch.object(traystore.time, "time", lambda now=time.time: now() + 90000):
+        with mock.patch.object(traystore.time, "time", lambda now=time.time: now() + 90000):  # wall clock
             self.look()
         self.assertIn("written 1 d ago", self.text)
 
