@@ -127,8 +127,8 @@ test('on: the program runs by its own path, and the tool is there from turn one'
   expect(seen.ran[0]![0]).toMatch(/^\/.*\/scripts\/tray-store$/)
   expect(seen.tools.map(t => [t.name, t.isDeferred])).toEqual([['tray', false]])
   const { action, kind } = (seen.tools[0]!.inputSchema as any).properties
-  expect(action.enum).toEqual(['add', 'edit', 'withdraw', 'list', 'show'])
-  expect(kind.enum).toEqual(['step', 'waiting', 'note'])
+  expect(action.enum).toEqual(['add', 'edit', 'withdraw', 'reply', 'list', 'show'])
+  expect(kind.enum).toEqual(['step', 'waiting', 'note', 'guide'])
   expect(seen.bells).toBe(1)
 })
 
@@ -159,14 +159,62 @@ test('one that fails twice: the tool says that the Tray is not working', async (
 test('the tool refuses what is not Claude\'s to do, and never forwards a made-up field', async ($, on) => {
   const seen = engine(on, { store: { add: { id: 7, rev: 1 } } })
   await start($)
-  for (const action of ['turn', 'confirm', 'finished', 'again', 'reply', 'tick', undefined])
+  for (const action of ['turn', 'confirm', 'finished', 'again', 'answer', 'tick', undefined])
     expect((await useTool($, { action })).result).toMatch(/^Not done: action must be one of/)
   expect((await useTool($, { action: 'add', kind: 'question', title: 'x' })).result)
-    .toMatch(/^Not done: kind must be one of step, waiting, note/)
+    .toMatch(/^Not done: kind must be one of step, waiting, note, guide/)
+  expect((await useTool($, { action: 'add', kind: 'step', title: 'x', copy: 'ls' })).result)
+    .toBe('Not done: copy goes inside body')
+  expect((await useTool($, { action: 'add', kind: 'waiting', title: 'x', options: ['a', 'b'] })).result)
+    .toBe('Not done: the Tray shows no options. Put them in body.text')
   expect(seen.asked).toEqual([])
   const r = await useTool($, { action: 'add', kind: 'step', title: 'Run it', lane: 'b', author: 'Hayden' })
   expect(r.result).toBe('{"id":"T7","rev":1}')
   expect(seen.asked).toEqual([{ action: 'add', kind: 'step', title: 'Run it' }])
+})
+
+test('a guide: its steps go to the store as given, and every id comes back as he sees it', async ($, on) => {
+  const step = { id: 8, step: 1, state: 'open', body: { needs: [9], text: '7 of 9' } }
+  const seen = engine(on, { store: {
+    add: { id: 7, rev: 1, steps: [8, 9] }, show: { id: 7, parent: null, steps: [step] },
+    list: { items: [{ id: 8, guide: 7, step: 1 }] },
+  } })
+  await start($)
+  const steps = [{ title: 'One' }, { title: 'Two', body: { needs: [1] } }]
+  const added = await useTool($, { action: 'add', kind: 'guide', title: 'Set up', steps })
+  expect(JSON.parse(added.result)).toEqual({ id: 'T7', rev: 1, steps: ['T8', 'T9'] })
+  expect(seen.asked).toEqual([{ action: 'add', kind: 'guide', title: 'Set up', steps }])
+  expect(JSON.parse((await useTool($, { action: 'show', id: 'T7' })).result)).toEqual({ id: 'T7', parent: null,
+    steps: [{ ...step, id: 'T8', body: { needs: ['T9'], text: '7 of 9' } }] })
+  expect(JSON.parse((await useTool($, { action: 'list' })).result)).toEqual({
+    items: [{ id: 'T8', guide: 'T7', step: 1 }] })
+  await useTool($, { action: 'reply', id: 'T8', rev: 2, text: 'It moved.' })
+  await useTool($, { action: 'edit', id: 'T8', rev: 3, again: 'The menu moved.' })
+  await useTool($, { action: 'add', kind: 'step', title: 'x', parent: 'T7', after: 'T8' })
+  expect(seen.asked.slice(3)).toEqual([{ action: 'reply', id: 'T8', rev: 2, text: 'It moved.' },
+    { action: 'edit', id: 'T8', rev: 3, again: 'The menu moved.' },
+    { action: 'add', kind: 'step', title: 'x', parent: 'T7', after: 'T8' }])
+})
+
+test('what is said of a guide: how far he is, where a step belongs, and how to answer on it', async ($, on) => {
+  const item = { id: 7, scope: 'lane-a', kind: 'guide', state: 'open', rev: 1, title: 'Set up', answer: null,
+    he_said: [], done: '1 of 4 done', for_him: true }
+  const step = { ...item, id: 9, kind: 'step', rev: 2, title: 'Two', done: undefined, guide: 7, step: 2, unanswered: true }
+  const text = '- T9 (rev 2, lane-a, a step of T7) "Two": Hayden asks: "why?"'
+  const seen = engine(on, { store: { turn: { ...NOTHING, pending: { ...NEWS, text }, items: [item, step] } } })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  const [context] = seen.entered[0]!.context
+  expect(context).toContain('- T7 (lane-a, guide, 1 of 4 done, rev 1) "Set up"\n')
+  expect(context).toContain('- T9 (lane-a, step 2 of T7, open, rev 2) "Two", and he waits for your reply')
+  expect(context).toContain('answer with action reply')
+})
+
+test('news of anything else says nothing of guides', async ($, on) => {
+  const seen = engine(on, { store: { turn: { ...NOTHING, pending: NEWS } } })
+  await start($)
+  await $.prompt.submit({ text: 'hello', ...TYPED })
+  expect(seen.entered[0]!.context[0]).not.toContain('guide')
 })
 
 test('the store fails: Claude is told to list it in the reply, and prompts still go in', async ($, on) => {

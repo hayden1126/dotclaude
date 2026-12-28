@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "skills/tray/scripts"))
 import trayfile  # noqa: E402
 import trayview  # noqa: E402
-from traypane import Settings  # noqa: E402
+from traylife import Settings  # noqa: E402
 from trayterm import Key, Mouse, Text, width  # noqa: E402
 
 LONG = "Run the order note migration in production, before deploying the new version of the shop app"
@@ -116,7 +116,7 @@ class Looks(Drawn):
         text = self.draw(board(
             item(1, "Later", waits=False), item(2, LONG, copy="ls"), item(3, "A freeze", "note"),
             item(4, "Old", state="ticked"), closed=[item(5, state="closed", reason="done")]))
-        self.assertTrue(text.startswith(" Tray · x "), text)
+        self.assertTrue(text.startswith("   ⤢  Tray · x "), text)
         for row in ("╭─ For you  2  ───", "│ ☐ ▸ Run the order note migration in      copy  │",
                     "│     production, before deploying the…          │", "│ ☐ ▸ Later  ",
                     "│ ▸ 1 done, the session is checking           ↶  │", "╭─ Keep at hand ──",
@@ -1011,15 +1011,13 @@ class Typing(Drawn):
         self.assertNotIn("not sent", self.draw(board(item(1, rev=2))))
         self.press("a")
         self.type("kept")
-        self.view.missed.add(1)  # the store was locked, say
+        self.view.missed[1] = "kept"  # the store was locked, say
         self.press("esc")
         self.assertIn("✎ kept", self.draw(board(item(1, rev=2))))
-        self.view.missed.discard(1)
-        self.view.keep(1, "missed")
-        self.view.missed.add(1)
-        self.draw(board())  # with the item gone there is nothing to try again
-        self.assertEqual(self.view.missed, set())
+        self.draw(board())  # also with the item off the Tray, where the store still takes them
+        self.assertEqual(self.view.unsaved(), [(1, "kept", "")])
         self.view.keep(1, "kept")
+        self.assertEqual(self.view.unsaved(), [])
         self.draw(board(item(1, rev=2, draft="kept")))
         self.assertIn("✎ from elsewhere", self.draw(board(item(1, rev=2, draft="from elsewhere"))))
 
@@ -1034,8 +1032,8 @@ class Typing(Drawn):
                 self.view.on(Key("blur"))
                 self.draw(board(item(1, draft="abc")))
                 text = self.draw(board(item(1, state=state, draft=more, rev=2)))
-                self.assertEqual(self.view.unsaved(), {})
-                self.assertEqual("closed while you wrote" in text, message)
+                self.assertEqual(self.view.unsaved(), [])
+                self.assertEqual("it was answered while you wrote" in " ".join(text.split()), message)
                 self.assertNotIn("Your words are kept", " ".join(text.split()))
                 self.view.on(Key("focus"))
                 if state == "open":
@@ -1231,9 +1229,9 @@ class Says(Drawn):
     def test_what_the_store_missed_is_named(self):
         self.draw(board(item(1), item(2, draft="same")))
         self.view.keep(1, "missed")
-        self.view.missed.add(1)
+        self.view.missed[1] = "missed"
         self.view.keep(2, "other")
-        self.assertEqual(self.view.unsaved(), {1: "missed"})
+        self.assertEqual(self.view.unsaved(), [(1, "missed", "")])
 
     def test_the_lines_of_an_answer_are_not_glued_together(self):
         self.view.opened.add(("checked", ""))

@@ -276,7 +276,7 @@ def guide(world, check):
     """A guide's steps are quiet until something needs the session."""
     s = world.session()
     g = s.file(kind="guide", title="GUIDE")
-    steps = [s.file(kind="step", title=f"g{i}", parent=g) for i in range(4)]
+    steps = [s.file(kind="step", title=f"g{i}", parent=g, body={"ask": "the ID"} if i == 2 else {}) for i in range(4)]
     s.start().reads()
     s.begin("go", [bash(5)], [bash(1)], [say("END")])
     s.he("tick", steps[0])
@@ -741,6 +741,189 @@ def compacted_midway(world, check):
     check("nothing is left untold", s.untold() == 0)
 
 
+GUIDE = [{"title": f"STEP-{n}", "body": {"text": f"Do {n}."}} for n in range(1, 13)]
+GUIDE[3] = {"title": "STEP-4", "body": {"ask": "Paste the ID", "fills": "<id>"}}
+GUIDE[4] = {"title": "STEP-5", "body": {"copy": "run <id>", "needs": [4]}}
+
+
+@case
+def guide_to_its_end(world, check):
+    """Filed by a session, done by him in the window: what wakes the session on the way, and what doesn't."""
+    s = world.session().start().reads()
+    s.play("file it", [call(action="add", kind="guide", title="GUIDE", body={"then": "check it."}, steps=GUIDE)],
+           [say("Waiting on you: T1")])
+    s.shows("open")
+    he = world.terminal(s)
+    he.shows("GUIDE")
+    he.press("C-f")
+    he.shows(" close ")
+    he.open_guide()
+    he.press("d", "d")
+    s.wait(lambda: s.state(3) == "ticked", 5, "two ticks")
+    time.sleep(3)
+    check("a tick on a step tells nobody yet", not s.seen("Hayden ticked it"))
+    s.script.replies = [[call(action="reply", id="T4", rev=2, text="It has MOVED under Tools.")], [say("answered")]]
+    he.press("l")
+    he.paste("no such menu")
+    he.press("Enter")
+    s.hears("no such menu")
+    check("looks wrong wakes it, and says how to answer", "action reply" in s.requests[-1].text)
+    he.shows("MOVED")
+    he.press("d", "d")
+    he.paste("dom_7f")
+    he.press("Enter")
+    s.hears('gave the value: "dom_7f"')
+    he.shows("run dom_7f")
+    he.press("u")
+    s.hears("took that back")
+    check("a value and its undo each wake it", s.state(5) == "open")
+    he.press("d", "Enter", *"ddddddd")
+    s.wait(lambda: s.state(12) == "ticked", 10, "all but the last")
+    time.sleep(2)
+    before = len(s.requests)
+    he.press("d")
+    s.hears("Every step of T1 is done.")
+    check("the last tick wakes it, with all of them", len(s.requests) > before
+          and s.requests[-1].text.count("Hayden ticked it") == 11, s.requests[-1].text[-900:])
+    s.play("close it", [call(action="withdraw", id="T1", rev=1, reason="done")], [say("done")])
+    he.shows("this guide was closed")
+    check("withdrawn, it takes its steps along", {s.state(n) for n in range(1, 14)} == {"closed"})
+
+
+@case
+def letters_after_a_click(world, check):
+    """In the whole Tray a click selects nothing, and the letters are for the step he sees all the same."""
+    s = world.session()
+    s.file(kind="guide", title="GUIDE", steps=GUIDE)
+    s.start().reads().play("hello")
+    s.shows("open")
+    he = world.terminal(s)
+    he.shows("GUIDE")
+    he.press("C-f")
+    he.shows("d done")
+    he.click(" done ")
+    s.wait(lambda: s.state(2) == "ticked", 5, "the tick of his click")
+    he.press("d")
+    s.wait(lambda: s.state(3) == "ticked", 5, "the tick of d")
+    check("d ticks the step that shows", s.state(4) == "open")
+    for key, asks in (("p", "Paste what you saw"), ("l", "What looks wrong?"), ("a", "Your question goes")):
+        he.press(key)
+        he.shows(asks)
+        he.press("Escape")
+        he.shows(asks, False)
+        check(f"{key} opens its field, and Esc closes it", s.state(4) == "open")
+    he.press("u")
+    s.wait(lambda: s.state(3) == "open", 5, "the undo")
+    check("u takes back the last tick, not the one before", s.state(2) == "ticked")
+    he.press("I", "d")
+    he.shows("goes nowhere")
+    check("a letter in a word ticks nothing", s.state(3) == "open")
+    time.sleep(1.2)
+    he.press("d")
+    s.wait(lambda: s.state(3) == "ticked", 5, "the tick a second later")
+    check("a second later letters work again", True)
+
+
+@case
+def ctrl_c_in_the_window(world, check):
+    """Three quick Ctrl-C quit Claude. In the window they never reach it, nor does any key that comes too early
+    or too late for the window."""
+    s = world.session()
+    s.file(kind="guide", title="GUIDE", steps=GUIDE)
+    s.start().reads().play("hello")
+    s.shows("open")
+    he, pid = world.terminal(s), s.pid
+    he.shows("GUIDE")
+    for name in ("first", "second", "third", "zoomed"):
+        world.tmux("select-pane", "-t", s.pane)
+        if name == "zoomed":
+            world.tmux("resize-pane", "-Z", "-t", s.pane)
+        he.press("C-f")
+        he.shows(" close ")
+        he.tmux("send-keys", "-t", "o", "C-c", "C-c", "C-c")
+        he.shows(" close ", False)
+        time.sleep(1.5)
+        check(f"three Ctrl-C, {name} time: Claude is still there", alive(pid) and s.pid == pid
+              and "again to exit" not in s.screen(), s.screen()[-500:])
+    world.tmux("select-pane", "-t", s.pane)
+    time.sleep(0.5)
+    he.tmux("send-keys", "-t", "o", "C-f", "q", "q", "q")
+    he.shows(" close ")
+    for columns in ("120", "188"):
+        he.tmux("resize-window", "-t", "o", "-x", columns, "-y", "47")
+        for _ in range(10):
+            he.tmux("send-keys", "-t", "o", "q")
+            time.sleep(0.05)
+    he.shows(" close ")
+    check("keys right after Ctrl-F and during a resize don't reach its prompt", "qq" not in s.screen(), s.screen()[-500:])
+    he.press("Escape")
+    he.shows(" close ", False)
+    he.press("z")
+    s.wait(lambda: re.search(r"^❯\s*z", s.screen(), re.M), 5, "his next key in Claude's prompt")
+    check("after Esc he types to Claude again", True)
+    he.press("BSpace")
+    he.tmux("send-keys", "-t", "o", "C-c", "C-c", "C-c")
+    s.wait(lambda: not alive(pid), 10, "Claude to quit")
+    check("control: with no window the same three quit it", True)
+
+
+@case
+def guide_outlives(world, check):
+    """No tick and no value is lost over a compaction, an install, a session that dies, or a closed window."""
+    link = world.home / ".claude/skills/tray"
+    old, new = world.root / "old", world.root / "new"
+    link.rename(old)
+    shutil.copytree(old, new, symlinks=True)
+    with (new / "hooks/words.ts").open("a") as f:
+        f.write("// new\n")
+    link.symlink_to(old)
+    s = world.session()
+    guide = s.file(kind="guide", title="GUIDE", steps=GUIDE)
+    one, value = guide + 1, guide + 4
+    s.start().reads().play("hello")
+    s.shows("open")
+    he = world.terminal(s)
+    he.shows("GUIDE")
+    he.press("C-f")
+    he.shows(" close ")
+    he.open_guide()
+    he.press("d", "Down", "Down", "d")
+    he.paste("dom_7f")
+    s.wait(lambda: s.sql("select text from draft") == [("dom_7f",)], 5, "the draft")
+    world.tmux("display-popup", "-C", "-c", world.tmux("list-clients", "-F", "#{client_name}").splitlines()[0])
+    he.shows(" close ", False)
+    check("the window is gone: his tick and his words are there", s.state(one) == "ticked"
+          and s.sql("select text from draft") == [("dom_7f",)])
+    s.he("value", value, "dom_7f")
+    s.hears('gave the value: "dom_7f"')
+    s.script.replies = [[say("SUMMARY")]]
+    s.type("/compact")
+    time.sleep(6)
+    s.play("after")
+    now = s.requests[-1].text
+    check("after /compact: how far he is, the value and the tick", "OK-hello" not in now and "2 of 12 done" in now
+          and '"STEP-4", answered "dom_7f"' in now and '"STEP-1"' in now, now[-900:])
+    reader = s.sql("select session from reader")
+    (world.root / "next").symlink_to(new)
+    (world.root / "next").replace(link)
+    s.wait(lambda: s.sql("select session from reader") != reader, 20, "the plugin to load again")
+    s.he("failed", one + 1, "exit 3")
+    s.hears('didn\'t work: "exit 3"')
+    check("after an install what he says still arrives", True)
+    s.script.replies = [[bash(20)]]
+    s.type("work")
+    time.sleep(2)
+    s.he("question", one + 2, "which tab?")
+    s.kill()
+    before = s.restart()
+    s.ready()
+    s.wait(lambda: any('asks: "which tab?"' in r.text for r in s.requests[before:]), 25, "his question, told again")
+    now = s.requests[-1].text
+    check("the next session has all of it", "2 of 12 done" in now and '"dom_7f"' in now, now[-900:])
+    states = [s.state(n) for n in range(one, one + 12)]
+    check("and nothing in the store has changed", states == ["ticked", "open", "open", "answered"] + ["open"] * 8, states)
+
+
 # ---- restarts ----------------------------------------------------------------------------------------------
 @case
 def restarts(world, check):
@@ -819,8 +1002,12 @@ def passed(world, check):
     a turn, and then the pass drops itself as for any other turn."""
     s = world.session()
     step, asked = s.file(kind="step", title="PLAIN"), s.file(kind="question", title="WAKES")
+    guide = s.file(kind="guide", title="GUIDE", steps=GUIDE)
     world.ready_to_pass(s)
     s.start().reads().play("hello")
+    s.he("tick", guide + 1)
+    s.he("value", guide + 4, "dom_7f")
+    s.hears('gave the value: "dom_7f"')
 
     def ask_to_pass(do, item, text=None):
         s.hand_off()
@@ -854,6 +1041,8 @@ def passed(world, check):
     check("a plain tick goes along with the resume prompt, in a new conversation",
           "OK-hello" not in now and "lane record" in s.requests[-1].last_prompt
           and s.untold() == 0, now[-900:])
+    check("and it knows how far he is in a guide, with what he gave", "2 of 12 done" in now
+          and '"STEP-4", answered "dom_7f"' in now, now[-1500:])
 
 
 @case

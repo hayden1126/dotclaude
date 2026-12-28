@@ -16,6 +16,8 @@ from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "skills/tray/scripts"
 sys.path.insert(0, str(SCRIPTS))
+import traydraw  # noqa: E402
+import traylife  # noqa: E402
 import traypane  # noqa: E402
 import traystore  # noqa: E402
 import trayterm  # noqa: E402
@@ -63,14 +65,14 @@ class Rules(unittest.TestCase):
     def test_settings_that_are_wrong_count_as_not_set(self):
         with tempfile.TemporaryDirectory() as home, \
                 mock.patch.dict(os.environ, XDG_CONFIG_HOME=home):
-            self.assertEqual(traypane.settings(), (None, False))
+            self.assertEqual(traylife.settings(), (None, False))
             os.mkdir(os.path.join(home, "dotclaude"))
             for text, want in (('host = "pc"\nicons = "plain"\n', ("pc", True)),
                                ("host = 5", (None, False)), ("host =", (None, False)),
                                ('icons = "nerd"', (None, False))):
                 with open(os.path.join(home, "dotclaude", "tray.toml"), "w") as f:
                     f.write(text)
-                self.assertEqual(traypane.settings(), want, text)
+                self.assertEqual(traylife.settings(), want, text)
 
     def test_outside_tmux_there_is_no_pane(self):
         for env in ({}, {"TMUX": "/nowhere/sock,1,0"}, {"TMUX_PANE": "%1"},
@@ -89,7 +91,7 @@ class OnAStore(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp)
         for fake in (mock.patch.dict(os.environ, TMUX="/x,1,0", TMUX_PANE="%1", XDG_CONFIG_HOME=tmp),
                      mock.patch.object(traypane, "look_around", lambda *_: PLACE),
-                     mock.patch.object(traypane, "tmux")):
+                     mock.patch.object(traypane, "tmux"), mock.patch.object(traylife, "tmux")):
             fake.start()
             self.addCleanup(fake.stop)
         Path(tmp, "lanes.toml").write_text("tray = true\n")
@@ -118,7 +120,7 @@ class OnAStore(unittest.TestCase):
         self.pane.beat = float("-inf")  # the next look is the one that tries again
         self.pane.look()
         self.pane.draw()
-        self.assertEqual(self.pane.view.missed, set())
+        self.assertEqual(self.pane.view.missed, {})
         self.does(trayterm.Text("!"), trayterm.Key("enter"))
         self.assertEqual([r["data"] for r in self.d.execute("select data from event where what='note'")],
                          ["run it on staging!"])
@@ -135,7 +137,7 @@ class OnAStore(unittest.TestCase):
         def slow(*_):
             time.sleep(trayview.STILL + 0.1)
             return "on"
-        with mock.patch.object(traypane, "tmux", slow):
+        with mock.patch.object(traylife, "tmux", slow):
             self.does(trayterm.Text("c"), trayterm.Text("an you look"), trayterm.Key("enter"))
         self.assertIsNotNone(self.pane.to_copy)
         self.assertEqual(self.d.execute("select count(*) from event where what='note'").fetchone()[0], 0)
@@ -282,7 +284,8 @@ class InTmux(unittest.TestCase):
     def clipboard(self):
         return self.tmux("show-buffer", check=False).stdout
 
-    # ---- the cases
+
+class Life(InTmux):
     def test_a_click_ticks_it_and_the_next_words_go_to_claude(self):
         item = self.file("Run it")
         tray = self.tray("Two")
@@ -536,13 +539,13 @@ class InTmux(unittest.TestCase):
         self.wait(lambda: self.columns() == {self.claude: 127, tray: 52}, "not open")
         # Closed and widened in one go: what tmux 3.8 makes of the close alone, on any version.
         new = self.split("-h")
-        time.sleep(traypane.ASK_IDLE + 1)  # the Tray has seen it
+        time.sleep(traylife.ASK_IDLE + 1)  # the Tray has seen it
         self.tmux("kill-pane", "-t", new, ";", "resize-pane", "-t", tray, "-x", "116")
         self.wait(lambda: self.columns() == {self.claude: 127, tray: 52}, self.columns())
         self.tmux("resize-pane", "-t", tray, "-x", "70")  # his to drag, also when he then splits
         self.wait(lambda: self.columns()[tray] == 70, "not dragged")
         self.split("-v")
-        time.sleep(traypane.ASK_IDLE + 1)
+        time.sleep(traylife.ASK_IDLE + 1)
         self.assertEqual(self.columns()[tray], 70)
 
     def test_it_settles_in_every_layout(self):
@@ -672,7 +675,7 @@ class InTmux(unittest.TestCase):
                 if width != 52:
                     self.keys(tray, "w")
                 self.wait(lambda: self.trays() == {tray: width}, f"not {width} wide")
-                press(trayview.EDGE + 1, row)  # right beside the edge
+                press(traydraw.EDGE + 1, row)  # right beside the edge
                 time.sleep(0.5)
                 self.assertEqual(self.trays(), {tray: width})
                 press(column, row)
@@ -686,9 +689,9 @@ class InTmux(unittest.TestCase):
         other = self.tmux("new-window", "-d", "-t", "t:7", "-P", "-F", "#{window_id}", "sleep", "600")
         self.tmux("new-session", "-d", "-s", "elsewhere", "sleep", "600")
         with mock.patch.dict(os.environ, TMUX=f"{self.server},0"):
-            self.assertEqual(traypane.tab_numbers(self.claude),
+            self.assertEqual(traylife.tab_numbers(self.claude),
                              {self.show("#{window_id}"): 0, other.stdout.strip(): 7})
-            self.assertEqual(traypane.tab_numbers("%99"), {})
+            self.assertEqual(traylife.tab_numbers("%99"), {})
 
     def test_claude_zoomed_hides_it(self):
         tray = self.tray("x")

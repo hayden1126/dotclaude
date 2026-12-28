@@ -388,7 +388,16 @@ class World:
             raise RuntimeError(f"tmux {args}: {p.stderr}")
         return p.stdout.rstrip("\n")
 
+    def terminal(self, session: "Session") -> "Terminal":
+        """The terminal he sits at, on this session's tab, with claude.conf's Ctrl-F."""
+        keys = [line for line in (REPO / "tmux/claude.conf").read_text().splitlines() if line.startswith("bind -n C-f ")]
+        (self.root / "keys.conf").write_text("\n".join(keys) + "\n")
+        self.tmux("source-file", str(self.root / "keys.conf"), check=True)
+        self.tmux("set", "-g", "mouse", "on")
+        return Terminal(self, session.pane)
+
     def close(self):
+        self.tmux("-L", "tray-term", "kill-server")
         self.tmux("kill-server")
         for session in self.sessions:
             session.script.server.shutdown()
@@ -397,6 +406,46 @@ class World:
         while self.root.exists() and time.monotonic() < end:
             shutil.rmtree(self.root, ignore_errors=True)
             time.sleep(0.2)
+
+
+class Terminal:
+    """A client of the World's tmux, in a pane of a second server: only a terminal shows a popup."""
+
+    def __init__(self, world: World, pane: str):
+        self.world = world
+        self.tmux("new-session", "-d", "-s", "o", "-x", "188", "-y", "47",
+                  f"env -u TMUX -u TMUX_PANE tmux -L tray-test attach -t '{pane}'")
+        self.tmux("set-option", "-g", "status", "off")
+
+    def tmux(self, *args) -> str:
+        return self.world.tmux("-L", "tray-term", *args)  # the last -L counts
+
+    def screen(self) -> str:
+        return self.tmux("capture-pane", "-p", "-t", "o")
+
+    def press(self, *keys: str, gap: float = 0.5):
+        for key in keys:
+            time.sleep(gap)
+            self.tmux("send-keys", "-t", "o", key)
+
+    def paste(self, text: str):
+        time.sleep(0.5)
+        self.tmux("send-keys", "-t", "o", "-l", f"\x1b[200~{text}\x1b[201~")
+
+    def shows(self, text: str, is_there: bool = True, seconds: float = 10):
+        wait(lambda: (text in self.screen()) == is_there, seconds,
+             f"{text!r} {'on' if is_there else 'gone from'} his terminal", self.screen)
+
+    def click(self, text: str):
+        """The first place from the left with this text."""
+        time.sleep(0.6)
+        x, y = min((row.index(text) + 1, y) for y, row in enumerate(self.screen().splitlines()) if text in row)
+        self.tmux("send-keys", "-t", "o", "-l", f"\x1b[<0;{x + 1};{y + 1}M\x1b[<0;{x + 1};{y + 1}m")
+
+    def open_guide(self):
+        """From the whole Tray in the window, by the button in the guide's row."""
+        self.click(" window ")
+        self.shows(" done  ━")  # over the list of its steps
 
 
 # ---- one session, and what Hayden does ------------------------------------------------------------

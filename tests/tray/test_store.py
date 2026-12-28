@@ -25,7 +25,7 @@ sys.path[:0] = [SCRIPTS, os.path.join(REPO, "tests", "lanes")]
 import _fixture  # noqa: E402  (tests/lanes)
 import lanelib  # noqa: E402  (on sys.path through _fixture)
 import test_park  # noqa: E402  (by module, or its tests would be collected here too)
-import traypane  # noqa: E402
+import traylife  # noqa: E402
 import trayhooks  # noqa: E402
 import traystore  # noqa: E402
 
@@ -46,6 +46,13 @@ SCHEMA_1 = (
          heard int not null, done int not null, primary key(item, scope)) without rowid""",
     """create table reader(scope text primary key, session text not null, beat real not null)
          without rowid""")
+# And as the second made them, over those.
+SCHEMA_2 = (
+    "alter table item add column opened int not null default 0",
+    "alter table reader add column stopped text not null default 'no'",
+    """create table pane(scope text primary key, id text not null, beside text not null,
+         shown text not null, beat real not null) without rowid""",
+    "create table draft(item integer primary key, text text not null)")
 REAL_NOW = traystore.now  # the tests below put a clock of their own in its place
 
 
@@ -126,7 +133,7 @@ class Fields(Store):
                  "title": ["", "  ", 5, ["x"], {}, False], "waits": [1, 0, "true", []],
                  "parent": ["guide", True, [], 10 ** 30], "reason": ["I decided", "", 1, []],
                  "body": ["text", [], 1, {"sql": "x"}, {"text": 1}, {"text": None},
-                          {"options": [1]}, {"options": [["a"]]}, {"copy": {"text": "x"}},
+                          {"parts": [1]}, {"parts": [["a"]]}, {"copy": {"text": "x"}},
                           {"file": "notes.sql"}, {"file": ""}, {"file": ["/a"]},
                           {"file": "/a\nb"}, {"file": "/" + "a" * 5000}],
                  "stopped": ["", "yes", 1, True],
@@ -187,10 +194,10 @@ class Fields(Store):
     def test_details_have_no_hidden_characters_and_a_limit(self):
         for bad, code in (("rm\u202e x", "U+202E"), ("a\x1b[2J", "U+001B"), ("a\r\nb", "U+000D"),
                           ("a\u200b", "U+200B"), ("a\U000e0041", "U+E0041"), ("\ud800", "U+D800")):
-            for body in ({"copy": bad}, {"options": ["fine", bad]}):
+            for body in ({"copy": bad}, {"parts": ["fine", bad]}):
                 with self.subTest(body=body):
                     self.assertIn(code, self.op("add", kind="step", title="x", body=body)["error"])
-        body = {"text": "one\n\ttwo é 語", "copy": "ls -l", "options": ["a", "b"]}
+        body = {"text": "one\n\ttwo é 語", "copy": "ls -l", "file": "/a/b"}
         self.assertEqual(self.op("show", id=self.file(body=body))["body"], body)
         room = traystore.BODY_MAX - len(json.dumps({"text": ""}))
         self.assertNotIn("error", self.op("add", kind="step", title="x", body={"text": "y" * room}))
@@ -207,6 +214,737 @@ class Fields(Store):
                       self.op("add", key=TWO, kind="step", title="x", parent=guide)["error"])
         self.op("withdraw", id=guide, rev=1, reason="done")
         self.assertIn("open guide", self.op("add", kind="step", title="x", parent=guide)["error"])
+
+
+class Guides(Store):
+    """A guide's steps are items of their own that open, pause and close with each other."""
+
+    def guide(self, *steps, lane="x", **fields):
+        """(the guide's id, its steps' ids). A step is its details, or a title."""
+        got = self.op("add", lane, kind="guide", title="Set it up", steps=[
+            {"title": step} if isinstance(step, str) else {"title": f"s{n}", "body": step}
+            for n, step in enumerate(steps, 1)], **fields)
+        self.assertNotIn("error", got)
+        return got["id"], got["steps"]
+
+    def drawn(self, lane="x"):
+        (guide,) = [i for i in traystore.board(self.d, self.at(lane))["items"] if i["kind"] == "guide"]
+        return {step["id"]: step for step in guide["steps"]}
+
+    def refused(self, why, do, item, text=None):
+        with self.assertRaisesRegex(traystore.Refused, why):
+            self.him(do, item, text)
+
+    def test_unsent_words_show_however_many_there_are(self):
+        for n in range(traystore.CLOSED_SHOWN + 1):
+            item = self.file(f"n{n}")
+            traystore.keep_draft(self.d, item, f"w{n}")
+            self.op("withdraw", id=item, rev=1, reason="done")
+        last = self.file("no words")
+        self.op("withdraw", id=last, rev=1, reason="done")
+        closed = traystore.board(self.d, self.at())["closed"]
+        self.assertEqual([i["draft"] for i in closed][-2:], ["w0", ""])
+        self.assertEqual(len(closed), traystore.CLOSED_SHOWN + 2)
+
+    def test_an_old_answer_does_not_come_back_with_an_undone_removal(self):
+        draft = lambda i: (self.d.execute("select text from draft where item=?", (i,)).fetchone() or [None])[0]
+        item = self.file("Which region?", kind="waiting")
+        self.him("answer", item, "eu-west")
+        self.op("edit", id=item, rev=self.rev(item), title="Which database name?")
+        self.him("remove", item)
+        self.him("untick", item)
+        self.assertIsNone(draft(item))  # it was about a different question
+        self.him("answer", item, "5432")
+        self.him("untick", item)
+        self.assertEqual(draft(item), "5432")
+        traystore.keep_draft(self.d, item, "")  # he clears it
+        self.him("remove", item)
+        self.him("untick", item)
+        self.assertIsNone(draft(item))
+        self.him("answer", item, "5433")
+        self.him("remove", item)  # and one that stood as he took the item off comes back with it
+        self.him("untick", item)
+        self.assertEqual(draft(item), "5433")
+
+    def test_choices_nobody_draws_are_refused(self):
+        got = self.op("add", kind="waiting", title="Which region?", body={"options": ["eu-west", "us-east"]})
+        self.assertIn("options", got["error"])
+        self.assertIn("text", got["error"])
+
+    def test_an_edit_with_the_same_words_is_no_answer(self):
+        for do in ("problem", "question"):
+            with self.subTest(do=do):
+                guide, (a, b) = self.guide({"copy": "run x"}, {"needs": [1]})
+                self.him(do, a, "bad")
+                got = self.op("edit", id=a, rev=self.rev(a), body={"copy": "run x"})
+                self.assertIn("reply", got.get("error", ""))
+                self.assertIn("reply", self.op("edit", id=a, rev=self.rev(a), waits=True)["note"])
+                self.op("reply", id=a, rev=self.rev(a), text="It is right.")
+                self.assertEqual(self.op("edit", id=a, rev=self.rev(a), body={"copy": "run x"}), {"id": a, "rev": self.rev(a)})
+                self.op("withdraw", id=guide, rev=self.rev(guide), reason="done")
+
+    def test_the_lead_hears_a_question_on_a_step_he_then_ticked(self):
+        guide, (a, b) = self.guide("A", "B")
+        self.him("question", a, "why?")
+        self.him("tick", a)
+        self.op("finished", seqs=self.confirm()["seqs"])
+        self.op("withdraw", id=guide, rev=self.rev(guide), reason="done")
+        self.him("untick", guide)
+        self.clock += traystore.GONE + 1
+        self.assertIn('"why?"', self.op("turn", "main", lead=True)["alone"])
+
+    def test_a_long_text_beside_add_is_told_where_it_goes(self):
+        self.assertIn("body.text", self.op("add", kind="note", title="x", text="y" * 2500)["error"])
+
+    def test_a_field_that_a_change_does_not_take_is_refused(self):
+        """Passed over, the session would go on as if he saw it."""
+        guide, (a,) = self.guide({"copy": "run x"})
+        self.him("problem", a, "bad")
+        for action, field, more in (
+                ("reply", "body", {"id": a, "text": "Fixed.", "body": {"copy": "run y"}}),
+                ("reply", "waits", {"id": a, "text": "Fixed.", "waits": True}),
+                ("withdraw", "text", {"id": a, "reason": "done", "text": "Not needed any more."}),
+                ("edit", "reason", {"id": a, "title": "B", "reason": "replaced"}),
+                ("add", "id", {"id": a, "kind": "step", "title": "B"})):
+            with self.subTest(action=action, field=field):
+                if action != "add":
+                    more["rev"] = self.rev(a)
+                self.assertIn(f"{field}: {action} takes", self.op(action, **more).get("error", ""))
+        self.assertTrue(self.drawn()[a]["wrong"])
+
+    def test_his_texts_stay_what_they_are_when_the_question_goes(self):
+        """Also with a key typed before the Tray had seen that the step asks for nothing any more."""
+        guide, (a, b) = self.guide({"ask": "?"}, "B")
+        words = lambda: (self.drawn()[a]["draft"], self.drawn()[a]["asides"])
+        traystore.keep_draft(self.d, a, "dom_1")
+        traystore.keep_draft(self.d, a, "why", "question")
+        self.op("edit", id=a, rev=1, body={"text": "x"})
+        self.assertEqual(words(), ("dom_1", {"question": "why"}))
+        traystore.keep_draft(self.d, a, "why i", "question")
+        traystore.keep_draft(self.d, a, "dom_12")
+        self.assertEqual(words(), ("dom_12", {"question": "why i"}))
+        with self.assertRaises(traystore.Refused):
+            traystore.keep_draft(self.d, a, "sk-" + "ant-" + "a1" * 20)
+        self.assertEqual(words(), ("", {"question": "why i"}))
+        traystore.keep_draft(self.d, a, "dom_1")
+        self.him("question", a, "why is that?")
+        self.assertEqual(words(), ("dom_1", {}))
+        self.op("edit", id=a, rev=self.rev(a), body={"ask": "?"})  # and it is in its field again
+        self.assertEqual(words(), ("dom_1", {}))
+
+    def test_the_lead_hears_of_a_pause_that_came_back(self):
+        guide, (a, b) = self.guide("A", "B")
+        self.him("problem", a, "bad")
+        self.op("finished", seqs=self.confirm()["seqs"])
+        self.op("withdraw", id=guide, rev=1, reason="done")
+        self.him("untick", guide)
+        self.assertTrue(self.drawn()[a]["wrong"])
+        self.clock += traystore.GONE + 1
+        self.assertIn('"bad"', self.op("turn", "main", lead=True)["alone"])
+
+    def test_a_guide_is_filed_whole_or_not_at_all(self):
+        guide, steps = self.guide("One", {"ask": "Paste it", "fills": "<id>"}, {"copy": "x <id>", "needs": [1, 2]},
+                                  body={"then": "check it"})
+        drawn = self.drawn()
+        self.assertEqual([*drawn], steps)
+        self.assertEqual(drawn[steps[2]]["body"]["needs"], steps[:2])
+        for bad, why in (([], "1 to 60"), (["x"], "step 1"), ([{"body": {}}], "step 1"), ("One", "1 to 60"),
+                         ([{"title": "a"}] * 61, "1 to 60"), ([{"title": "a", "id": 4}], "step 1"),
+                         ([{"title": "a"}, {"title": "b", "body": {"needs": [2]}}], "step 2: needs"),
+                         ([{"title": "a"}, {"title": "b", "body": {"needs": ["T1"]}}], "step 2: needs"),
+                         ([{"title": "a", "body": {"needs": 1}}], "needs"),
+                         ([{"title": "a", "body": {"then": "x"}}], "step 1: body.then"),
+                         ([{"title": "a", "waits": 1}], "waits"),
+                         ([{"title": "a", "body": {"ask": "?", "fills": "<a>"}}] * 2, "fills")):
+            with self.subTest(steps=bad):
+                self.assertIn(why, self.op("add", kind="guide", title="x", steps=bad)["error"])
+        self.assertIn("steps", self.op("add", kind="step", title="x", steps=[{"title": "a"}])["error"])
+        self.assertEqual(self.d.execute("select count(*) from item").fetchone()[0], 4)
+
+    def test_what_the_tray_would_not_draw_is_refused(self):
+        guide, (step,) = self.guide("One")
+        for kind, parent, body in (("step", None, {"parts": ["a"]}), ("note", None, {"see": "x"}),
+                                   ("guide", None, {"text": "x"}), ("step", guide, {"then": "x"}),
+                                   ("step", guide, {"parts": ["a", "a"]}), ("step", guide, {"parts": [" "]}),
+                                   ("step", guide, {"parts": "a"}), ("step", guide, {"see": ["a"]}),
+                                   ("step", guide, {"fills": "<a>"}), ("step", guide, {"ask": "x", "fills": "a"}),
+                                   ("step", guide, {"ask": " "}), ("step", guide, {"copy": ""}),
+                                   ("step", guide, {"copy": ["", "ls"]}),
+                                   ("step", guide, {"ask": "x", "fills": "<$(x)>"})):
+            with self.subTest(kind=kind, body=body):
+                self.assertIn("body", self.op("add", kind=kind, title="x", parent=parent, body=body)["error"])
+        self.assertIn("then", self.op("edit", id=step, rev=1, body={"then": "x"})["error"])
+        self.assertIn("kind", self.op("add", kind="note", title="x", parent=guide)["error"])
+
+    def test_a_missed_step_goes_in_the_middle(self):
+        guide, (a, b) = self.guide("A", "B")
+        add = lambda **where: self.op("add", kind="step", title="new", parent=guide, **where)
+        last, middle, first = add()["id"], add(after=a)["id"], add(after=guide)["id"]
+        self.assertEqual([*self.drawn()], [first, a, middle, b, last])
+        self.assertIn("after", add(after=self.file())["error"])
+        self.assertIn("after", self.op("add", kind="step", title="x", after=a)["error"])
+
+    def test_needs_stay_inside_the_guide_and_make_no_circle(self):
+        guide, (a, b, c) = self.guide("A", {"needs": [1]}, {"needs": [2]})
+        self.assertIn("circle", self.op("edit", id=a, rev=1, body={"needs": [c]})["error"])
+        self.assertIn("circle", self.op("edit", id=a, rev=1, body={"needs": [a]})["error"])
+        self.assertIn("no step of this guide", self.op("edit", id=a, rev=1, body={"needs": [self.file()]})["error"])
+        self.assertEqual(self.rev(a), 1)
+        self.assertEqual(self.op("edit", id=c, rev=1, body={"needs": [f"T{a}"]})["rev"], 2)
+
+    def test_an_edit_leaves_the_other_steps_and_parts_alone(self):
+        guide, (a, b, c) = self.guide("A", {"parts": ["one", "two", "three"]}, "C")
+        self.him("tick", a)
+        for part in ("one", "two"):
+            traystore.tick_part(self.d, ONE, b, 1, part, True)
+        self.assertEqual(self.op("edit", id=b, rev=1, body={"parts": ["one", "2", "three"]})["rev"], 2)
+        drawn = self.drawn()
+        self.assertEqual([drawn[s]["state"] for s in (a, b, c)], ["ticked", "open", "open"])
+        self.assertEqual(drawn[b]["parts"], {"one"})
+        self.assertEqual(drawn[b]["was"], {"parts": ["one", "two", "three"]})
+        traystore.tick_part(self.d, ONE, b, 2, "one", False)
+        self.assertEqual(self.drawn()[b]["parts"], set())
+        for part, rev, why in (("two", 2, "isn't there"), ("one", 1, "changed")):
+            with self.assertRaisesRegex(traystore.Refused, why):
+                traystore.tick_part(self.d, ONE, b, rev, part, True)
+
+    def test_an_edit_of_a_finished_step_keeps_the_parts_it_left_alone(self):
+        guide, (a, _) = self.guide({"parts": ["one", "two"]}, "B")
+        self.him("tick", a)
+        self.op("edit", id=a, rev=2, body={"parts": ["one", "2"]})
+        self.assertEqual(self.drawn()[a]["parts"], {"one"})
+        self.him("tick", a)
+        self.op("edit", id=a, rev=self.rev(a), again="the menu moved")
+        self.assertEqual(self.drawn()[a]["parts"], set())  # all of it once more
+
+    def test_again_brings_back_a_finished_step(self):
+        guide, (a, b, c) = self.guide("A", {"needs": [1]}, "C")
+        self.assertIn("finished", self.op("edit", id=a, rev=1, again="x")["error"])
+        self.assertIn("finished", self.op("edit", id=self.file(), rev=1, again="x")["error"])
+        self.him("tick", a)
+        self.assertEqual(self.op("edit", id=a, rev=2, again="The server was reset.")["rev"], 3)
+        self.assertEqual((self.drawn()[a]["state"], self.drawn()[a]["again"]), ("open", "The server was reset."))
+        self.refused("waits on step 1", "tick", b)
+        self.him("tick", c)
+        self.him("tick", a)
+        self.him("untick", a)
+        self.assertEqual(self.drawn()[a]["again"], "The server was reset.")
+        self.him("tick", a)
+        self.him("tick", b)
+        self.op("edit", id=a, rev=self.rev(a), title="A, new")
+        self.assertEqual(self.drawn()[a]["again"], "")  # that was the time before
+
+    def test_looks_wrong_pauses_the_step_and_what_builds_on_it(self):
+        guide, (a, b, c, d) = self.guide({"parts": ["p"]}, {"needs": [1]}, {"needs": [2], "ask": "?"}, "D")
+        self.him("problem", a, "")
+        self.assertTrue(self.drawn()[a]["wrong"])
+        self.refused("being checked", "tick", a)
+        self.refused("waits on step 1", "tick", b)
+        self.refused("waits on step 1", "value", c, "x")
+        with self.assertRaisesRegex(traystore.Refused, "being checked"):
+            traystore.tick_part(self.d, ONE, a, 2, "p", True)
+        self.him("tick", d)  # the control
+        ends = (lambda: self.him("fine", a),
+                lambda: self.op("reply", id=a, rev=self.rev(a), text="It is right."),
+                lambda: self.op("edit", id=a, rev=self.rev(a), title="A, new"))
+        for n, end in enumerate(ends):
+            with self.subTest(n):
+                self.refused("being checked", "tick", a)
+                end()
+                self.him("tick", a)
+                self.him("untick", a)
+                self.him("problem", a, "again")
+        self.op("withdraw", id=a, rev=self.rev(a), reason="replaced")
+        self.him("tick", b)  # what it needed is no longer on the guide
+
+    def test_only_a_wrong_one_can_be_fine(self):
+        guide, (a,) = self.guide("A")
+        self.refused("nothing to take back", "fine", a)
+        self.him("problem", a, "x")
+        self.him("fine", a)
+        self.refused("nothing to take back", "fine", a)
+
+    def test_who_hears_that_it_is_fine_after_all(self):
+        def told(*acts):
+            guide, (a, _) = self.guide("A", "B")
+            heard = None
+            for do in acts:
+                if do == "hear":
+                    heard = self.confirm()
+                elif do == "die":
+                    self.op("again", seqs=heard["seqs"])
+                else:
+                    self.him(do, a, "x" if do in ("problem", "note") else None)
+            return self.confirm()["how"]
+        self.assertEqual(told("problem", "fine"), "quiet")
+        self.assertEqual(told("problem", "hear", "fine"), "wake")
+        self.assertEqual(told("problem", "hear", "die", "fine"), "wake")
+        self.assertEqual(told("problem", "hear", "problem", "fine"), "wake")
+        self.assertEqual(told("problem", "fine", "problem"), "wake")
+        self.assertEqual(told("problem", "fine", "note"), "soon")
+        self.assertEqual(told("problem", "fine", "tick", "untick"), "quiet")
+
+    def test_it_did_not_work_and_a_question_wake_and_pause_nothing(self):
+        guide, (a, b) = self.guide("A", {"needs": [1]})
+        for do in ("failed", "question"):
+            self.him(do, a, f"{do}?")
+            self.assertEqual(self.confirm()["how"], "wake")
+            self.assertTrue(self.drawn()[a]["asked"])
+            self.op("reply", id=a, rev=self.rev(a), text="Try the other one.")
+            self.assertFalse(self.drawn()[a]["asked"])
+        self.him("question", a, "Which?")
+        self.him("tick", a)
+        self.him("tick", b)
+        self.assertEqual(self.drawn()[a]["talk"], [("Hayden", "failed?"), ("x", "Try the other one."),
+                                                   ("Hayden", "question?"), ("x", "Try the other one."),
+                                                   ("Hayden", "Which?")])
+
+    def test_a_reply_goes_on_a_step_of_an_open_guide(self):
+        guide, (a,) = self.guide("A")
+        for item, why in ((guide, "only a step"), (self.file(), "only a step")):
+            self.assertIn(why, self.op("reply", id=item, rev=1, text="x")["error"])
+        for bad in ("", "  ", "a\u202e", "x" * 2001, 4):
+            self.assertIn("text", self.op("reply", id=a, rev=1, text=bad)["error"])
+        self.him("question", a, "why?")
+        self.assertIn("now rev 2", self.op("reply", id=a, rev=1, text="x")["error"])
+        self.confirm()
+        self.op("withdraw", id=guide, rev=1, reason="done")
+        self.assertIn("closed", self.op("reply", id=a, rev=self.rev(a), text="x")["error"])
+
+    def test_a_value_finishes_its_step_and_comes_back_whole(self):
+        guide, (a, b) = self.guide({"ask": "Paste it", "fills": "<id>"}, {"copy": "run <id>", "needs": [1]})
+        self.refused("asks for a value", "tick", a)
+        self.refused("no value", "value", a, " \n")
+        traystore.keep_draft(self.d, a, "dom_7f")
+        self.him("value", a, " dom_7f2c\n")
+        step = self.drawn()[a]
+        self.assertEqual((step["state"], step["answer"], step["draft"]), ("answered", "dom_7f2c", ""))
+        self.assertEqual(self.pending()["how"], "wake")
+        self.him("untick", a)
+        self.assertEqual(self.pending()["how"], "wake")  # also when no session had heard the value
+        step = self.drawn()[a]
+        self.assertEqual((step["state"], step["answer"], step["draft"]), ("open", None, "dom_7f2c"))
+        self.him("answer", a, "dom_1")  # as a pane from before guides sends it
+        self.assertIn("gave the value", self.pending()["text"])
+        self.op("edit", id=a, rev=self.rev(a), body={"ask": "Paste the other", "fills": "<id>"})
+        self.assertEqual(self.drawn()[a]["draft"], "dom_1")
+
+    def test_a_key_is_never_kept(self):
+        guide, (a,) = self.guide({"ask": "Paste the ID"})
+        for key in ("sk-" + "ant-" + "a1" * 20, "gh" + "p_" + "A1" * 18, "AK" + "IA" + "ABCDEFGH12345678",
+                    "-----BEGIN " + "PRIVATE KEY-----", "s" + "k_live_" + "a1" * 12):
+            with self.subTest(key[:6]):
+                traystore.keep_draft(self.d, a, "started")
+                with self.assertRaisesRegex(traystore.Refused, "never go on the Tray"):
+                    traystore.keep_draft(self.d, a, key)
+                self.assertEqual(self.drawn()[a]["draft"], "")
+                self.refused("never go on the Tray", "value", a, key)
+        self.assertEqual(self.d.execute("select count(*) from event where what='value'").fetchone()[0], 0)
+        for value in ("dom_7f2c91", "3f1c9a3e-5a52-4d1e-9b0e-0a4c1f6f7f10", "a" * 40, "https://x.example/a?b=1"):
+            self.him("value", a, value)
+            self.him("untick", a)
+
+    def test_words_for_each_purpose_are_kept_apart(self):
+        guide, (a, b) = self.guide({"ask": "?"}, "B")
+        words = lambda s: (self.drawn()[s]["draft"], self.drawn()[s]["asides"])
+        for text, act in (("dom", ""), ("why do", "question"), ("odd", "problem"), ("why do I", "question")):
+            traystore.keep_draft(self.d, a, text, act)
+        self.assertEqual(words(a), ("dom", {"question": "why do I", "problem": "odd"}))
+        self.him("question", a, "why do I?")
+        self.assertEqual(words(a), ("dom", {"problem": "odd"}))
+        traystore.keep_draft(self.d, a, "", "problem")
+        self.him("value", a, "dom_1")
+        self.assertEqual(words(a), ("", {}))
+
+    def test_a_finished_step_stays_until_its_guide_goes(self):
+        guide, (a, b, c) = self.guide("A", "B", {"ask": "?"})
+        self.him("tick", a)
+        self.assertIn(f"withdraw T{guide}", self.op("withdraw", id=a, rev=2, reason="done")["error"])
+        self.op("withdraw", id=b, rev=1, reason="replaced")
+        self.assertEqual([*self.drawn()], [a, c])
+        self.him("value", c, "x")
+        self.assertIn("haven't been told", self.op("withdraw", id=guide, rev=1, reason="done")["error"])
+        self.confirm()
+        self.assertEqual(self.op("withdraw", id=guide, rev=1, reason="done")["closed"], "done")
+        self.assertEqual([i["title"] for i in traystore.board(self.d, self.at())["closed"]], ["Set it up", "B"])
+        self.assertEqual(self.op("list")["items"], [])
+        self.refused("closed with its guide", "untick", a)
+        self.assertIn("edit that one first", self.op("edit", id=a, rev=self.rev(a), title="z")["error"])
+
+    def test_a_guide_opens_again_with_its_steps_as_they_were(self):
+        def close_mine():
+            self.op("withdraw", id=guide, rev=self.rev(guide), reason="done")
+
+        def close_his():
+            self.him("remove", guide)
+
+        def open_mine():
+            self.op("edit", id=guide, rev=self.rev(guide), title="Again")
+
+        def open_his():
+            self.him("untick", guide)
+        for close, open_ in ((close_mine, open_his), (close_his, open_his), (close_mine, open_mine),
+                             (close_his, open_mine)):
+            with self.subTest(close=close.__name__, open=open_.__name__):
+                guide, (a, b, c, gone) = self.guide("A", {"ask": "?"}, {"parts": ["p", "q"]}, "D")
+                self.him("tick", a)
+                self.him("value", b, "dom_1")
+                traystore.tick_part(self.d, ONE, c, 1, "p", True)
+                self.him("problem", c, "x")
+                self.op("withdraw", id=gone, rev=1, reason="replaced")
+                self.confirm()
+                seen = lambda: [(s["id"], s["state"], s["answer"], s["parts"], s["wrong"])
+                                for s in self.drawn().values()]
+                was = seen()
+                close()
+                self.assertEqual([i for i in traystore.board(self.d, self.at())["items"]], [])
+                open_()
+                self.assertEqual(seen(), was)
+                close_mine()
+                if self.pending():
+                    self.confirm()
+
+    def test_a_guide_itself_is_not_ticked(self):
+        guide, (a,) = self.guide("A")
+        for do in ("tick", "answer", "value", "problem", "failed"):
+            self.refused("one of its steps", do, guide, "x")
+        self.refused("goes with its guide", "remove", a)
+
+    def test_a_step_that_fills_a_command_cannot_just_go(self):
+        guide, (a, b) = self.guide({"ask": "?", "fills": "<id>"}, {"copy": ["ls", "run <id>"]})
+        for request in ({"action": "withdraw", "reason": "replaced"}, {"action": "edit", "body": {"ask": "?"}}):
+            self.assertIn(f"T{b} has <id> in a command", self.op(**request, id=a, rev=1)["error"])
+        self.op("edit", id=b, rev=1, body={"copy": "ls"})
+        self.assertEqual(self.op("withdraw", id=a, rev=1, reason="replaced")["closed"], "replaced")
+
+    def test_the_list_has_one_entry_per_guide_and_the_steps_he_acted_on(self):
+        self.file("Before")
+        guide, (a, b, c, d) = self.guide("A", "B", "C", "D")
+        self.file("After")
+        self.him("tick", a)
+        self.him("question", c, "why?")
+        self.op("edit", id=d, rev=1, waits=True)
+        items = self.op("list")["items"]
+        self.assertEqual([(i["title"], i.get("guide"), i.get("step"), i.get("done")) for i in items],
+                         [("Before", None, None, None), ("Set it up", None, None, "1 of 4 done"), ("A", guide, 1, None),
+                          ("C", guide, 3, None), ("D", guide, 4, None), ("After", None, None, None)])
+        self.assertEqual([i["for_him"] for i in items], [True, True, False, False, True, True])
+        self.assertEqual([i.get("unanswered") for i in items], [None, None, False, True, False, None])
+        shown = self.op("show", id=guide)
+        self.assertEqual([(s["step"], s["title"], s["state"]) for s in shown["steps"]],
+                         [(1, "A", "ticked"), (2, "B", "open"), (3, "C", "open"), (4, "D", "open")])
+        self.assertEqual(self.op("show", id=c)["talk"], ["Hayden: why?"])
+
+    def test_a_guide_is_for_him_while_he_can_do_a_step_of_it(self):
+        guide, (a, b) = self.guide("A", {"needs": [1]})
+        for_him = lambda: self.op("list")["items"][0]["for_him"]
+        self.assertTrue(for_him())
+        self.him("problem", a, "x")
+        self.assertFalse(for_him())
+        self.him("fine", a)
+        self.him("tick", a)
+        self.assertTrue(for_him())
+        self.him("tick", b)
+        self.assertFalse(for_him())
+
+    def test_taking_a_withdrawal_back_leaves_a_guide_that_fits_together(self):
+        guide, (a, c) = self.guide({"ask": "?", "fills": "<d>"}, "C")
+        self.op("withdraw", id=a, rev=1, reason="replaced")
+        b = self.op("add", kind="step", title="B", parent=guide, body={"ask": "?", "fills": "<d>"})["id"]
+        self.op("edit", id=c, rev=1, body={"copy": "ping <d>"})
+        self.refused("fits there no more", "untick", a)
+        self.him("problem", c, "x")
+        self.assertIn("rev", self.op("reply", id=c, rev=self.rev(c), text="ok"))
+        for step in (c, b):
+            self.op("withdraw", id=step, rev=self.rev(step), reason="replaced")
+        self.refused("fits there no more", "untick", c)  # nothing would fill its command
+        self.him("untick", b)
+        self.him("untick", c)
+
+    def test_no_more_steps_come_back_than_a_guide_holds(self):
+        guide, steps = self.guide(*["s"] * traystore.STEPS_MAX)
+        self.op("withdraw", id=steps[0], rev=1, reason="replaced")
+        self.op("add", kind="step", title="One more", parent=guide)
+        self.refused("fits there no more", "untick", steps[0])
+
+    def test_a_session_is_told_of_a_name_that_no_step_fills(self):
+        got = self.op("add", kind="guide", title="g", steps=[
+            {"title": "A", "body": {"ask": "?", "fills": "<domain>"}},
+            {"title": "B", "body": {"copy": ["ping <domain>", "curl <domian>/x"]}}])
+        b = got["steps"][1]
+        self.assertIn(f"T{b} has <domian>", got["note"])
+        self.assertNotIn("<domain>", got["note"])
+        self.assertNotIn("note", self.op("edit", id=b, rev=1, body={"copy": "ping <domain>"}))
+        got = self.op("add", kind="step", title="C", parent=got["id"], body={"copy": "<div>"})
+        self.assertIn(f"T{got['id']} has <div>", got["note"])
+
+    def test_a_guide_with_no_steps_is_nothing_for_him(self):
+        self.op("add", kind="guide", title="g")
+        item, = self.op("list")["items"]
+        self.assertEqual((item["for_him"], item["done"]), (False, "0 of 0 done"))
+
+    def test_the_lead_hears_what_a_closing_lane_never_answered(self):
+        guide, (a, b, c) = self.guide("A", "B", "C")
+        self.him("problem", a, "bad")
+        self.him("question", b, "why?")
+        self.him("question", c, "and this?")
+        self.op("reply", id=c, rev=self.rev(c), text="so")
+        marks = self.confirm()["seqs"]
+        self.op("finished", seqs=marks)
+        traystore.give_to_lead(self.d, ONE, "x")
+        got = self.pending("main")
+        self.assertEqual(got["how"], "wake")
+        self.assertIn('it\'s wrong: "bad"', got["text"])
+        self.assertIn('asks: "why?"', got["text"])
+        self.assertNotIn("and this?", got["text"])
+        self.confirm("main")  # the lead's session heard it and died
+        traystore.leave(self.d, f"{ONE}/main", f"{ONE} main")
+        got = self.pending("main", session="the next")
+        self.assertEqual(got["how"], "wake")
+        self.assertIn('asks: "why?"', got["text"])
+
+    def test_a_value_he_takes_back_outlives_a_question_he_was_writing(self):
+        guide, (a,) = self.guide({"ask": "?"})
+        draft = lambda: self.d.execute("select text from draft where item=?", (a,)).fetchone()[0]
+        for undo in (lambda: self.him("untick", a), lambda: self.op("edit", id=a, rev=self.rev(a), body={"ask": "??"})):
+            self.him("value", a, "dom_1")
+            traystore.keep_draft(self.d, a, "is this", "question")
+            undo()
+            self.assertEqual((draft(), self.drawn()[a]["asides"]), ("dom_1", {"question": "is this"}))
+            self.him("question", a, "is this right?")
+            self.assertEqual((draft(), self.drawn()[a]["asides"]), ("dom_1", {}))
+
+    def test_a_key_is_no_answer_on_a_loose_item_either(self):
+        item, key = self.file("The project's id", kind="waiting"), "gh" + "p_" + "A1" * 18
+        for keep in (lambda: traystore.keep_draft(self.d, item, key), lambda: self.him("answer", item, key)):
+            with self.assertRaisesRegex(traystore.Refused, "looks like a key"):
+                keep()
+        self.assertNotIn(key, "\n".join(self.d.iterdump()))
+
+    def test_a_session_hears_that_it_withdrew_the_last_open_step(self):
+        guide, (a, b, c) = self.guide("A", "B", "C")
+        self.him("tick", a)
+        self.assertNotIn("note", self.op("withdraw", id=b, rev=1, reason="replaced"))
+        self.assertIn(f"Every step of T{guide} is done", self.op("withdraw", id=c, rev=1, reason="replaced")["note"])
+        guide, (a,) = self.guide("A")
+        self.assertIn(f"T{guide} has no steps left", self.op("withdraw", id=a, rev=1, reason="replaced")["note"])
+
+    def test_a_withdrawn_step_comes_back_with_other_details(self):
+        guide, (a, c) = self.guide({"ask": "?", "fills": "<d>"}, "C")
+        self.op("withdraw", id=a, rev=1, reason="replaced")
+        self.op("add", kind="step", title="B", parent=guide, body={"ask": "?", "fills": "<d>"})
+        self.op("edit", id=c, rev=1, body={"copy": "ping <d>"})
+        self.assertEqual(self.op("edit", id=a, rev=self.rev(a), body={"text": "x"})["id"], a)
+
+    def test_looking_for_news_costs_nothing_for_what_a_lane_closed(self):
+        def queries():
+            seen = []
+            self.d.set_trace_callback(seen.append)
+            self.assertEqual(traystore.waits_for(self.d, f"{ONE}/x"), [])
+            self.d.set_trace_callback(None)
+            return len(seen)
+        before = queries()
+        guide, _ = self.guide(*"ABCDEFGHIJ")
+        self.op("withdraw", id=guide, rev=1, reason="done")
+        self.assertEqual(queries(), before)
+
+    def test_a_step_is_for_him_by_itself_only_where_the_session_stops_for_it(self):
+        guide, (a, b) = self.guide("A", {"needs": [1]})
+        self.op("edit", id=b, rev=1, waits=True)
+        step = lambda: self.op("list")["items"][-1]
+        self.assertEqual((step()["id"], step()["for_him"]), (b, True))
+        self.him("problem", a, "x")
+        self.assertEqual((step()["id"], step()["for_him"]), (b, False))  # paused: the session's turn
+        self.him("fine", a)
+        self.him("tick", a)
+        self.op("edit", id=a, rev=self.rev(a), again="reset")
+        self.assertEqual((step()["id"], step()["for_him"]), (b, True))  # his turn: a first, then b
+        self.him("tick", a)
+        self.him("tick", b)
+        self.assertEqual((step()["id"], step()["for_him"]), (b, False))
+
+    def test_a_new_session_hears_of_the_steps_again_once_all_are_done(self):
+        guide, (a, b) = self.guide({"ask": "?"}, "B")
+
+        def next_session(name):
+            self.op("finished", seqs=self.confirm()["seqs"]) if self.pending() else None
+            self.clock += traystore.LEASE + 1
+            told = self.pending(session=name)
+            self.clock += traystore.LEASE + 1
+            return told
+        self.him("value", a, "dom_1")
+        self.assertIsNone(next_session("two"))
+        self.him("tick", b)
+        told = next_session("three")
+        self.assertEqual(told["how"], "wake")
+        for words in ('"dom_1"', "Hayden ticked it", f"Every step of T{guide} is done."):
+            self.assertIn(words, told["text"])
+
+    def test_a_value_alone_is_told_to_the_next_session(self):
+        item = self.file(kind="waiting")
+        self.him("value", item, "dom_1")
+        self.op("finished", seqs=self.confirm()["seqs"])
+        self.clock += traystore.LEASE + 1
+        self.assertIn('"dom_1"', self.pending(session="next")["text"])
+
+    def test_a_guide_is_new_to_him_again_when_a_step_changed(self):
+        guide, (a, b) = self.guide("A", "B")
+        new = lambda: next(i for i in traystore.board(self.d, self.at())["items"] if i["id"] == guide)["new"]
+        self.assertTrue(new())
+        changes = (lambda: self.op("edit", id=b, rev=self.rev(b), title="B2"),
+                   lambda: self.op("reply", id=b, rev=self.rev(b), text="So."),
+                   lambda: self.op("add", kind="step", title="C", parent=guide))
+        for n, change in enumerate(changes):
+            traystore.opened(self.d, ONE, guide, self.rev(guide))
+            self.assertFalse(new())
+            change()
+            self.assertTrue(new(), n)
+        self.him("tick", a)
+        self.assertFalse(new())
+
+    def test_a_closing_lane_hands_a_guide_over_as_one(self):
+        guide, (a, b) = self.guide("A", "B")
+        self.him("tick", a)
+        self.op("finished", seqs=self.confirm()["seqs"])
+        self.assertEqual(traystore.give_to_lead(self.d, ONE, "x"), 1)
+        told = self.pending("main")
+        self.assertEqual(told["text"], f'- T{guide} (rev 1, lead) "Set it up": x handed it over: "open, 1 of 2 done"')
+        self.assertEqual([*self.drawn("main")], [a, b])
+
+    def test_the_lead_hears_of_steps_in_a_lane_with_nobody_there(self):
+        guide, (a, b) = self.guide("A", "B")
+        self.him("question", b, "why?")
+        self.clock += traystore.GONE + 1
+        alone = lambda: self.op("turn", "main", lead=True)["alone"].splitlines()
+        self.assertEqual(alone(), [f'- T{b} (rev 2, x, a step of T{guide}) "B": Hayden asks: "why?"'])
+        self.him("remove", guide)
+        self.assertEqual(len(alone()), 1)
+        self.him("untick", guide)
+        self.assertIn('"why?"', "".join(alone()))
+
+    def test_the_lead_hears_what_a_lane_with_nobody_there_never_answered(self):
+        for do in ("problem", "question", "failed"):
+            with self.subTest(do=do):
+                guide, (a, b) = self.guide("A", "B")
+                self.him(do, a, "bad")
+                self.op("finished", seqs=self.confirm()["seqs"])
+                self.clock += traystore.GONE + 1
+                alone = lambda: self.op("turn", "main", lead=True)["alone"]
+                self.assertIn('"bad"', alone())
+                self.op("reply", id=a, rev=self.rev(a), text="ok")
+                self.clock += traystore.GONE + 1
+                self.assertEqual(alone(), "")
+                self.op("withdraw", id=guide, rev=self.rev(guide), reason="done")
+
+    def test_a_closing_lane_hands_over_the_values_he_gave(self):
+        guide, (a, b) = self.guide({"ask": "?"}, "B")
+        self.him("value", a, "dom_1")
+        self.op("finished", seqs=self.confirm()["seqs"])
+        traystore.give_to_lead(self.d, ONE, "x")
+        self.assertIn(f"open, 1 of 2 done, T{a} answered dom_1", self.pending("main")["text"])
+
+    def test_a_closed_guide_still_says_how_far_he_was(self):
+        guide, (a, b, c) = self.guide({"ask": "?"}, "B", "C")
+        self.him("value", a, "dom_1")
+        self.op("withdraw", id=c, rev=1, reason="no longer applies")
+        self.him("remove", guide)
+        item = self.op("list")["items"][-1]
+        self.assertEqual((item["id"], item["done"]), (guide, "1 of 2 done"))
+        steps = self.op("show", id=guide)["steps"]
+        self.assertEqual([(s["id"], s["state"], s["answer"]) for s in steps], [(a, "answered", "dom_1"), (b, "open", None)])
+
+    def test_a_value_does_not_come_back_where_none_is_asked_for(self):
+        guide, (a, b) = self.guide({"ask": "?"}, "B")
+        self.him("value", a, "dom_1")
+        self.op("edit", id=a, rev=self.rev(a), body={"text": "x"})
+        self.assertEqual(self.drawn()[a]["draft"], "")
+        self.him("note", a, "ok")
+        self.assertEqual(self.drawn()[a]["draft"], "")
+        self.op("edit", id=a, rev=self.rev(a), body={"ask": "again?"})
+        self.him("value", a, "dom_2")
+        self.op("edit", id=a, rev=self.rev(a), body={"ask": "and now?"})
+        self.assertEqual(self.drawn()[a]["draft"], "dom_2")
+
+    def test_taking_a_guide_off_wakes_a_session_that_stops_for_a_step_of_it(self):
+        guide, (a, b, c) = self.guide("A", "B", "C")
+        self.him("tick", a)
+        self.op("edit", id=b, rev=1, waits=True)
+        self.op("edit", id=a, rev=self.rev(a), waits=True)  # done, so nothing waits for it any more
+        self.confirm()
+        self.him("remove", guide)
+        told = self.pending()
+        self.assertEqual(told["how"], "wake")
+        self.assertIn(f"T{b}, which you stop for, went with T{guide}.", told["text"])
+        self.assertNotIn(f"T{a}, ", told["text"])
+        self.him("untick", guide)
+        self.op("edit", id=b, rev=self.rev(b), waits=False)
+        self.confirm()
+        self.him("remove", guide)
+        self.assertEqual(self.pending()["how"], "soon")
+
+    def test_the_lead_hears_of_a_question_on_a_guide_that_was_opened_again(self):
+        guide, (a, b) = self.guide("A", "B")
+        self.him("question", b, "why?")
+        self.him("remove", guide)
+        self.op("finished", seqs=self.confirm()["seqs"])
+        self.op("edit", id=guide, rev=self.rev(guide), title="Again")
+        self.clock += traystore.GONE + 1
+        self.assertIn('"why?"', self.op("turn", "main", lead=True)["alone"])
+
+    def test_an_edit_that_leaves_an_item_closed_says_so(self):
+        guide, (a,) = self.guide("A")
+        loose = self.file()
+        for item in (guide, loose):
+            self.op("withdraw", id=item, rev=1, reason="done")
+            for same in ({"title": self.d.execute("select title from item where id=?", (item,)).fetchone()[0]}, {"waits": True}):
+                self.assertIn("still closed", self.op("edit", id=item, rev=2, **same)["error"])
+        self.assertEqual(self.op("edit", id=guide, rev=2, title="Again")["rev"], 3)
+        self.assertEqual(self.drawn()[a]["state"], "open")
+
+    def test_a_value_goes_only_where_one_is_asked_for(self):
+        """One he was typing when the session took the question away is no sign that he did the step."""
+        guide, (a, b) = self.guide({"ask": "?"}, {"needs": [1]})
+        self.op("edit", id=a, rev=1, body={"text": "Click Deploy"})
+        for do in ("value", "answer"):
+            self.refused("asks for no value", do, a, "dom_1")
+        self.assertEqual(self.drawn()[a]["state"], "open")
+        self.him("tick", a)
+
+    def test_the_plugin_knows_every_detail_by_name(self):
+        """It refuses one that is given beside body, which the store would never hear of."""
+        with open(os.path.join(REPO, "skills", "tray", "hooks", "words.ts"), encoding="utf-8") as f:
+            named = re.search(r"DETAILS = \[(.*?)\]", f.read(), re.DOTALL)[1]
+        self.assertEqual({*re.findall(r"'(\w+)'", named)},
+                         {*traystore.BODY_KEYS, *traystore.STEP_KEYS, *traystore.GUIDE_KEYS} - {"text"})
+
+    def test_no_field_is_dropped_without_a_word(self):
+        guide, (a, b) = self.guide("A", "B")
+        loose = self.file()
+        self.assertIn("body", self.op("add", kind="note", title="x", text="postgres")["error"])
+        for item, field in ((loose, {"parent": guide}), (loose, {"kind": "note"})):
+            self.assertIn([*field][0], self.op("edit", id=item, rev=1, title="other", **field)["error"])
+        self.assertEqual(self.op("edit", id=a, rev=1, title="other", kind="step", parent=guide)["rev"], 2)
+
+    def test_an_edit_says_which_fields_it_does_not_take(self):
+        guide, (a, b) = self.guide("A", "B")
+        for item, field in ((b, {"after": guide}), (guide, {"steps": [{"title": "new"}]}), (a, {"text": "x"})):
+            with self.subTest(field=field):
+                self.assertIn(f"{[*field][0]}:", self.op("edit", id=item, rev=1, title="other", **field)["error"])
+                self.assertEqual(self.rev(item), 1)
+
+    def test_a_badly_typed_field_is_refused_with_what_it_takes(self):
+        guide, (a,) = self.guide("A")
+        for body in ({"stop": ["a", "b"]}, {"ask": 4}, {"parts": 4}, {"copy": [4]}, {"strange": "x"}, ["x"]):
+            with self.subTest(body=body):
+                why = self.op("edit", id=a, rev=1, body=body)["error"]
+                for name in ("stop", "see", "ask", "fills", "needs", "parts"):
+                    self.assertIn(name, why)
+
+    def test_words_he_typed_on_a_step_stay_when_its_guide_goes(self):
+        guide, (a, b) = self.guide("A", "B")
+        traystore.keep_draft(self.d, a, "wait", "question")
+        self.op("withdraw", id=guide, rev=1, reason="done")
+        self.assertEqual([i["title"] for i in traystore.board(self.d, self.at())["closed"]], ["A", "Set it up"])
 
 
 class HisActs(Store):
@@ -619,8 +1357,12 @@ class WhatIsTold(Store):
         hows = []
         for do, step in (("tick", 0), ("problem", 1), ("tick", 1), ("tick", 2)):
             self.him(do, steps[step], "old menu" if do == "problem" else None)
-            hows.append(self.confirm()["how"])
+            told = self.confirm()
+            hows.append(told["how"])
+            if do == "problem":
+                self.op("reply", id=steps[step], rev=2, text="It moved.")
         self.assertEqual(hows, ["quiet", "wake", "quiet", "wake"])
+        self.assertTrue(told["text"].endswith(f"\nEvery step of T{guide} is done."), told["text"])
 
     def test_a_confirmation_never_skips_news_that_was_put_back(self):
         item = self.file(waits=True)
@@ -973,27 +1715,45 @@ class TheFile(Store):
             with self.assertRaisesRegex(RuntimeError, "a newer dotclaude wrote it"):
                 call()
 
-    def test_a_store_of_schema_1_keeps_what_is_in_it(self):
-        path = os.path.join(self.tmp, "one.db")
-        old = sqlite3.connect(path)
-        for table in SCHEMA_1:
-            old.execute(table)
-        old.execute("insert into item values(4,'r/x',null,'step','Kept','{}','ticked',null,'r/x',1,2,null)")
-        old.execute("insert into follow values(4,'r/x',1,1,1,1)")
-        old.execute("insert into reader values('r/x','s',5)")
-        old.execute("PRAGMA user_version=1")
-        old.commit()
-        old.close()
-        with contextlib.closing(traystore.connect(path)) as d:
-            self.assertEqual(traystore.version(d), traystore.SCHEMA)
-            got = traystore.board(d, traystore.At("r/x", "", ""))
-            self.assertEqual([(i["id"], i["title"], i["state"]) for i in got["items"]],
-                             [(4, "Kept", "ticked")])
-            new = traystore.connect(os.path.join(self.tmp, "new.db"))
-            columns = lambda d: {t: [tuple(c)[1:] for c in d.execute(f"PRAGMA table_info({t})")]
-                                 for t in ("item", "event", "follow", "reader", "pane", "draft")}
-            self.assertEqual(columns(d), columns(new))
-            new.close()
+    def old_store(self, name, schema):
+        """A store as that schema's dotclaude left it, with a ticked item and, from 2 on, a draft."""
+        path = os.path.join(self.tmp, name)
+        with contextlib.closing(sqlite3.connect(path)) as old:
+            old.execute("PRAGMA journal_mode=WAL")
+            for statement in SCHEMA_1 + SCHEMA_2 * (schema == 2):
+                old.execute(statement)
+            old.execute("insert into item(id,scope,kind,title,body,state,author,rev) "
+                        "values(4,'r/x','step','Kept','{}','ticked','r/x',2)")
+            old.execute("insert into event values(1,4,'r/x','added',null,'Kept',1,'open',1)")
+            old.execute("insert into event values(2,4,'Hayden','tick',null,'Kept',1,'open',2)")
+            old.execute("insert into follow values(4,'r/x',1,1,1,1)")
+            old.execute("insert into reader(scope,session,beat) values('r/x','s',5)")
+            if schema == 2:
+                old.execute("insert into draft values(4,'typed')")
+            old.execute(f"PRAGMA user_version={schema}")
+            old.commit()
+        return path
+
+    def test_a_store_of_an_older_schema_keeps_what_is_in_it(self):
+        layout = lambda d: {name: [tuple(c)[1:] for c in d.execute(f"PRAGMA table_info({name})")]
+                            for name, in d.execute("select name from sqlite_master where name not like 'sqlite%'")}
+        for schema in (1, 2):
+            with self.subTest(schema=schema), \
+                    contextlib.closing(traystore.connect(self.old_store(f"{schema}.db", schema))) as d:
+                self.assertEqual(traystore.version(d), traystore.SCHEMA)
+                got = traystore.board(d, traystore.At("r/x", "", ""))
+                self.assertEqual([(i["id"], i["title"], i["state"], i["draft"]) for i in got["items"]],
+                                 [(4, "Kept", "ticked", "typed" if schema == 2 else "")])
+                self.assertEqual(layout(d), layout(self.d))
+
+    def test_a_store_no_session_has_upgraded_yet_can_be_listed(self):
+        for schema in (1, 2):
+            path = self.old_store(f"{schema}.db", schema)
+            with self.subTest(schema=schema), contextlib.closing(traystore.connect_to_read(path)) as d:
+                items = traystore.open_items(d, traystore.At("r/x", "", ""), own=False)
+                self.assertEqual([i["title"] for i in items], ["Kept"])
+            with contextlib.closing(sqlite3.connect(path)) as d:
+                self.assertEqual(d.execute("PRAGMA user_version").fetchone()[0], schema)
 
     def test_eight_that_make_it_at_once_all_get_one(self):
         # SQLite answers "locked" at once here, whatever its busy timeout (traystore.use_wal)
@@ -1297,14 +2057,14 @@ class Identity(_fixture.LanesRepo):
         self.lane("new", "table")
         at = traystore.At(f"{self.key}/main", "", self.common)
         chart, table = self.lane_path("chart"), self.lane_path("table")
-        self.assertEqual(traypane.folders_of(at), {"chart": chart, "table": table})
+        self.assertEqual(traylife.folders_of(at), {"chart": chart, "table": table})
         self.assertEqual(trayhooks.other_lanes(at), ["chart", "table"])
         self.assertEqual(trayhooks.other_lanes(at._replace(scope=f"{at.key}/table")), ["lead", "chart"])
         elsewhere = os.path.join(self.tmp, "elsewhere")
         os.mkdir(elsewhere)
         with open(os.path.join(self.common, "lanes/table/lane.json"), "w") as f:
             json.dump({**self.lane_json("chart"), "id": "table", "path": elsewhere}, f)
-        self.assertEqual(traypane.folders_of(at), {"chart": chart})
+        self.assertEqual(traylife.folders_of(at), {"chart": chart})
 
     def test_who_is_off(self):
         side, plain = os.path.join(self.tmp, "side"), os.path.join(self.tmp, "plain")

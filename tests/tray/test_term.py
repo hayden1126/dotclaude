@@ -118,9 +118,14 @@ class TheScreen(unittest.TestCase):
         self.sent = b""
         screen.draw(["a", "b"])
         self.assertEqual(self.sent, b"")
-        screen.again()
-        screen.draw(["a", "b"])
-        self.assertNotEqual(self.sent, b"")
+        screen.draw(["a", "c"])  # his terminal may be far away, and the big window is all of it
+        self.assertIn(b"\x1b[2;1H\x1b[0m\x1b[Kc", self.sent)
+        self.assertNotIn(b"\x1b[1;1H", self.sent)
+        for how in (screen.again, lambda: None):  # after a resize, or with a different number of rows
+            how()
+            self.sent = b""
+            screen.draw(["a", "c"] if how == screen.again else ["a", "c", "d"])
+            self.assertIn(b"\x1b[1;1H\x1b[0m\x1b[Ka", self.sent)
 
     def test_a_copy_names_the_clipboard_and_carries_the_text_whole(self):
         screen = self.screen()
@@ -138,6 +143,7 @@ class TheScreen(unittest.TestCase):
         for nasty in ("\x1b]52;c;eA==\x07", "\x9b2J", "a\rb", "a\u202eb", "a\u200bb", "\x7f", "\x00"):
             self.assertTrue(trayterm.safe(nasty).isprintable(), nasty)
         self.assertEqual(trayterm.safe("a\n\tb", keep="\n\t"), "a\n\tb")
+        self.assertEqual(trayterm.Keys().feed("\x1b[200~Which\xa0plan\u3000b\x1b[201~".encode()), [Text("Which plan b", True)])
 
     def test_wide_and_combining_characters(self):
         for text, want in (("abc", 3), ("你好", 4), ("e\u0301", 1), ("", 0), ("✍☝🏋", 6), ("㉈䷀", 4),

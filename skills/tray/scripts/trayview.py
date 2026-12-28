@@ -2,152 +2,27 @@
 out, with what each cell of them does when clicked. Nothing here touches the terminal, the store or
 tmux: an event comes back as acts, (name, arguments), which traypane.py carries out.
 
-A row is made of segments, each with its colour (None: its row's background), whether it is bold,
-the target a click on it has and a background. A target is a tuple such as ("tick", 41). On a row
-with a target of its own, the segments without one share the row's."""
-import functools
-import re
+Rows, segments and targets: traydraw.py."""
 import time
 from typing import NamedTuple
 
-from trayterm import Key, Mouse, Text, cell, safe, width
+import trayguide
+import traysteps
+from traydraw import (
+    FIELD, GRAY, GREEN, GRIP, LINK, NERD, ON_CHIP, ON_FIELD, PAGE, PANE, PLACES, PLAIN, PURPLE, RED,
+    TEXT, TYPING, WHITE, BLUE, YELLOW, DIM, Line, Painter, Seg, block_rows, body_text, cells, chip, chop, clean,
+    cut, head, in_a_row, mix, number_of, spread, tail, wrap,
+)
+from trayterm import Key, Mouse, Text, width
 
 SMALL = 20       # columns below which only the count is drawn
 TITLE_ROWS = 2   # rows of a title until its item is opened
 WHEEL = 3        # rows a box scrolls for one step of the wheel
 STILL = 0.4      # seconds after something moved in which a click where it was counts for nothing
 FIELD_END = " not sent"
-EDGE = 2         # columns at the left of an open Tray that minimize it, all the way down
-GRIP = "›"       # halfway down it, with a brighter cell above and below
-LOOKS = re.compile("[\ufe0e\ufe0f\U0001f3fb-\U0001f3ff]")
-
-# ---- colours ----------------------------------------------------------------------------------
-PANE, PAGE, WHITE = "#1D1E20", "#262729", "#FFFFFF"
-TEXT, DIM, GRAY = "#DCDFE4", "#9AA2AC", "#B0BEC4"
-BLUE, YELLOW, GREEN, PURPLE, RED = "#00B0FF", "#FFC900", "#3DD177", "#C678DD", "#EE3C75"
-LINK, ON_CHIP, ON_FIELD = "#80D7FE", "#A9DDFF", "#E3E6EB"
-FIELD, TYPING = "#4A4E56", "#F4F6F8"
 
 
-@functools.cache
-def mix(a: str, b: str, part: float) -> str:
-    """`part` of b in a."""
-    return "#" + "".join(
-        f"{int(int(a[i:i + 2], 16) * (1 - part) + int(b[i:i + 2], 16) * part + 0.5):02X}"
-        for i in (1, 3, 5))
-
-
-CHIP, CODE = mix(PAGE, BLUE, 0.24), mix(PANE, "#000000", 0.3)
-
-
-@functools.cache
-def sgr(colour: str, is_bold: bool, back: str) -> str:
-    fg, bg = (";".join(str(int(c[i:i + 2], 16)) for i in (1, 3, 5)) for c in (colour, back))
-    return f"\x1b[0{';1' if is_bold else ''};38;2;{fg};48;2;{bg}m"
-
-
-class Icons(NamedTuple):
-    box: str
-    done: str
-    shut: str
-    open: str
-    pencil: str
-    undo: str
-    remove: str
-    wider: str
-    left: str
-    is_wide: bool  # the pencil is wider than its cell
-
-
-NERD = Icons("\uf096", "\uf00c", "\uf0da", "\uf0d7", "\U000f03eb", "\uf0e2", "\uf00d", "↔", "\uf0d9",
-             True)
-PLAIN = Icons("☐", "✓", "▸", "▾", "✎", "↶", "✕", "↔", "◂", False)
-
-
-# ---- text into cells --------------------------------------------------------------------------
-def clean(text: str) -> str:
-    """Text of an item or file as it may be drawn. What only picks how a symbol looks goes too, its
-    skin tone included, since terminals disagree on the width they give it."""
-    return LOOKS.sub("", safe(text.expandtabs(4)))
-
-
-def in_a_row(text: str) -> str:
-    return clean(text.replace("\n", " "))
-
-
-def head(text: str, columns: int) -> str:
-    """As much of its start as fits."""
-    if width(text) <= columns:
-        return text
-    used = 0
-    for n, c in enumerate(text):
-        used += cell(c)
-        if used > columns:
-            return text[:n]
-    return text
-
-
-def tail(text: str, columns: int) -> str:
-    return head(text[::-1], columns)[::-1]
-
-
-def cut(text: str, columns: int) -> str:
-    if width(text) <= columns:
-        return text
-    return head(text, columns - 1).rstrip() + "…" if columns > 0 else ""
-
-
-@functools.lru_cache(256)
-def chop(text: str, columns: int) -> list[str]:
-    """Its lines as they are, each cut into rows wherever the width ends."""
-    out = []
-    for line in text.splitlines() or [""]:
-        line = clean(line)
-        start = used = 0
-        for n, size in enumerate(map(cell, line)) if width(line) > columns else ():
-            if used + size > columns and n > start:
-                out.append(line[start:n])
-                start, used = n, 0
-            used += size
-        out.append(line[start:])
-    return out
-
-
-@functools.lru_cache(256)
-def wrap(text: str, columns: int) -> list[str]:
-    """Between words, and inside one only when it is wider than a row."""
-    out = []
-    for line in text.splitlines() or [""]:
-        row = ""
-        for word in clean(line).split(" "):
-            if row and width(row) + 1 + width(word) > columns:
-                out.append(row)
-                row = word
-            else:
-                row = f"{row} {word}" if row else word
-            if width(row) > columns:
-                *full, row = chop(row, columns)
-                out += full
-        out.append(row)
-    return out
-
-
-# ---- rows -------------------------------------------------------------------------------------
-class Seg(NamedTuple):
-    text: str
-    colour: str | None = TEXT
-    is_bold: bool = False
-    target: tuple | None = None
-    back: str | None = None
-
-
-class Line(NamedTuple):
-    segs: list[Seg]
-    target: tuple | None = None
-    back: str | None = None
-    indent: int = 0  # columns before its background starts
-
-
+# ---- boxes ------------------------------------------------------------------------------------
 class Box(NamedTuple):
     """A part of the Tray with a border of its own. Without a colour it has neither border nor
     title."""
@@ -159,12 +34,19 @@ class Box(NamedTuple):
     right: str = ""
 
 
+def slot(number: int, act: str = "") -> int | tuple[int, str]:
+    """Where words of his are kept: an item's own, or on a step those for one act of trayguide.SAYS."""
+    return (number, act) if act else number
+
+
 class Stop(NamedTuple):
-    """Rows first to last of a box, which the arrow keys go to in one step."""
-    box: str
+    """Rows first to last of what scrolls together, which the arrow keys go to in one step. box: what Tab
+    goes on from, which in the window is a part of that."""
+    scrolled: str
     target: tuple
     first: int
     last: int
+    box: str
 
 
 class Frame(NamedTuple):
@@ -175,107 +57,24 @@ class Frame(NamedTuple):
     latest: int | None
 
 
-# Targets that are places to be and not something to press.
-PLACES = ("at", "typing")
-LETTERS = set(" xucamwh")  # those that are keys
-
-
-def cells(segs: list[Seg]) -> int:
-    return sum(width(s.text) for s in segs)
-
-
-def fitted(segs: list[Seg], columns: int) -> list[Seg]:
-    if cells(segs) <= columns:
-        return segs
-    out, left = [], columns
-    for seg in segs:
-        if (size := width(seg.text)) >= left:
-            return [*out, seg._replace(text=cut(seg.text + " ", left))]
-        out.append(seg)
-        left -= size
-    return out
-
-
-def spread(left: list[Seg], right: list[Seg], columns: int) -> list[Seg]:
-    """left and right at the two ends of a row, with left cut where they would meet."""
-    size = cells(right)
-    left = fitted(left, columns - (size + 1 if size else 0))
-    return [*left, Seg(" " * max(0, columns - cells(left) - size)), *right]
-
-
-def chip(text: str, *target, colour: str = ON_CHIP) -> Seg:
-    """Whatever can be pressed is a filled one of these. Plain text never is."""
-    return Seg(f" {text} ", colour, target=target, back=CHIP)
-
-
-class Painter:
-    """One row from left to right: its text with colours, and which cells have which target."""
-
-    def __init__(self, hover: tuple | None, selected: tuple | None, edge: str = ""):
-        """edge: on a row that begins with the edge, what is there: GRIP, two spaces beside it, or one."""
-        self.hover, self.selected, self.edge = hover, selected, edge
-        self.out, self.x, self.hits = [], 0, []
-
-    def put(self, segs: list[Seg], columns: int, back: str = PANE, target: tuple | None = None):
-        is_hot = target and target[0] not in PLACES and target == self.hover \
-            or target and target == self.selected
-        back = mix(back, WHITE, 0.13) if is_hot else back
-        segs = fitted(segs, columns)
-        for seg in [*segs, Seg(" " * (columns - cells(segs)))]:
-            if not seg.text:
-                continue
-            if self.edge and self.x < EDGE:
-                seg = self.on_edge(seg, back)
-                if not seg.text:
-                    continue
-            colour, own = seg.colour or back, seg.back
-            if seg.target and seg.target == self.hover:
-                colour, own = (colour, mix(own, WHITE, 0.45)) if own else (WHITE, own)
-            self.out.append(sgr(colour, seg.is_bold, own or back) + seg.text)
-            size = width(seg.text)
-            if hit := seg.target or target:
-                self.hits.append((self.x, self.x + size, hit))
-            self.x += size
-        return self
-
-    def on_edge(self, seg: Seg, back: str) -> Seg:
-        """Draws the start of seg that is on the edge, and returns the rest. Its first cell is always
-        one of the Tray's own blanks."""
-        start = head(seg.text, EDGE - self.x)
-        is_hot, is_grip = self.hover == ("small",), self.edge != " "
-        for c in start:
-            shade = back if self.x and not is_hot else mix(PANE, BLUE, (
-                0.62 if is_grip else 0.42) if is_hot else 0.5 if is_grip else 0.14)
-            colour = seg.colour or back
-            if self.x == 0:
-                c, colour = self.edge[0], WHITE
-            self.out.append(sgr(colour, seg.is_bold, shade) + c)
-            self.hits.append((self.x, self.x + 1, ("small",)))
-            self.x += 1
-        return seg._replace(text=seg.text[len(start):])
-
-    def line(self, line: Line, columns: int) -> "Painter":
-        self.put([], line.indent)
-        return self.put(line.segs, columns - line.indent, line.back or PANE, line.target)
-
-
-@functools.lru_cache(16)
-def block_rows(text: str, columns: int, colour: str, start: int) -> list[Line]:
-    return [Line([Seg("│ ", colour), Seg(row)], back=CODE, indent=start)
-            for row in chop(text, columns)]
+ROWS = ("open", "type", "at", "part", "copy", "step", "fold")  # the kinds of target that letters act on
+LETTERS = set(" xucamwhdpl")  # those that are keys
+STEP_LETTERS = set(" cdpl")  # and of those, what step_letter has for a step
+UNDONE = ("tick", "answer", "value", "remove")  # the acts that `u` takes back
 
 
 # ---- items ------------------------------------------------------------------------------------
-def body_text(item: dict, part: str) -> str:
-    """A part of an item's details; a list there is one line each."""
-    value = item["body"].get(part, "")
-    return value if isinstance(value, str) else "\n".join(value)
-
-
 def needs_him(items: list[dict]) -> list[dict]:
     """What is his to do or answer, with what a session waits for first."""
-    return sorted((i for i in items if i["state"] == "open" and i["kind"] != "note"),
+    return sorted((i for i in items if i["state"] == "open" and i["kind"] != "note"
+                   and (i["kind"] != "guide" or traysteps.waits_on_him(i["steps"]))),
                   key=lambda i: not i["waits"])
+
+
+def on_the_session(items: list[dict]) -> list[dict]:
+    """The guides that wait on the session: all of it is done, or what is left is being checked."""
+    return [i for i in items if i["kind"] == "guide" and i["state"] == "open"
+            and not traysteps.waits_on_him(i["steps"])]
 
 
 def being_checked(items: list[dict]) -> list[dict]:
@@ -300,6 +99,9 @@ class Dialog(NamedTuple):
 
 
 class View:
+    ground = PANE       # what everything is drawn on
+    is_window = False   # traywindow.WindowView is one
+
     def __init__(self, settings):
         self.icons = PLAIN if settings.is_plain else NERD
         self.board: dict | None = None  # as last drawn, and so as he sees it
@@ -307,19 +109,32 @@ class View:
         self.lanes = 0      # how many lanes there are, for the lead's Tray
         self.dialogs: dict[str, Dialog] = {}  # by lane, for the lead's Tray too
         self.files: dict = {}  # item -> trayfile.Seen, of each open item with a file
-        self.opened: set = set()  # targets that are unfolded
-        self.drafts: dict[int, str] = {}  # what he typed, before the store's word for it
+        self.opened: set = set()  # targets that are unfolded, or folded for those that start open
+        self.starts: dict[int, bool] = {}  # whether each guide starts open, as drawn
+        self.steps: dict[int, int] = {}  # the step each guide is open at, where he chose one
+        self.drafts: dict = {}  # slot -> what he typed, before the store's word for it
         self.field: int | None = None  # the item he is typing on
+        self.doing = ""  # and what for: an act of trayguide.SAYS, or "" for the item's own
         self.is_clicked = False  # whether he began with a click
         self.cut: int | None = None  # the item he was typing on when the field went away under him
         self.at = self.rev = 0  # where in his text, and the item's rev as he began
-        self.missed: set[int] = set()  # items whose draft the store couldn't take
+        # slot -> words the store couldn't take. Only their saving, sending or refusal removes them (keep, saved and
+        # the program's do_draft), so no board, field or closing may touch them.
+        self.missed: dict = {}
         self.acted = float("-inf")  # when a letter last came, or the store's answer to one
         self.letter_was = ""  # which one
         self.was_key = False  # whether it counted as a key
         self.is_talking = False  # what he types is for Claude, until a key that isn't a letter
+        self.parted: tuple = (None, float("-inf"))  # the part of a step he last clicked, and when
+        self.at_steps: dict[int, int] = {}  # the step each guide showed, as drawn
+        self.moved: dict[int, float] = {}  # when a different one took its place, and not by his doing
+        self.led: int | None = None  # the guide he has just gone to a step of
         self.left: tuple | None = None  # the row that words took the selection from
-        self.is_from_h = False  # whether `h` selected the row he is on, and no arrow
+        self.aimed: int | None = None  # the item or step his letters are for, as drawn
+        self.turned = float("-inf")  # when a different one took its place, and not by a key of his
+        self.went: int | None = None  # the item or guide he went to since he last ticked, answered or removed one
+        self.pointer: tuple[int, int] | None = None  # where his pointer was when it last moved
+        self.is_from_h = False  # whether `h` selected the closed ones, and no arrow. Counts while that row is selected
         self.asked: tuple | None = None  # what a key asked of the store, until it has answered
         self.entered = float("-inf")  # when Enter last did something else than sending
         self.hover = self.selected = None
@@ -355,22 +170,45 @@ class View:
 
     def saved(self, do: str, number: int) -> list[tuple]:
         """The store took it. An answer he takes back is his to change, as unsent words."""
-        if self.answered() in (("tick", number), ("remove", number)):
+        self.led = number  # so what his letters are for changes by his own doing
+        if do in UNDONE:
+            self.went = None
+        if self.answered() in (("tick", number), ("remove", number)):  # step_saved has its own for a step
             self.selected = self.reveal = self.neighbour(number) or (
-                ("checked", "") if do == "tick" else ("closed",))
-        if do != "note":
+                ("closed",) if do == "remove" else ("checked", ""))
+            self.is_from_h = False
+        if do in UNDONE or do == "untick":
             self.did = [n for n in self.did if n != number] + [number] * (do != "untick")
-        if do in ("answer", "note"):
-            self.drafts[number] = ""
-        item = self.item(number) if do == "untick" else None
-        if item and item["answer"] and not self.draft(item):
-            return self.keep(number, item["answer"])
+        if do in ("answer", "note", "value", *trayguide.SAYS):
+            at = slot(number, do if do in trayguide.SAYS else "")
+            self.drafts[at] = ""
+            self.missed.pop(at, None)
+        item = self.item(number)
+        if item and item.get("parent"):
+            self.step_saved(do, item)
+        if do == "untick" and item and item["answer"] and not self.draft(item):
+            return self.keep(number, item["answer"], "")
         return []
+
+    def step_saved(self, do: str, step: dict) -> None:
+        """A finished step makes room for the next one. One that he opened again or said something of stays:
+        he wants to see what becomes of it."""
+        guide = self.item(step["parent"])
+        self.led = guide["id"]
+        if do not in ("tick", "value"):
+            self.steps[guide["id"]], self.reveal = step["id"], ("at", step["id"])
+        else:
+            self.steps.pop(guide["id"], None)
+            left = traysteps.current([{**s, "state": "ticked"} if s is step else s for s in guide["steps"]])
+            self.reveal = ("at", left["id"]) if left else ("open", guide["id"])
+        if self.selected:
+            self.selected = self.reveal
 
     def waited(self, seconds: float) -> None:
         """The Tray was busy for so long. What he pressed meanwhile came sooner than it seems."""
         self.acted = min(self.acted + seconds, self.clock())
         self.entered = min(self.entered + seconds, self.clock())
+        self.parted = self.parted[0], min(self.parted[1] + seconds, self.clock())
 
     def copied(self, *target) -> None:
         self.is_copied = target
@@ -381,38 +219,94 @@ class View:
         day, and each would move Claude's text. The strip counts them."""
         if not board:
             return False
-        return bool(board["items"] or any(map(self.draft, board["closed"]))
-                    or any(needs_him(lane["items"]) for lane in board["lanes"]))
+        return bool(board["items"] or any(map(self.unsent, board["closed"]))
+                    or any(needs_him(lane["items"]) or self.unsent_mark(lane["items"]) for lane in board["lanes"]))
+
+    def is_open(self, target: tuple) -> bool:
+        """Whether it is unfolded. `opened` holds what he changed: a guide of the lane's own starts open."""
+        return (target in self.opened) != self.starts_open(target)
+
+    def starts_open(self, target: tuple) -> bool:
+        item = self.item(target[1]) if target[0] == "open" else None
+        return bool(item and item["kind"] == "guide" and self.board and item in self.board["items"])
+
+    def is_shown_whole(self, item: dict) -> bool:
+        if not item.get("parent"):
+            return self.is_open(("open", item["id"]))
+        guide = self.item(item["parent"])
+        here = self.step_of(guide) if guide and self.is_open(("open", guide["id"])) else None
+        return bool(here and here["id"] == item["id"])
+
+    def step_of(self, guide: dict) -> dict | None:
+        """The step a guide is open at: the one he chose, or the one to do now, or the last. None: it has none,
+        as when it is closed or a session has yet to add one."""
+        steps = guide["steps"]
+        return next((s for s in steps if s["id"] == self.steps.get(guide["id"])), None) \
+            or traysteps.current(steps) or (steps[-1] if steps else None)
+
+    def shown_step(self, item: dict | None) -> dict | None:
+        """What his keys act on when a row of this item is selected: of an open guide, the step it shows."""
+        if item and item["kind"] == "guide":
+            return self.step_of(item) if item["steps"] and self.is_open(("open", item["id"])) else None
+        return item if not (item and item.get("parent")) or self.is_shown_whole(item) else None
+
+    def go_to(self, step: dict) -> list[tuple]:
+        """Opens its guide at it. At the one to do now it isn't held there, so that it goes on by itself."""
+        guide = self.item(step["parent"])
+        self.led = self.went = guide["id"]
+        self.steps[guide["id"]] = step["id"]
+        if step is traysteps.current(guide["steps"]):
+            del self.steps[guide["id"]]
+        if not self.is_open(("open", guide["id"])):
+            self.opened ^= {("open", guide["id"])}
+        self.reveal = ("at", step["id"])
+        if self.selected:  # the row he pressed Enter on may go
+            self.selected = self.reveal
+        return self.seen(step)
+
+    def seen(self, item: dict | None) -> list[tuple]:
+        """What tells the store that he has opened it, or its guide."""
+        if item and item.get("parent"):
+            item = self.item(item["parent"])
+        return [("opened", item["id"], item["rev"])] if item and item["new"] else []
 
     def open_files(self, board: dict | None) -> list[dict]:
         """The items whose file is on the screen."""
         return [i for i in self.all_items(board)
-                if ("open", i["id"]) in self.opened and "file" in i["body"]]
+                if self.is_shown_whole(i) and "file" in i["body"]]
 
     def all_items(self, board: dict | None) -> list[dict]:
         if not board:
             return []
-        return [*board["items"], *(i for lane in board["lanes"] for i in lane["items"]),
-                *board["closed"]]
+        items = [*board["items"], *(i for lane in board["lanes"] for i in lane["items"]), *board["closed"]]
+        return [*items, *(step for i in items if i["kind"] == "guide" for step in i["steps"])]
 
     def item(self, number: int) -> dict | None:
         return next((i for i in self.all_items(self.board) if i["id"] == number), None)
 
-    def draft(self, item: dict) -> str:
-        return self.drafts.get(item["id"], item["draft"])
+    def draft(self, item: dict, act: str = "") -> str:
+        at, kept = slot(item["id"], act), item.get("asides", {}).get(act, "") if act else item["draft"]
+        return self.missed.get(at, self.drafts.get(at, kept))
+
+    def unsent(self, item: dict) -> list[str]:
+        """What his unsent words on it are for, each by its act."""
+        return [act for act in ("", *trayguide.SAYS) if self.draft(item, act)]
 
     def words(self, number: int) -> str:
-        """draft, also of an item that is no longer on the board."""
+        """What he is typing there, also on an item that is no longer on the board."""
         item = self.item(number)
-        return self.draft(item) if item else self.drafts.get(number, "")
+        at = slot(number, self.doing)
+        return self.draft(item, self.doing) if item else self.missed.get(at, self.drafts.get(at, ""))
 
     # ---- an item
     def item_rows(self, item: dict, columns: int, indent: int = 0) -> list[Line]:
-        number, is_note = item["id"], item["kind"] == "note"
+        if item["kind"] == "guide":
+            return trayguide.rows(self, item, columns, indent)
+        number, is_note, is_waiting = item["id"], item["kind"] == "note", item["kind"] == "waiting"
         target, colour = ("open", number), GRAY if is_note else YELLOW
-        is_open, is_quiet = target in self.opened, not (is_note or item["waits"])
+        is_open, is_quiet = self.is_open(target), not (is_note or item["waits"])
         start = indent + (2 if is_note else 4)
-        right = self.copy_chip(item)
+        right = [*([Seg("new ", YELLOW, True)] if item["new"] else []), *self.copy_chip(item)]
         room = columns - start - (cells(right) + 1 if right else 0)
         title = wrap(item["title"], room)
         if len(title) > TITLE_ROWS and not is_open:
@@ -425,16 +319,18 @@ class View:
             fold = "  " if n else (self.icons.open if is_open else self.icons.shut) + " "
             segs = [Seg(" " * indent), *tick, Seg(fold, DIM),
                     Seg(text, DIM if is_quiet else TEXT, not is_quiet)]
-            out.append(Line(spread(segs, [] if n else right, columns), target,
-                            mix(PANE, colour, 0.24) if item["new"] else None))
+            out.append(Line(spread(segs, [] if n else right, columns), target))
         if is_open:
             out += self.details(item, columns, start, colour)
-        if is_open or self.field == number or self.draft(item):
+        # in the window most items are open, so there a button stands for the empty field
+        is_brief = self.is_window and not is_waiting and self.field != number and not self.draft(item)
+        if is_open and not is_brief or self.field == number or self.draft(item):
             out += self.typing_rows(item, columns, start)
         if is_open:
             out.append(Line(spread(
                 [Seg(" " * start + f"T{number} · from {clean(self.author(item))}", DIM)],
-                [chip(self.icons.remove, "remove", number)], columns)))
+                [*([chip("note", "type", number), Seg(" ")] if is_brief else []),
+                 chip(self.icons.remove, "remove", number)], columns)))
         return out
 
     def author(self, item: dict) -> str:
@@ -461,14 +357,15 @@ class View:
                 out += [Line([Seg(pad + row, DIM)]) for row in wrap(f"({seen.why})", room)]
             block = block or (seen.text if seen else "")
         if block:
-            out += block_rows(block, room - 2, colour, start)
+            out += block_rows(block, room - 2, colour, start, self.ground)
         return out
 
     # ---- what he types
-    def typing_rows(self, item: dict, columns: int, start: int) -> list[Line]:
-        number, draft = item["id"], self.draft(item)
+    def typing_rows(self, item: dict, columns: int, start: int, act: str = "") -> list[Line]:
+        """act: what the words are for, on a step."""
+        number, draft, more = item["id"], self.draft(item, act), (act,) if act else ()
         room = columns - start
-        if self.field == number:
+        if self.field == number and self.doing == act:
             before = tail(in_a_row(draft[:self.at]), room - 2)
             under = in_a_row(draft[self.at:self.at + 1]) or " "
             after = head(in_a_row(draft[self.at + 1:]), room - 1 - width(before) - width(under))
@@ -477,14 +374,16 @@ class View:
             fill = Seg(" " * (room - cells(segs)), back=TYPING)
             here = ("typing", number)
             return [Line([*segs, fill], here, indent=start),
-                    Line([Seg(" " * start + "Enter sends · Esc keeps it for later", DIM)])]
-        target = ("type", number)
+                    *(Line([Seg(" " * start + row, DIM)]) for row in wrap("Enter sends · Esc keeps it for later", room))]
+        target = ("type", number, *more)
         if not draft:
-            hint = "Answer" if item["kind"] == "waiting" else "Write the session a note"
+            ask = clean(body_text(item, "ask"))  # which stands over it where it has no room here
+            hint = (ask if self.has_room(ask, room) else "Write it here") if item.get("parent") else "Answer" if item["kind"] == "waiting" \
+                else "Write the session a note"
             text = cut(f"{self.icons.pencil} {hint}", room)
             field = [Seg(text + " " * (room - width(text)), ON_FIELD, target=target, back=FIELD)]
             return [Line([*self.before_pencil(start, target), *field], target)]
-        clear = chip("clear", "clear", number)
+        clear = chip("clear", "clear", number, *more)
         room -= width(FIELD_END) + cells([clear])
         draft = in_a_row(draft)
         text = f"{self.icons.pencil} " + (
@@ -493,6 +392,17 @@ class View:
                       Seg(text + " " * (room - width(text)), WHITE, True, target, FIELD),
                       Seg(FIELD_END, YELLOW, False, target, FIELD), clear], target)]
 
+    def has_room(self, ask: str, room: int) -> bool:
+        return "\n" not in ask and width(clean(ask)) + 2 <= room
+
+    def expand_chip(self, guide: int | None = None) -> list[Seg]:
+        """Opens the window: the whole Tray, or one guide. A wide icon is trimmed as the pencil is, by a box
+        that starts three eighths into its first cell."""
+        button = chip(self.icons.expand, "window", guide)
+        if not self.icons.is_wide:
+            return [button]
+        return [Seg("▍", None, target=button.target, back=button.back), button._replace(text=button.text[1:])]
+
     def before_pencil(self, columns: int, target: tuple) -> list[Seg]:
         """The pencil is a third wider than its cell and runs out of it on the right. Starting the
         field three eighths into the cell before it puts the pencil in the middle again."""
@@ -500,29 +410,34 @@ class View:
             return [Seg(" " * columns)]
         return [Seg(" " * (columns - 1)), Seg("▍", None, target=target, back=FIELD)]
 
-    def unsent_rows(self, item: dict, columns: int, indent: int) -> list[Line]:
-        """What he typed on an item that is folded away by now."""
-        if not (draft := in_a_row(self.draft(item))):
-            return []
-        number = item["id"]
-        return [Line(spread([Seg(" " * indent + "not sent: ", YELLOW), Seg(draft, TEXT)],
-                            [chip("copy", "copy draft", number), chip("clear", "clear", number)],
-                            columns), ("at", number))]
+    def unsent_rows(self, item: dict, columns: int, indent: int, acts: list[str] | None = None) -> list[Line]:
+        """What he typed where no field is for it now, as on an item that is folded away. acts: what for, or all."""
+        out = []
+        for act in self.unsent(item) if acts is None else acts:
+            here = (item["id"], *((act,) if act else ()))
+            out.append(Line(spread([Seg(" " * indent + "not sent: ", YELLOW), Seg(in_a_row(self.draft(item, act)), TEXT)],
+                                   [chip("copy", "copy draft", *here), chip("clear", "clear", *here)],
+                                   columns), ("at", item["id"])))
+        return out
 
     # ---- the boxes
     def for_him(self, items: list[dict], columns: int, indent: int = 0) -> list[Line]:
         out = []
         for item in needs_him(items):
-            if out and not indent:
+            if out and out[-1].segs and (not indent or item["kind"] == "guide"):
                 out.append(Line([]))
+            if out and item["kind"] == "guide" and self.is_open(("open", item["id"])):
+                out.append(Line([]))  # its title is as quiet as the end of what stands over it
             out += self.item_rows(item, columns, indent)
+        for item in on_the_session(items):
+            out += [*([Line([])] if out else []), *self.item_rows(item, columns, indent)]
         return out
 
     def checked_rows(self, items: list[dict], lane: str, columns: int, indent: int = 0):
         done, target = being_checked(items), ("checked", lane)
         if not done:
             return []
-        is_open, pad = target in self.opened, " " * indent
+        is_open, pad = self.is_open(target), " " * indent
         undo = lambda item: chip(self.icons.undo, "undo", item["id"])
         unsent = [] if is_open else self.unsent_mark(done)
         out = [Line(spread([Seg(f"{pad}{self.fold(is_open)} ", DIM),
@@ -539,7 +454,7 @@ class View:
     def closed_rows(self, items: list[dict], columns: int) -> list[Line]:
         if not items:
             return []
-        is_open = ("closed",) in self.opened
+        is_open = self.is_open(("closed",))
         unsent = [] if is_open else self.unsent_mark(items)
         out = [Line([Seg(f"{self.fold(is_open)} {len(items)} recently closed", DIM), *unsent],
                     ("closed",))]
@@ -557,32 +472,40 @@ class View:
         return self.icons.open if is_open else self.icons.shut
 
     def unsent_mark(self, items: list[dict]) -> list[Seg]:
-        count = sum(bool(self.draft(i)) for i in items)
+        count = sum(bool(self.unsent(i)) for item in items for i in (item, *(item.get("steps") or ())))
         return [Seg(f" · {count} not sent", YELLOW)] if count else []
 
+    def lanes_shown(self, board: dict) -> list[dict]:
+        """The lanes with items, and those that have stopped on a dialog."""
+        stopped = self.dialogs.keys() - {lane["lane"] for lane in board["lanes"]}
+        return sorted([*board["lanes"], *({"lane": name, "items": []} for name in stopped)],
+                      key=lambda lane: lane["lane"])
+
+    def begun_notes(self, items: list[dict], columns: int, indent: int = 0) -> list[Line]:
+        """The notes of a lane that he writes on or has begun to. Its others show on its own Tray only."""
+        return [row for item in items if item["kind"] == "note" and (self.unsent(item) or self.field == item["id"])
+                for row in self.item_rows(item, columns, indent)]
+
     def lane_rows(self, lanes: list[dict], columns: int) -> list[Line]:
-        stopped = self.dialogs.keys() - {lane["lane"] for lane in lanes}
-        lanes = sorted([*lanes, *({"lane": name, "items": []} for name in stopped)],
-                       key=lambda lane: lane["lane"])
         shown = [lane for lane in lanes if needs_him(lane["items"]) or lane["lane"] in self.dialogs
-                 or ("lane", lane["lane"]) in self.opened]
+                 or self.unsent_mark(lane["items"]) or self.is_open(("lane", lane["lane"]))]
         if not shown:
             return []
         size = min(18, max(12, *(width(lane["lane"]) + 2 for lane in shown)))
         out = []
         for lane in shown:
             target, need = ("lane", lane["lane"]), needs_him(lane["items"])
-            is_open, dialog = target in self.opened, self.dialogs.get(lane["lane"])
+            is_open, dialog = self.is_open(target), self.dialogs.get(lane["lane"])
             name = cut(clean(lane["lane"]), size - 2)
             first = Seg("") if is_open else Seg(dialog.short, YELLOW) if dialog \
                 else Seg(clean(need[0]["title"]), DIM) if need else Seg("")
             out.append(Line(spread(
                 [Seg(f"{self.fold(is_open)} ", DIM), Seg(name + " " * (size - width(name)), WHITE, True),
-                 first], [Seg(f" {len(need) + bool(dialog)} ", PAGE, True, back=YELLOW)], columns), target))
+                 first], [*([] if is_open else self.unsent_mark(lane["items"])), Seg(" "), Seg(f" {len(need) + bool(dialog)} ", PAGE, True, back=YELLOW)], columns), target))
             if is_open and dialog:
                 out.append(Line([Seg("    "), Seg(dialog.long, YELLOW)]))
             if is_open:
-                out += [*self.for_him(lane["items"], columns, 2),
+                out += [*self.begun_notes(lane["items"], columns, 2), *self.for_him(lane["items"], columns, 2),
                         *self.checked_rows(lane["items"], lane["lane"], columns, 2), Line([])]
         if (more := self.lanes - len(shown)) > 0:
             out.append(Line([Seg(f"  {more} more".ljust(size + 2), DIM), Seg("nothing for you", DIM)]))
@@ -600,13 +523,16 @@ class View:
                 notes += [*([Line([])] if notes else []), *self.item_rows(item, columns)]
         if notes:
             out.append(Box("notes", notes, GRAY, "Keep at hand"))
-        if lanes := self.lane_rows(board["lanes"], columns):
-            count = len(self.dialogs.keys()
-                        | {lane["lane"] for lane in board["lanes"] if needs_him(lane["items"])})
-            out.append(Box("lanes", lanes, PURPLE, "Lanes", right=f"{count} need you"))
+        out += self.lane_boxes(board, columns)
         if closed := self.closed_rows(board["closed"], columns):
             out.append(Box("closed", closed))
         return out
+
+    def lane_boxes(self, board: dict, columns: int) -> list[Box]:
+        if not (rows := self.lane_rows(self.lanes_shown(board), columns)):
+            return []
+        count = len(self.dialogs.keys() | {lane["lane"] for lane in board["lanes"] if needs_him(lane["items"])})
+        return [Box("lanes", rows, PURPLE, "Lanes", right=f"{count} need you")]
 
     def bands(self, board: dict | None, columns: int) -> list[Line]:
         """What the Tray itself has to say, right under its title."""
@@ -619,7 +545,7 @@ class View:
                            "a message."}.get(stopped, ""), RED),
                 (self.message, YELLOW)):
             if text:
-                back = mix(PANE, colour, 0.3)
+                back = mix(self.ground, colour, 0.3)
                 out += [Line([Seg(" ! " if n == 0 else "   ", colour, True), Seg(row, WHITE)],
                              back=back) for n, row in enumerate(wrap(text, columns - 4))]
         if self.command:
@@ -633,35 +559,70 @@ class View:
 
     # ---- the whole of it
     def rows(self, board: dict | None, columns: int, lines: int) -> list[str]:
+        return self.drawn(board, lambda: self.small(columns, lines) if columns < SMALL
+                          else self.full(board, columns, lines))
+
+    def drawn(self, board: dict | None, draw) -> list[str]:
+        """What draw returns, with what is on the screen by it kept, and for a moment what was before."""
         is_news, self.board = board is not self.board, board
         self.stops, self.boxes = [], []
         last = Frame(self.clock(), self.hits, self.revs, self.latest)
         self.hits, self.revs = [], {i["id"]: i["rev"] for i in self.all_items(board)}
         if is_news:  # one that is open again has nothing left to take back
             self.did = [n for n in self.did if not (item := self.item(n)) or item["state"] != "open"]
+            starts = {i["id"]: self.starts_open(("open", i["id"])) for i in self.all_items(board) if i["kind"] == "guide"}
+            # one that he unfolded on a lane, and that is the lead's own now, stays unfolded
+            self.opened -= {("open", n) for n, is_open in starts.items() if is_open and not self.starts.get(n, True)}
+            self.starts = starts
         done = [n for n in self.did if self.item(n)] or [i["id"] for i in being_checked(self.all_items(board))]
         self.latest = done[-1] if done else None
         if board:
             self.forget(board, is_news)
-        rows = self.small(columns, lines) if columns < SMALL else self.full(board, columns, lines)
+        rows = draw()
+        if self.hover and self.pointer and self.hit(self.hits, *self.pointer) != self.hover:
+            self.hover = None  # the row went from under it, and only what is under it may be lit
+            self.stops, self.boxes, self.hits = [], [], []
+            rows = draw()
+        aim, self.aimed = self.aimed, self.aim()
+        if is_news and aim != self.aimed and self.led is None:
+            self.turned = self.clock()
+        self.look_at_steps()
         self.frames = [f for f in self.frames if last.until - f.until < STILL]
         if (self.hits, self.revs, self.latest) != last[1:]:
             self.frames.append(last)
         return rows
+
+    def aim(self) -> int | None:
+        """What his letters are for: the item of the selected row, or of a guide the step it shows."""
+        item = self.shown_step(self.selected_row())
+        return item["id"] if item else None
+
+    def look_at_steps(self) -> None:
+        """Notes when a guide goes to a different step by itself, as when a session took the one that showed."""
+        guides = [i for i in self.all_items(self.board) if i["kind"] == "guide" and i["steps"]]
+        shown = {guide["id"]: self.step_of(guide)["id"] for guide in guides}
+        for guide, step in shown.items():
+            if self.at_steps.get(guide, step) != step and guide != self.led:
+                self.moved[guide] = self.clock()
+        self.at_steps, self.led = shown, None
 
     def small(self, columns: int, lines: int) -> list[str]:
         board = self.board or {"items": [], "lanes": []}
         count = sum(len(needs_him(items)) for items in
                     (board["items"], *(lane["items"] for lane in board["lanes"]))) + len(self.dialogs)
         text = str(count) if count < 100 else "99+"
-        self.selected = None  # nothing to see of it here, so no key may reach it
-        self.cut_off()
+        self.hide()
         out = []
         for n in range(lines):
             seg = Seg(f" {self.icons.left}", DIM, True) if n == 0 else \
                 Seg(text.center(columns), PAGE, True, back=YELLOW) if n == 1 and count else Seg("")
             self.add(out, self.painter().put([seg], columns, target=("small",)))
         return out
+
+    def hide(self) -> None:
+        """There is nothing to see of the items at this size, so no key may reach one."""
+        self.selected = None
+        self.cut_off()
 
     def painter(self) -> Painter:
         return Painter(self.hover, self.selected)
@@ -680,7 +641,7 @@ class View:
         out, inner = [], columns - 6
         name = clean(board["lane"]) if board else ""
         self.add(out, self.edged(len(out), lines).put(spread(
-            [Seg(f" Tray · {name}" if name else " Tray", WHITE, True)],
+            [Seg("  "), *self.expand_chip(), Seg(f" Tray · {name}" if name else " Tray", WHITE, True)],
             [Seg(f" {self.icons.wider} ", DIM, True, ("width",))],
             columns), columns))
         for band in self.bands(board, columns):
@@ -701,8 +662,7 @@ class View:
         self.scroll()
         if not self.stop_of(("typing", self.field)):
             self.cut_off()
-        if self.selected and not self.is_shown(self.selected):
-            self.selected = None
+        self.deselect_hidden()
         for box, size in zip(boxes, sizes):
             self.box(out, box, size, columns, lines)
         while len(out) < lines - 1:
@@ -725,15 +685,17 @@ class View:
                 out[n] += 1
         return out
 
-    def find_stops(self, box: Box) -> None:
-        """Rows in a row with the same target are one stop, and rows with none belong to it too."""
+    def find_stops(self, box: Box, start: int = 0, name: str = "") -> None:
+        """Rows in a row with the same target are one stop, and rows with none belong to it too. start: how
+        many rows come before them in what scrolls. name: the box's own, where a few scroll as one."""
         stops: list[list] = []
         for n, line in enumerate(box.body):
             if line.target and not (stops and stops[-1][0] == line.target):
                 stops.append([line.target, n, n])
             elif stops and line.segs:
                 stops[-1][2] = n
-        self.stops += [Stop(box.key, *stop) for stop in stops]
+        self.stops += [Stop(box.key, target, start + first, start + last, name or box.key)
+                       for target, first, last in stops]
 
     def scroll(self) -> None:
         for key, (size, there) in self.heights.items():
@@ -741,25 +703,37 @@ class View:
         stop = self.stop_of(self.reveal)
         self.reveal = None
         if stop:
-            size, _ = self.heights[stop.box]
-            offset = self.offsets[stop.box]
+            size, _ = self.heights[stop.scrolled]
+            offset = self.offsets[stop.scrolled]
             last = min(stop.last, stop.first + size - 1)
-            self.offsets[stop.box] = min(stop.first, max(offset, last - size + 1))
+            self.offsets[stop.scrolled] = min(stop.first, max(offset, last - size + 1))
+
+    def deselect_hidden(self) -> None:
+        if self.selected and not self.is_shown(self.selected):
+            self.selected, self.turned = None, self.clock()
 
     def is_shown(self, target: tuple) -> bool:
         """Whether any row of it is on the screen."""
         if not (stop := self.stop_of(target)):
             return False
-        offset = self.offsets[stop.box]
-        return stop.first < offset + self.heights[stop.box][0] and stop.last >= offset
+        offset = self.offsets[stop.scrolled]
+        return stop.first < offset + self.heights[stop.scrolled][0] and stop.last >= offset
 
     def stop_of(self, target: tuple | None) -> Stop | None:
         return next((s for s in self.stops if s.target == target), None) if target else None
 
     def box(self, out: list[str], box: Box, size: int, columns: int, lines: int) -> None:
-        colour, there, offset = box.colour, len(box.body), self.offsets[box.key]
-        hidden = there - size
         self.add(out, self.edged(len(out), lines).put([], columns))
+        for paint in self.box_rows(box, size, self.offsets[box.key], columns - 2):
+            row = self.edged(len(out), lines).put([], 1)
+            paint(row)
+            self.add(out, row.put([], 1), box.key)
+
+    def box_rows(self, box: Box, size: int, offset: int, columns: int) -> list:
+        """The rows of a box with `size` of its lines, each as a function that paints it."""
+        colour, there = box.colour, len(box.body)
+        hidden = there - size
+        out = []
         if colour:
             more = f"↓{hidden - offset} more " if offset < hidden else f"↑{offset} more "
             right = [Seg(f"{more}", DIM)] * bool(hidden) + [Seg(f"{box.right} ", colour)] * bool(box.right)
@@ -767,35 +741,45 @@ class View:
             if box.count:
                 left += [Seg(" "), Seg(f" {box.count} ", PAGE, True, back=colour)]
             left.append(Seg(" ", colour))
-            line = "─" * (columns - 4 - cells(left) - cells(right)) + (" " if right else "─")
-            self.add(out, self.edged(len(out), lines).put([], 1).put([*left, Seg(line, colour), *right,
-                                                         Seg("╮", colour)], columns - 2).put([], 1),
-                     box.key)
-        for n in range(size):
-            row = self.edged(len(out), lines).put([], 1)
-            row.put([Seg("│ ", colour)] if colour else [], 2)
-            row.line(box.body[offset + n], columns - 6)
+            line = "─" * (columns - 2 - cells(left) - cells(right)) + (" " if right else "─")
+            top = [*left, Seg(line, colour), *right, Seg("╮", colour)]
+            out.append(lambda row: row.put(top, columns))
+
+        def body(n: int):
             is_thumb = hidden and offset * size // there <= n < -(-(offset + size) * size // there)
-            edge = "┃" if is_thumb else "│"
-            row.put([Seg(" "), Seg(edge, colour)] if colour else [], 2).put([], 1)
-            self.add(out, row, box.key)
+
+            def paint(row: Painter) -> None:
+                row.put([Seg("│ ", colour)] if colour else [], 2)
+                row.line(box.body[offset + n], columns - 4)
+                row.put([Seg(" "), Seg("┃" if is_thumb else "│", colour)] if colour else [], 2)
+            return paint
+        out += map(body, range(size))
         if colour:
-            self.add(out, self.edged(len(out), lines).put([], 1).put(
-                [Seg("╰" + "─" * (columns - 4) + "╯", colour)], columns - 2).put([], 1), box.key)
+            out.append(lambda row: row.put([Seg("╰" + "─" * (columns - 2) + "╯", colour)], columns))
+        return out
 
     def hints(self, columns: int) -> str:
         """The keys that do something where he is."""
         kind, *rest = self.selected or ("",)  # no key acts on what is only under the pointer
+        item = self.shown_step(self.item(number_of(self.selected)))
         if self.cut is not None:
             parts = ["your words are kept", "Esc stop writing"]
         elif self.field is not None:
             parts = ["Enter send", "Esc keep for later"]
         elif self.is_talking:
             parts = ["This isn't Claude's pane", "Esc goes there"]
-        elif kind in ("open", "tick", "copy", "type", "remove") and (item := self.item(rest[0])):
+        elif item and item.get("parent") and self.in_sight(item):
+            steps = self.item(item["parent"])["steps"]
+            parts = [*(["space tick"] if kind == "part" else ["Enter open or close"] if kind == "fold" else []),
+                     *trayguide.keys(item, steps)]
+            while len(parts) > 1 and width(" · ".join(parts)) > columns:
+                parts.pop()
+        elif kind == "open" and (row := self.item(rest[0])) and row["kind"] == "guide":
+            parts = ["Enter open or close", "x remove"]
+        elif kind in ("open", "tick", "copy", "type", "remove") and item:
             parts = ["Enter open", *(["space tick"] if item["kind"] != "note" else []),
                      *(["c copy"] if self.copy_chip(item) else []), "a write", "x remove"]
-        elif kind in ("checked", "closed", "lane"):
+        elif kind in ("checked", "closed", "lane", "fold"):
             parts = ["Enter open or close", "Tab next box"]
         elif kind in ("at", "undo"):
             parts = ["u undo", "Tab next box"]
@@ -808,16 +792,21 @@ class View:
     def on(self, event) -> list[tuple]:
         match event:
             case Mouse("move", x, y):
-                self.hover, self.selected = self.hit(self.hits, x, y), None
+                self.turned = self.clock() if self.selected else self.turned  # what he had selected is no longer
+                self.hover, self.selected, self.is_from_h = self.hit(self.hits, x, y), None, False
+                self.pointer = x, y
             case Mouse("press", x, y):
                 return self.press(self.hit(self.hits, x, y), x, y)
-            case Mouse(("wheel up" | "wheel down") as way, _, y):
-                self.wheel(y, WHEEL if way == "wheel down" else -WHEEL)
+            case Mouse(("wheel up" | "wheel down") as way, x, y):
+                if key := self.box_at(x, y):  # scroll() keeps it in range
+                    self.offsets[key] = self.offsets.get(key, 0) + (WHEEL if way == "wheel down" else -WHEEL)
             case Key("blur"):
                 self.hover = self.cut = None
                 self.is_talking = False
             case Key("focus"):
                 self.cut = None  # the item was closed while he was elsewhere, so nothing goes on here
+            case Key("ctrl-f"):
+                return self.act(("window", None))
             case Key(name) if self.typing_on() is not None:
                 return self.field_key(name)
             case Text(text) if self.typing_on() is not None:
@@ -825,7 +814,8 @@ class View:
             case Key(name):
                 return self.key(name)
             case Text(text, is_paste):
-                is_word = is_paste or bool(set(text) - LETTERS)
+                # Letters that come in one go are a word, but for a key held down, which counts for nothing.
+                is_word = is_paste or bool(set(text) - LETTERS) or len(set(text)) > 1 and text[0] != "a"
                 acts = self.letter(text) if not is_word or not is_paste and text[0] == "a" else []
                 if is_word and self.field is None:
                     self.talk()
@@ -840,7 +830,7 @@ class View:
     def press(self, target: tuple | None, x: int, y: int) -> list[tuple]:
         """A click. What moved under his pointer a moment ago isn't what he aimed at, and neither
         is what the first click of a double click brought there."""
-        self.cut, self.is_talking = None, False
+        self.cut, self.is_talking, self.is_from_h = None, False, False
         for frame in self.recent():
             if self.hit(frame.hits, x, y) != target:
                 return []
@@ -852,9 +842,9 @@ class View:
         if not target or target[0] in PLACES:
             return []
         acts = self.act(target)
-        self.is_clicked = target[0] == "type"
+        self.is_clicked = target[0] in ("type", "say")
         # Whatever he types next is for Claude, unless he is about to go on here.
-        is_here = target[0] in ("open", "type", "checked", "closed", "lane")
+        is_here = target[0] in ("open", "type", "checked", "closed", "lane", "step", "say", "fold", "window")
         return acts if is_here else [*acts, ("leave",)]
 
     def recent(self) -> list[Frame]:
@@ -862,12 +852,11 @@ class View:
 
     def has_new_words(self, target: tuple | None) -> bool:
         """Whether its item came or changed too short a while ago for him to have read it."""
-        number = target[-1] if target else None
+        number = number_of(target)
         return any(f.revs.get(number) != self.revs.get(number) for f in self.recent())
 
-    def wheel(self, y: int, rows: int) -> None:
-        if 0 <= y < len(self.boxes) and (key := self.boxes[y]):
-            self.offsets[key] = self.offsets.get(key, 0) + rows  # scroll() keeps it in range
+    def box_at(self, x: int, y: int) -> str | None:
+        return self.boxes[y] if 0 <= y < len(self.boxes) else None
 
     def act(self, target: tuple) -> list[tuple]:
         command, self.is_copied = self.command, None
@@ -879,13 +868,15 @@ class View:
             case "command":
                 self.say("Paste it into a terminal tab on your computer.", command)
                 return [("text", command, target)]
-            case "open" | "checked" | "closed" | "lane":
+            case "open" | "checked" | "closed" | "lane" | "fold":
                 self.opened ^= {target}
                 item = self.item(rest[0]) if kind == "open" else None
-                if item and item["new"] and target in self.opened:
-                    return [("opened", item["id"], item["rev"])]
-                return []
-        if not (item := self.item(rest[0])):
+                # a guide starts open, so he has seen it also when he closes it
+                return self.seen(item) if item and (item["kind"] == "guide" or self.is_open(target)) else []
+            case "window":  # he goes on there: the store has his words, and a row that stays selected here
+                self.field = self.selected = None  # would be what he types to Claude acts on afterwards
+                return [*self.seen(self.item(rest[0])), (kind, rest[0])]
+        if not (item := self.item(number_of(target))):
             return []
         number, rev = item["id"], item["rev"]
         match kind:
@@ -898,30 +889,62 @@ class View:
             case "undo":
                 return [("item", "untick", number, rev)]
             case "copy":
-                return [("copy", number)]
+                return [target]
+            case "step":
+                return self.go_to(item)
+            case "part":  # nothing moves when he ticks one, so a double click has to be told by itself
+                was, self.parted = self.parted, (target, self.clock())
+                if was[0] == target and self.clock() - was[1] < STILL:
+                    return []
+                return [("part", number, rev, rest[1], rest[1] not in item["parts"])]
+            case "fine":
+                return [("item", "fine", number, rev)]
+            case "say":
+                return self.act(("type", number, rest[0]))
             case "copy draft":
-                return [("text", self.draft(item), target)]
+                return [("text", self.draft(item, *rest[1:]), target)]
             case "clear":
-                return self.keep(number, "")
+                return self.keep(number, "", *rest[1:] or ("",))
             case "type":
-                self.opened.add(("open", number))
-                self.field, self.at, self.rev = number, len(self.draft(item)), rev
-                self.drafts[number] = self.draft(item)  # also if the item goes before he types
+                self.doing = rest[1] if rest[1:] else ""
+                if item.get("parent"):
+                    self.steps[item["parent"]] = number  # so that no other takes its place while he writes
+                elif not self.is_open(("open", number)):
+                    self.opened ^= {("open", number)}
+                draft = self.draft(item, self.doing)
+                self.field, self.at, self.rev = number, len(draft), rev
+                self.drafts[slot(number, self.doing)] = draft  # also if the item goes before he types
                 self.is_clicked = False
                 self.selected, self.reveal = None, ("typing", number)
-                if item["new"]:
-                    return [("opened", number, rev)]
+                return self.seen(item)
         return []
 
-    def unsaved(self) -> dict[int, str]:
-        """What he typed that the store couldn't take, as when it was locked. Not all that differs from
-        the store: he may have gone on with the same text in a different Tray."""
-        return {n: self.drafts[n] for n in sorted(self.missed) if n in self.drafts}
+    def resume(self, number: int, act: str, at: int, rev: int) -> None:
+        """Goes on where he was typing in a window that had to open again. at: where in the text. rev: the item's
+        as he began."""
+        item = self.item(number)
+        if item and item["state"] != "closed":
+            self.act(("say", act, number) if act else ("type", number))
+            self.at, self.rev = min(at, self.at), rev
+        else:
+            self.talk()
 
-    def keep(self, item: int, text: str) -> list[tuple]:
+    def unsaved(self) -> list[tuple[int, str, str]]:
+        """What he typed that the store couldn't take, as when it was locked: item, text, what for. Not all that
+        differs from the store: he may have gone on with the same text in a different Tray."""
+        return [(at[0], text, at[1]) if type(at) is tuple else (at, text, "") for at, text in self.missed.items()]
+
+    @staticmethod
+    def row_of(item: dict) -> tuple:
+        return "at" if item.get("parent") else "open", item["id"]
+
+    def keep(self, item: int, text: str, act: str | None = None) -> list[tuple]:
+        """act: what the words are for, when it isn't what he is typing."""
+        act = self.doing if act is None else act
         self.reveal = ("typing", item)
-        self.drafts[item] = text
-        return [("draft", item, text)]
+        self.drafts[slot(item, act)] = text
+        self.missed.pop(slot(item, act), None)  # the program saves the new text at once, or it is missed again
+        return [("draft", item, text, *((act,) if act else ()))]
 
     # ---- the field
     def typing_on(self) -> int | None:
@@ -934,27 +957,32 @@ class View:
             self.cut, self.field = self.field, None
 
     def forget(self, board: dict, is_news: bool) -> None:
-        """The store's word counts again for what he typed, unless it couldn't take that or hasn't been
-        read since. The item he is typing on may have gone meanwhile."""
-        there = {i["id"]: i["draft"] for i in self.all_items(board)}
-        kept, number = {}, self.typing_on()
+        """The store's word counts again for what he typed, unless it hasn't been read since. What it couldn't
+        take is no part of this. The item he is typing on may have gone meanwhile."""
+        there = {slot(i["id"], act): text for i in self.all_items(board) for act, text in (
+            ("", i["draft"]), *((act, i.get("asides", {}).get(act, "")) for act in trayguide.SAYS))}
+        kept, number = {}, None if self.typing_on() is None else slot(self.typing_on(), self.doing)
         for n, text in self.drafts.items():
             if n not in there:
                 if n == number:
                     kept[n] = text
-            elif n in self.missed or not is_news:
+            elif not is_news or n in self.missed:
                 kept[n] = text
             elif n == number:
                 kept[n] = there[n]
                 if there[n] != text:  # he went on with it in a different Tray
                     self.at = len(there[n])
-        self.drafts, self.missed = kept, self.missed & kept.keys()
+        self.drafts = kept
         if self.field is None:
             return
         item = self.item(self.field)
-        if item is None or item["state"] != "open":
-            self.said(self.field, "it is gone" if item is None else "it was closed while you wrote."
-                      + (" Your words are kept with it, not sent." if self.draft(item) else ""))
+        is_about = item and item.get("parent") and self.doing and item["state"] != "closed"
+        is_unasked = item and item.get("parent") and not self.doing and "ask" not in item["body"]
+        if item is None or is_unasked or item["state"] != "open" and not is_about:  # he can ask about a finished step too
+            why = "it is gone" if item is None else "it asks for no value any more." if item["state"] == "open" \
+                else f"it was {item['state']} while you wrote."
+            kept = item and self.draft(item, self.doing)
+            self.said(self.field, why + (" Your words are kept with it, not sent." if kept else ""))
             self.cut_off()
 
     def field_key(self, name: str) -> list[tuple]:
@@ -964,8 +992,8 @@ class View:
             case "enter" if self.cut is None:
                 return self.send(self.item(number), text.strip())
             case "esc" | "ctrl-c" | "enter":
-                self.selected = None if self.is_clicked or self.cut is not None \
-                    else ("open", number)
+                item = self.item(number)
+                self.selected = None if self.is_clicked or self.cut is not None or not item else self.row_of(item)
                 self.field = self.cut = None
             case "backspace" if self.at:
                 self.at -= 1
@@ -984,6 +1012,10 @@ class View:
 
     def typed(self, new: str) -> list[tuple]:
         number = self.typing_on()
+        item = self.item(number)
+        if item and not self.doing and (item.get("parent") or item["kind"] == "waiting") and traysteps.SECRET.search(new):
+            self.said(number, f"Not taken: {traysteps.NO_SECRETS}")  # here, so that what he had typed before it stays
+            return []
         text = self.words(number)
         text = text[:self.at] + new + text[self.at:]
         self.at += len(new)
@@ -1000,14 +1032,17 @@ class View:
         self.field, self.message = None, ""
         # Begun with a click, it ends as one does. No row is selected then, so that no letter of what
         # he writes to Claude acts on it.
-        self.selected = None if self.is_clicked else ("open", item["id"])
+        self.selected = None if self.is_clicked else self.row_of(item)
         leave = [("leave",)] if self.is_clicked else []
-        if not text:
+        if item.get("parent"):
+            act = self.doing or "value"
+        else:
+            act = "answer" if item["kind"] == "waiting" else "note"
+        if not text and act not in ("problem", "failed"):  # which say enough without a word
             return [*self.keep(item["id"], ""), *leave]
-        is_answer = item["kind"] == "waiting"
-        if is_answer:
+        if act == "answer":
             self.opened.discard(("open", item["id"]))
-        return [("item", "answer" if is_answer else "note", item["id"], item["rev"], text), *leave]
+        return [("item", act, item["id"], item["rev"], text), *leave]
 
     # ---- keys
     def key(self, name: str) -> list[tuple]:
@@ -1017,16 +1052,20 @@ class View:
             case "up" | "down":
                 self.letter_was, self.is_from_h = "", False  # he has chosen what the next letter is for
                 self.move(1 if name == "down" else -1)
+                self.go_there()
             case "tab" | "back tab":
                 self.letter_was, self.is_from_h = "", False
                 self.next_box(1 if name == "tab" else -1)
+                self.go_there()
             case "enter" if self.selected:
                 self.entered = self.clock()
                 item = self.item(self.selected[1]) if self.selected[0] == "type" else None
-                return self.begin(item, "") if item else self.act(self.selected)
+                if not item and self.has_new_words(self.selected):  # a field says so itself (begin)
+                    return []
+                return self.begin(item, "", *self.selected[2:]) if item else [] if self.selected[0] in PLACES else self.act(self.selected)
             case ("left" | "right") if self.selected and self.selected[0] in (
-                    "open", "checked", "closed", "lane"):
-                if (self.selected in self.opened) == (name == "left"):
+                    "open", "checked", "closed", "lane", "fold"):
+                if self.is_open(self.selected) == (name == "left"):
                     return self.act(self.selected)
             case "esc":
                 if not self.selected:
@@ -1047,8 +1086,10 @@ class View:
         of it: they are words. The same one again after one that counted is a key held down or pressed
         twice, which counts too where it changes no item. `m` and `w` go together, to find a size.
         After one that is no key here, or a paste, no letter is one, whatever the pace."""
-        kind, *rest = self.selected or ("",)
-        item = self.item(rest[0]) if kind in ("open", "type") else None
+        kind = self.selected[0] if self.selected else ""
+        row = self.selected_row()
+        item = self.shown_step(row)
+        step = item if item and item.get("parent") else None
         was, self.letter_was = self.letter_was, text
         is_again = text == was and text in "hc" or {text, was} <= {"m", "w"} \
             or text[0] == "a" and was in (" ", "x")  # on to the next item
@@ -1057,13 +1098,21 @@ class View:
         self.acted = self.clock()
         if self.is_talking:
             pass
-        elif text[0] == "a" and kind:
+        elif step and self.clock() - self.moved.get(step["parent"], float("-inf")) < STILL \
+                or self.clock() - self.turned < STILL and text not in ("h", "m", "w"):
+            if text[0] == "a":  # he meant what was there, and so do the words he goes on with
+                self.talk()
+        elif step and not self.in_sight(step) and text != "x":  # its guide's row is selected, which ends at the edge
+            self.reveal = "at", step["id"]
+            if text[0] == "a":
+                self.talk()
+        elif text[0] == "a" and (kind or item):
             if item and not is_word:
-                return self.begin(item, text[1:])
+                return self.begin(item, text[1:], "question" if step else "")
             self.talk()  # so that the words he goes on with are no keys here, and Enter sends none
             if not item:
                 self.say("There is nothing to write on in that row. Select an open item first.")
-        elif is_word:
+        elif is_word or len(text) > 1:
             pass
         elif text in ("m", "w"):
             return self.act(("small" if text == "m" else "width",))
@@ -1071,22 +1120,98 @@ class View:
             self.reveal = self.selected = ("closed",)
             self.is_from_h = True
             return self.act(("closed",))
-        elif self.has_new_words(self.selected):
+        elif self.has_new_words(self.selected) or self.has_new_words(("at", item["id"]) if item else None):
             pass
-        elif text == "u" and kind and not self.is_from_h:
-            return self.undo_last(rest[0] if kind == "at" else None)
+        elif text == "u" and (kind or item or self.is_free_to_undo()) and not (self.is_from_h and kind == "closed"):
+            number = self.undone_by_u(kind, step)
+            if (step or kind == "step") and not number:
+                self.say("There is nothing to take back in this guide.")
+                return []
+            return self.undo_last(number)
+        elif text == "x" and row and not row.get("parent"):
+            return self.ask("remove", row["id"])
+        elif step:
+            return self.step_letter(text, step)
         elif text == "c" and item and self.copy_chip(item):
             return self.act(("copy", item["id"]))
-        elif item and (text == "x" or text == " " and item["kind"] != "note"):
-            return self.ask("remove" if text == "x" else "tick", item["id"])
+        elif text == " " and item and item["kind"] != "note":
+            return self.ask("tick", item["id"])
         return []
 
-    def begin(self, item: dict, words: str) -> list[tuple]:
+    def in_sight(self, step: dict) -> bool:
+        """Whether he sees the step that a letter would be for: any row of it, such as its buttons, but not its row in
+        the list of steps."""
+        if self.selected and self.selected[0] != "open":
+            return True
+        return any(stop.target[0] != "step" and number_of(stop.target) == step["id"] and self.is_shown(stop.target)
+                   for stop in self.stops)
+
+    def selected_row(self) -> dict | None:
+        """The item his letters are about. A finished or closed one has a place and no more, but for a
+        step, which has one in its guide."""
+        kind = self.selected[0] if self.selected else ""
+        item = self.item(number_of(self.selected)) if kind in ROWS else None
+        return None if kind == "at" and item and not item.get("parent") else item
+
+    def step_letter(self, text: str, step: dict) -> list[tuple]:
+        """Space is for the part he is on, or else as d, for the step. A step that asks for a value is done
+        with that, so there both open its field. Any letter that isn't one of these does nothing."""
+        if text not in STEP_LETTERS:
+            return []
+        kind = self.selected[0] if self.selected else ""
+        if kind == "copy" and text == "c" or kind in ("part", "fold") and text == " ":
+            return self.act(self.selected)
+        if text == "c":
+            blocks = traysteps.blocks(step["body"])
+            return self.act(("copy", step["id"], 0 if blocks else None)) if blocks or "file" in step["body"] else []
+        if text == "l" and step["wrong"]:
+            return self.act(("fine", step["id"]))
+        if traysteps.is_done(step):
+            return []
+        if text != "l" and (why := traysteps.why_paused(step, self.item(step["parent"])["steps"])):
+            self.said(step["id"], f"Not saved: {why}")  # and no word to the store, where the pause may have ended
+            return []
+        if text in "pl":
+            return self.begin(step, "", "failed" if text == "p" else "problem")
+        if "ask" in step["body"]:
+            return self.begin(step, "")
+        return self.ask("tick", step["id"])
+
+    def go_there(self) -> None:
+        item = self.item(number_of(self.selected))
+        self.went = (item.get("parent") or item["id"]) if item else None
+
+    def is_chosen(self) -> bool:
+        """Whether what `u` would be for here is what he went to last, and he has done nothing since."""
+        item = self.item(number_of(self.selected)) if self.selected else self.item(self.aim())
+        return bool(item) and self.went == (item.get("parent") or item["id"])
+
+    def is_free_to_undo(self) -> bool:
+        """Whether `u` works with nothing selected. Not in the pane, where he may be typing to Claude."""
+        return False
+
+    def last_did(self) -> int | None:
+        """What he ticked, answered or removed here last and hasn't taken back."""
+        return next((n for n in reversed(self.did) if self.item(n)), None)
+
+    def undone_by_u(self, kind: str, step: dict | None) -> int | None:
+        """What `u` takes back, or None: then it is what he did last in any Tray. It is what he did last here, or after
+        a slip on one item it would cost him the tick on a different one, unless he has gone somewhere since."""
+        if not self.is_chosen() and (last := self.last_did()):
+            return last
+        if not step and kind == "step":  # the row of one that isn't open
+            step = self.item(self.selected[1])
+        if step:
+            done = step if traysteps.is_done(step) else trayguide.last_done(self.item(step["parent"])["steps"])
+            return done and done["id"]
+        return self.selected[1] if kind == "at" else None
+
+    def begin(self, item: dict, words: str, act: str = "") -> list[tuple]:
         """A key opens the field, with his first words if they came along. If the item changed too
-        short a while ago for him to have read it, Enter says so first."""
+        short a while ago for him to have read it, Enter says so first. act: what the words are for."""
         number = item["id"]
         seen = next((f.revs[number] for f in self.recent() if number in f.revs), item["rev"])
-        acts = self.act(("type", number))
+        acts = self.act(("say", act, number) if act else ("type", number))
         self.rev = seen
         return [*acts, *self.typed(words)] if words else acts
 
@@ -1109,7 +1234,7 @@ class View:
 
     def neighbour(self, number: int) -> tuple | None:
         """The stop after an item that is about to fold away, or else the one before."""
-        rest = [s.target for s in self.stops if s.target[-1] != number or s.target[0] == "lane"]
+        rest = [s.target for s in self.stops if number_of(s.target) != number]
         here = next((n for n, s in enumerate(self.stops) if s.target == ("open", number)), 0)
         return rest[min(here, len(rest) - 1)] if rest else None
 
@@ -1125,10 +1250,10 @@ class View:
             if self.stops:
                 self.selected = self.reveal = self.stops[0 if way > 0 else -1].target
             return
-        size, _ = self.heights[stop.box]
-        offset = self.offsets[stop.box]
+        size, _ = self.heights[stop.scrolled]
+        offset = self.offsets[stop.scrolled]
         if stop.last >= offset + size if way > 0 else stop.first < offset:
-            self.offsets[stop.box] = offset + way * max(1, size - 1)
+            self.offsets[stop.scrolled] = offset + way * max(1, size - 1)
             return
         n = self.stops.index(stop) + way
         if 0 <= n < len(self.stops):

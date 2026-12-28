@@ -3206,8 +3206,9 @@ def tray_items(repo: Repo) -> dict[str, list[dict]] | None:
 
 
 def asks_him(item: dict) -> bool:
-    """Whether the item waits on Hayden: open, and no note unless the lane stops for it."""
-    return item["state"] == "open" and (item["kind"] != "note" or item["waits"])
+    """Whether the item waits on Hayden: open, no note unless the lane stops for it, and not a guide
+    whose open steps all wait on the lane, or a step that its guide speaks for."""
+    return item["state"] == "open" and item["for_him"] and (item["kind"] != "note" or item["waits"])
 
 
 def cmd_asks(args) -> None:
@@ -3217,13 +3218,14 @@ def cmd_asks(args) -> None:
     tray = tray_items(repo) or {}
 
     def say_tray(owner: str) -> set[int]:
-        """Print the owner's, once. The ids of those and of what he has dealt with already: a chat
-        line that names nothing else says nothing more."""
+        """Print the owner's, once. The ids of those, of what he has dealt with already and of steps
+        whose guide is among them: a chat line that names nothing else says nothing more."""
         nonlocal found
         said = set()
         for item in tray.pop(owner, []):
             if not asks_him(item):
-                said |= set() if item["state"] == "open" else {item["id"]}
+                is_note = item["state"] == "open" and item["kind"] == "note"
+                said |= set() if is_note else {item["id"]}
                 continue
             said.add(item["id"])
             found = True

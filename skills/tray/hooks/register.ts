@@ -21,11 +21,18 @@ import { heWrote, isHidden } from './pane.ts'
 import { debug, SwitchedOff, whereAmI } from './store.ts'
 import * as words from './words.ts'
 
-/** The tool's answer to Claude, ids as he sees them (T7). */
+/** The tool's answer to Claude, ids as he sees them (T7). `needs` is in a step's details. */
 function spoken(answer: any): string {
-  const named = (x: any) => typeof x.id === 'number' ? { ...x, id: `T${x.id}` } : x
-  return words.quoted(answer.items
-    ? { ...answer, items: answer.items.map(named) } : named(answer))
+  const id = (x: any) => typeof x === 'number' ? `T${x}` : x
+  const named = (x: any): any => {
+    if (typeof x !== 'object' || !x) return id(x)
+    const out = { ...x }
+    for (const key of ['id', 'guide', 'parent']) if (key in out) out[key] = id(out[key])
+    for (const key of ['items', 'steps']) if (Array.isArray(out[key])) out[key] = out[key].map(named)
+    if (Array.isArray(out.body?.needs)) out.body = { ...out.body, needs: out.body.needs.map(id) }
+    return out
+  }
+  return words.quoted(named(answer))
 }
 
 async function useTool($: EngineInterface, e: Record<string, unknown>) {
@@ -37,6 +44,10 @@ async function useTool($: EngineInterface, e: Record<string, unknown>) {
     return { result: `Not done: action must be one of ${words.ACTIONS.join(', ')}` }
   if (input.action === 'add' && !words.KINDS.includes(input.kind as string))
     return { result: `Not done: kind must be one of ${words.KINDS.join(', ')}` }
+  const beside = words.DETAILS.find(name => name in e)
+  if (beside) return { result: `Not done: ${beside} goes inside body` }
+  const unseen = words.NOT_SHOWN.find(name => name in e)
+  if (unseen) return { result: `Not done: the Tray shows no ${unseen}. Put them in body.text` }
   try {
     const answer = await call($, input)
     if (answer.error) return { result: `Not done: ${answer.error}` }

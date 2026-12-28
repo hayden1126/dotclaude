@@ -3,6 +3,7 @@
 
   tray-pane open AT          put it beside the Claude this runs under; exit 3: no tmux here
   tray-pane draw AT PANE     what runs in it, for the Claude in PANE
+  tray-pane window AT ...    what runs in the big window, which the pane opens (traypopup.py)
 
 The Tray's plugin runs `open` by its absolute path. AT is what `tray-store who` prints.
 """

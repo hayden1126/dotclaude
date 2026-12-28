@@ -346,6 +346,41 @@ class Tray(Idle):
         self.assertEqual(self.lane("asks"), f"{LANE}: - T1 The console's address (on the Tray, "
                                             "note, the lane stops for it)\n")
 
+    def guide(self, *titles, **more):
+        """A guide and its steps, by id."""
+        got = self.op(action="add", kind="guide", title="Set it up", steps=[{"title": t} for t in titles], **more)
+        return got["id"], got["steps"]
+
+    def test_a_guide_is_one_line_and_its_steps_none_but_one_the_lane_stops_for(self):
+        self.on()
+        guide, (a, b, c) = self.guide("A", "B", "C")
+        self.him("tick", a)
+        self.him("question", b)
+        line = f"{LANE}: - T{guide} Set it up (on the Tray, guide)\n"
+        self.assertEqual(self.lane("asks"), line)
+        self.op(action="edit", id=c, rev=1, waits=True)
+        self.assertEqual(self.lane("asks"),
+                         f"{line}{LANE}: - T{c} C (on the Tray, step, the lane stops for it)\n")
+
+    def test_a_guide_that_waits_on_the_lane_is_not_asked_of_him(self):
+        self.on()
+        guide, (a,) = self.guide("A", waits=True)
+        self.him("problem", a)
+        self.registered({"session_id": "s-1", "startedAt": "x"})
+        self.verdict("s-1", "waiting-list", [f"T{guide}", f"T{a}"])
+        self.assertEqual(self.lane("asks"), "no open asks\n")
+
+    def test_a_step_the_lane_stops_for_is_no_stall(self):
+        self.on()
+        self.section("Next", "- Step 2: build the axis labels, tests first.")
+        self.session(os.getpid(), "s-1")
+        self.verdict("s-1")
+        self.env["FAKE_GH_OUT"] = "[]"
+        guide, (a, b) = self.guide("A", "B")
+        self.assertIn("stalled", self.flags()[0])
+        self.op(action="edit", id=b, rev=1, waits=True)
+        self.assertNotIn("stalled", self.flags()[0])
+
     def test_off_or_without_a_store_nothing_changes(self):
         self.registered({"session_id": "s-1", "startedAt": "x"})
         self.verdict("s-1", "waiting-list", ["T1"])
