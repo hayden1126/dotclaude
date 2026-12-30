@@ -295,5 +295,29 @@ class Kit(Workdir):
                 kit.paste_block(f"a = 1\n{bad}\nb = 2\n", "note")
 
 
+class ReadsToTheEnd(Workdir):
+    def test_what_a_script_says_just_before_it_ends_is_kept(self):
+        # It ends after the kit saw nothing to read, and before the kit asks whether it has ended.
+        main, side = os.openpty()
+        self.addCleanup(os.close, main)
+
+        class Script:
+            left = [b"Left for you: the old key\n"]
+
+            def poll(self):
+                if self.left:
+                    os.write(side, self.left.pop())
+                    os.close(side)
+                return 0
+
+            def wait(self, seconds):
+                return 0
+
+        bench = kit.Bench.__new__(kit.Bench)
+        bench.root = self.dir
+        output, timed_out = bench.talk(Script(), main, "", True, False)
+        self.assertEqual((output, timed_out), ("Left for you: the old key\n", False))
+
+
 if __name__ == "__main__":
     unittest.main()

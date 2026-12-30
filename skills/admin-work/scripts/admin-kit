@@ -63,9 +63,10 @@ COPY_LIMIT = 12_000  # what one copy out of a remote terminal carries (docs/tray
 BYPASSES = re.compile(r"subprocess|os\.(system|popen|exec|spawn)|write_(text|bytes)|"
                       r"(?<!\w)(print|open)\(")
 END = "ADMIN_JOB_END"
+KEPT = ("home", "tmp", "state", "open", "fakes-home")  # where a tool or a fake keeps things
 
 WRAPPER = '''#!{python} -I
-import hashlib, json, os, subprocess, sys, time
+import hashlib, json, os, shutil, subprocess, sys, time
 bench, tool, real = {bench!r}, {tool!r}, {real!r}
 config = json.load(open(bench + "/config.json"))
 given = None if sys.stdin.isatty() else sys.stdin.read()
@@ -80,11 +81,17 @@ with open(bench + "/calls.jsonl", "a+") as log:
                          answer=bool(os.environ.get("ADMIN_JOB_ANSWER")),
                          given=hashlib.sha256(repr((given, env)).encode()).hexdigest())) + "\\n"
     log.write(me)
-with open(bench + "/given.jsonl", "a") as log:  # to ask the same thing again on a fresh set of fakes
+with open(bench + "/given.jsonl", "a") as log:  # to ask the same thing again, as of before
     log.write(json.dumps([given, dict(env)]) + "\\n")
+if (os.environ.get("ADMIN_JOB_PHASE") in ("change", "retire")
+        and not os.path.exists(bench + "/before")):
+    for name in {kept!r}:  # signed in, and nothing changed yet
+        shutil.copytree(bench + "/" + name, bench + "/before/" + name, symlinks=True)
 kind = config["kind"] if n == config["call"] else None
 if config["kind"] == "wrong" and n > config["call"] >= 0 and me == earlier[config["call"]]:
-    kind = "wrong"  # a script that asks again until it is content gets the same answer
+    # A script that asks again until it is content gets the same answer. One that asks with other
+    # input gets the right one: a second proof may use the same command, and must not hide this one.
+    kind = "wrong"
 if kind == "refuse":
     given = given or ""
     if given or os.environ.get("ADMIN_JOB_KEY"):  # one the script has not seen, so can't mask
@@ -163,9 +170,10 @@ def check_shape(text):
 class Run:
     """One run of the script, and what it left behind."""
 
-    def __init__(self, output, code, calls, answers, leaks, leftovers, still_open, timed_out,
-                 changed, state):
+    def __init__(self, output, code, calls, answers, given, leaks, leftovers, still_open,
+                 timed_out, changed, state):
         self.output, self.code, self.calls, self.answers = output, code, calls, answers
+        self.given = given  # [stdin, environment] of each call
         self.leaks, self.leftovers, self.still_open = leaks, leftovers, still_open
         self.timed_out, self.changed, self.state = timed_out, changed, state
 
@@ -202,7 +210,7 @@ class Bench:
             subprocess.run([seed], env=self.fake_env, check=True, timeout=RUN_SECONDS)
         for fake in self.fakes.values():
             wrapper = self.dirs["bin"] / fake.name
-            wrapper.write_text(WRAPPER.format(python=sys.executable, bench=str(root),
+            wrapper.write_text(WRAPPER.format(python=sys.executable, bench=str(root), kept=KEPT,
                                               tool=fake.name, real=str(fake)))
             wrapper.chmod(0o755)
 
@@ -217,23 +225,17 @@ class Bench:
         return re.sub("\0+", "[made-up key]",
                       "".join("\0" if n in marked else c for n, c in enumerate(text)))
 
-    def given(self, n):
-        """What call n of the last run was given: [stdin, environment]."""
-        return json.loads((self.root / "given.jsonl").read_text().splitlines()[n])
-
-    def ask(self, call, given, there):
-        """What a fake answers with no script around: [output, error, exit code]. The call was made
-        on the bench `there`, whose folders have to be this one's: a sign-in may be kept in one."""
-        def here(text):
-            text = text.replace(str(there.root), str(self.root))
-            for folder in re.findall(re.escape(str(self.dirs["tmp"])) + r"/[^/\s:=]+", text):
-                Path(folder).mkdir(exist_ok=True)
-            return text
-
-        env = {name: here(value) for name, value in given[1].items()}
-        done = subprocess.run([self.fakes[call["tool"]], *map(here, call["argv"])],
-                              input=here(given[0] or ""), env={**env, **self.fake_env}, text=True,
-                              capture_output=True, timeout=RUN_SECONDS)
+    def ask_before(self, call, given):
+        """What the fake says to this call of the first run when nothing has been changed yet:
+        [output, error, exit code]. None when no change came. Puts the bench back to that moment."""
+        if not (self.root / "before").exists():
+            return None
+        for name in KEPT:
+            shutil.rmtree(self.dirs[name])
+            shutil.copytree(self.root / "before" / name, self.dirs[name], symlinks=True)
+        done = subprocess.run([self.fakes[call["tool"]], *call["argv"]], input=given[0] or "",
+                              env={**given[1], **self.fake_env}, text=True, capture_output=True,
+                              timeout=RUN_SECONDS)
         return [done.stdout, done.stderr, done.returncode]
 
     def state(self):
@@ -267,9 +269,9 @@ class Bench:
                 pass
             proc.wait()
             os.close(main)
-        calls, answers = ([json.loads(line) for line in log.read_text().splitlines()]
+        calls, answers, given = ([json.loads(line) for line in log.read_text().splitlines()]
                           if log.exists() else []
-                          for log in (self.root / "calls.jsonl", self.root / "answers.jsonl"))
+                          for log in (self.root / name for name in ("calls.jsonl", "answers.jsonl", "given.jsonl")))
         answers = dict(answers)
         leaks = [f"output line {n}" for n, line in enumerate(output.splitlines(), 1)
                  if self.leaked(line)]
@@ -288,8 +290,8 @@ class Bench:
         for name in still_open:
             (self.dirs["open"] / name).unlink()
         after = self.state()
-        return Run(self.hide(output), proc.returncode, calls, answers, leaks, leftovers, still_open,
-                   timed_out, before != after, after)
+        return Run(self.hide(output), proc.returncode, calls, answers, given, leaks, leftovers,
+                   still_open, timed_out, before != after, after)
 
     def talk(self, proc, main, confirm, word, stop_at_question):
         """Answer the script's questions until it ends."""
@@ -306,6 +308,8 @@ class Bench:
                     return output, False
                 output += data.decode(errors="replace").replace("\r", "")
             elif proc.poll() is not None:
+                if select.select([main], [], [], 0)[0]:  # its last words came in between
+                    continue
                 return output, False
             # One Ctrl+C can land just before Python starts to wait, and is then seen only at the
             # next key. A person presses it again, so this does too.
@@ -471,9 +475,10 @@ def faulted(bench, call, kind, phase, answer=None):
     return run, found
 
 
-def wrong_answers(calls, answers, n, ask_fresh):
+def wrong_answers(run, n, bench):
     """(what, answer) for a call whose answer the script has to look at: nonsense, and what the same
-    call said before the change. An earlier call of the run knows that, else a fresh set of fakes."""
+    call said before the change. An earlier call of the run knows that, else the fakes as they were."""
+    calls, answers = run.calls, run.answers
     call, right = calls[n], answers[n]
     if not call["answer"] or not right[0].strip():
         return  # one that answers by failing is covered by the refusals
@@ -484,8 +489,8 @@ def wrong_answers(calls, answers, n, ask_fresh):
         same = (m for m in range(n) if all(calls[m][part] == call[part]
                                            for part in ("tool", "argv", "given")))
         first = next(same, None)
-        old = answers[first] if first is not None else ask_fresh(n)
-        if old != right:
+        old = answers[first] if first is not None else bench.ask_before(call, run.given[n])
+        if old not in (None, right):
             yield "the old answer from", old
 
 
@@ -511,24 +516,14 @@ def try_script(script, fakes_dir, shape=True, only=""):
             return Bench(place, copy, fakes, keys)
 
         first = bench("normal")
-        runs = first_runs(first)
-        results = [next(runs)]
-        given = [first.given(n) for n in range(len(results[0][1].calls))]
-        results += runs
+        results = list(first_runs(first))
         handles_keys = any(c["key"] for c in results[0][1].calls) or "(hidden)" in results[0][1].output
         expect(results[0][2], not handles_keys or re.search(r"^USES_KEYS = True\b", text, re.M),
                "it handles keys: set USES_KEYS = True, so that it refuses to run in tmux")
         if any(found for _, _, found in results):
             return results
         normal = results[0][1]
-        calls, fresh, plan = normal.calls, bench("fresh"), []
-
-        def ask_fresh(n):
-            return fresh.ask(calls[n], given[n], first)
-
-        for n, c in enumerate(calls):
-            if c["phase"] == "start":  # sign in there too, or a later answer is only a refusal
-                ask_fresh(n)
+        calls, plan = normal.calls, []
         if "Press Enter to start" in normal.output:  # a script that only lists asks nothing
             plan += [('a "no"', said_no, ()),
                      ("Enters that came with the paste", early_enters, ()),
@@ -547,7 +542,7 @@ def try_script(script, fakes_dir, shape=True, only=""):
             if c["phase"] in ("start", "change", "retire"):
                 plan.append((f"Ctrl+C after {what}", interrupted, (n, "after", normal.state)))
             plan.append((f"refused, {what}", faulted, (n, "refuse", c["phase"])))
-            for which, answer in wrong_answers(calls, normal.answers, n, ask_fresh):
+            for which, answer in wrong_answers(normal, n, first):
                 plan.append((f"{which} {what}", faulted, (n, "wrong", c["phase"], answer)))
 
         def one(numbered):
