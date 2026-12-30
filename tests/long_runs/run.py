@@ -20,6 +20,9 @@ the report joins back. Cases the no-skill arm already passes stay as regression 
 
     python3 tests/long_runs/run.py --out DIR --arms A --kinds behaviour --cap 5
     python3 tests/long_runs/run.py --out DIR --report-only
+
+`--skill NAME` tests another skill of this repo the same way, with tests/<name>/cases.json (a `-` in
+the name is a `_` in the folder). Give each skill its own --out.
 """
 import argparse
 import concurrent.futures
@@ -41,11 +44,19 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 SKILL = "long-runs"
 SKILL_DIR = os.path.join(REPO, "skills", SKILL)
 KINDS = ("loads", "quiet", "behaviour")
-MODELS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"}
+MODELS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5",
+          "opus-5.6": "claude-opus-5-6"}
 MAX_TURNS = 6
 RUN_BUDGET_USD = 1  # one run's own stop, about five times a normal Opus run
 TIMEOUT_S = 300
 SKIP_LABELS = ("Skipped:", "Safe because:", "Caught by:")
+
+
+def use_skill(name):
+    """Point the harness at one skill and return its cases' path."""
+    global SKILL, SKILL_DIR
+    SKILL, SKILL_DIR = name, os.path.join(REPO, "skills", name)
+    return os.path.join(REPO, "tests", name.replace("-", "_"), "cases.json")
 
 
 def load_practices_harness():
@@ -66,6 +77,12 @@ def load_cases(path=os.path.join(HERE, "cases.json")):
         return json.load(f)
 
 
+def skill_files(skill_dir):
+    """What a run could read beside SKILL.md."""
+    return [os.path.join(folder, name) for folder, _, names in os.walk(skill_dir)
+            for name in names if name != "SKILL.md" and "__pycache__" not in folder]
+
+
 def fingerprint(case, arm, skill_dir=SKILL_DIR, line=""):
     """sha256 of what a run is given: the case, and per arm the skill and CLAUDE.md's line. A row
     with another fingerprint tested something else, so resume and the report leave it out."""
@@ -73,6 +90,9 @@ def fingerprint(case, arm, skill_dir=SKILL_DIR, line=""):
     if arm in "BC":
         with open(os.path.join(skill_dir, "SKILL.md"), "rb") as f:
             h.update(f.read())
+        for path in sorted(skill_files(skill_dir)):
+            with open(path, "rb") as f:
+                h.update(f.read())
     if arm == "C":
         h.update(line.encode())
     return h.hexdigest()[:12]
@@ -278,6 +298,7 @@ def report(rows, current, grades=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--skill", default=SKILL)
     parser.add_argument("--out", required=True, help="dir for results.jsonl, streams/, replies/")
     parser.add_argument("--arms", default="ABC")
     parser.add_argument("--models", default="opus,sonnet")
@@ -294,16 +315,19 @@ def main():
     os.makedirs(os.path.join(args.out, "streams"), exist_ok=True)
     os.makedirs(os.path.join(args.out, "replies"), exist_ok=True)
     rows = read_rows(args.out)
-    all_cases = load_cases()
+    all_cases = load_cases(use_skill(args.skill))
     line = claude_md_line()
 
     def stamp(case, arm):
-        return fingerprint(case, arm, line=line)
+        return fingerprint(case, arm, SKILL_DIR, line)
 
     current = {stamp(case, arm) for case in all_cases for arm in "ABC"}
     if args.report_only:
         print("\n".join(report(rows, current, read_grades(args.out))))
         return
+
+    if "C" in parse_arms(args.arms) and not line:
+        parser.error(f"arm C needs a line in CLAUDE.md that names {SKILL}: use --arms AB")
 
     cases = all_cases
     if args.cases:

@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -270,12 +271,51 @@ class Fingerprint(unittest.TestCase):
         self.write("two")
         after = [self.mark(arm) for arm in "ABC"]
         self.assertEqual(before[0], after[0])
+        with open(os.path.join(self.root, "helper.py"), "w") as f:
+            f.write("a file a run could read")
+        beside = [self.mark(arm) for arm in "ABC"]
+        self.assertEqual(after[0], beside[0])
+        self.assertNotEqual(after[1], beside[1])
         self.assertNotEqual(before[1], after[1])
         self.assertNotEqual(before[2], after[2])
 
     def test_a_reworded_claude_md_line_moves_c_only(self):
         self.assertEqual(self.mark("B", "l"), self.mark("B", "m"))
         self.assertNotEqual(self.mark("C", "l"), self.mark("C", "m"))
+
+
+class OtherSkill(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(harness.use_skill, "long-runs")
+
+    def test_it_points_at_that_skill_and_its_cases(self):
+        path = harness.use_skill("admin-work")
+        self.assertEqual(path, os.path.join(REPO, "tests", "admin_work", "cases.json"))
+        self.assertTrue(harness.summarize(
+            stream(("Skill", {"skill": "admin-work"}), skills=("admin-work",)), "B")["loaded"])
+        self.assertFalse(harness.summarize(
+            stream(("Skill", {"skill": "long-runs"}), skills=("admin-work",)), "B")["loaded"])
+
+    def test_fingerprints_did_not_move(self):
+        # Rows recorded before --skill existed still count.
+        # The three values are what the runner gave before then.
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        with open(os.path.join(root, "SKILL.md"), "w") as f:
+            f.write("one")
+        case = {"prompt": "p", "notes": "n"}
+        self.assertEqual([harness.fingerprint(case, arm, root, "l") for arm in "ABC"],
+                         ["e5b0aca85a87", "e9d152125d96", "39a5117ec8a3"])
+
+
+    def test_arm_c_without_its_line_stops_before_any_run(self):
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out)
+        with mock.patch.object(harness, "claude_md_line", return_value=""), \
+                mock.patch.object(harness, "run_one", side_effect=AssertionError("a paid run")), \
+                mock.patch("sys.argv", ["run.py", "--out", out]), \
+                mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            harness.main()
 
 
 class Fixture(unittest.TestCase):

@@ -1,0 +1,662 @@
+#!/usr/bin/python3 -I
+"""Try an admin script on fake tools, and turn it into one paste.
+
+  admin-kit try SCRIPT --fakes DIR      run it every way it can go wrong; exit 0 only if all held
+  admin-kit paste SCRIPT --fakes DIR    the same, then print the block a person pastes
+  admin-kit paste SCRIPT --untested "WHY"
+
+SCRIPT is a filled-in copy of template/job.py. DIR holds one executable per tool the script calls,
+named like the tool (template/fakes has three). Nothing real is reached: the script's PATH holds
+only wrappers around those fakes, its home and temporary folders are throwaway ones, and a tool with
+no fake "isn't installed".
+
+DIR may also hold a program `seed`, which is run once before the script and sets what is true today
+(the old key exists, say), with no step of the job done yet. A fake never sets that up itself: a run
+in which the person said no has to leave the fakes' state exactly as it was. Nor does it keep times
+or counts, since the state after an interrupted job and a rerun has to equal a normal run's.
+
+What a fake gets in its environment:
+  ADMIN_FAKE_STATE         a folder to keep its state in; it lasts across a rerun
+  ADMIN_FAKE_OPEN          put a file here while a temporary sign-in is open, remove it at sign-out.
+                           Never keep one in ADMIN_FAKE_STATE: the old answers below are asked
+                           of the state before a change, which would not be signed in.
+  ADMIN_FAKE_KEY_1 to _5   the made-up keys to hand out. They are what is searched for afterwards,
+                           so a fake never invents one of its own
+  ADMIN_FAKE_TYPED         the made-up key that is pasted when the script asks for one
+
+The runs: a normal one, a second one after it, a "no", Enters that came with the paste, a wrong word
+for the old key, Ctrl+C at the question and just before and after each changing call takes effect, each call refused in turn (it
+repeats what it was given and shows one more key, as a real tool may), and each answer that has to be checked made wrong in
+turn: once nonsense, once what the call would have said had the change not worked (the fake then
+answers from its state before the change). Two and three calls in a row are answered so together, and
+the whole proof too: then the old key has to stay on. Each such answer has to matter by itself: a check that
+two answers prove together, one of which the old state passes too, is reported. Compare that one, put
+it in `checks`, or pass answer=False. Every run also checks that no
+8 characters of a made-up key, raw or in base64, reached the output, a command line or a leftover
+file, and that nothing stayed signed in. A report names where a key got out, never the key.
+
+limit: this shows what the script does with these fakes. It can't show that a fake acts like the
+real tool, nor see a call the script makes without a tool (a network library, say). Runs of calls that
+are alike (same phase, tool and first word) stop at the 4th, and the report says how many were left
+out. Python 3.9 is checked for syntax only, and not inside f-strings.
+"""
+# macOS: /usr/bin/python3 is Apple's 3.9, too old for this script, so re-run it under Homebrew's
+# python. The same block heads every script with this shebang (tests/setup/test_python_preamble.py).
+import sys
+if sys.platform == "darwin" and sys.version_info < (3, 12):
+    import os
+    if "dotclaude-reexec" not in sys._xoptions:
+        for _py in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3"):
+            if os.access(_py, os.X_OK):
+                os.execv(_py, [_py, "-I", "-X", "dotclaude-reexec", *sys.argv])
+    sys.exit(f"{sys.argv[0]}: needs python3 3.12 or newer (brew install python)")
+import argparse
+import ast
+import collections
+import concurrent.futures
+import hashlib
+import json
+import os
+import re
+import runpy
+import secrets
+import select
+import shlex
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+TEMPLATE = Path(__file__).resolve().parent.parent / "template" / "job.py"
+FIXED = "# ---- Fixed part"
+JOBS = 3
+ALIKE = 4  # a job over 30 logins would otherwise take some 400 runs
+RUN_SECONDS = 60
+COPY_LIMIT = 12_000  # what one copy out of a remote terminal carries (docs/tray.md, "Copying")
+BYPASSES = re.compile(r"subprocess|os\.(system|popen|exec|spawn)|write_(text|bytes)|"
+                      r"(?<!\w)(print|open)\(")
+END = "ADMIN_JOB_END"
+STRETCH = 3  # answers made old together, since one call can set what the next one reads
+NONSENSE = ["something-else\n", "", 0]
+PLACE = re.compile(r"/admin-kit-\w+/(normal|run-\d+)(/tmp/admin-job-\w+)?")  # differs in each run
+
+WRAPPER = '''#!{python} -I
+import hashlib, json, os, shutil, subprocess, sys, time
+bench, tool, real = {bench!r}, {tool!r}, {real!r}
+config = json.load(open(bench + "/config.json"))
+given = None if sys.stdin.isatty() else sys.stdin.read()
+env = sorted(item for item in os.environ.items() if not item[0].startswith("ADMIN_JOB_"))
+with open(bench + "/calls.jsonl", "a+") as log:
+    log.seek(0)
+    earlier = log.readlines()
+    n = len(earlier)
+    me = json.dumps(dict(tool=tool, argv=sys.argv[1:], phase=os.environ.get("ADMIN_JOB_PHASE"),
+                         step=os.environ.get("ADMIN_JOB_STEP"),
+                         key=bool(os.environ.get("ADMIN_JOB_KEY")),
+                         answer=bool(os.environ.get("ADMIN_JOB_ANSWER")),
+                         given=hashlib.sha256(repr((given, env)).encode()).hexdigest())) + "\\n"
+    log.write(me)
+phase, step = (os.environ.get("ADMIN_JOB_" + name, "") for name in ("PHASE", "STEP"))
+def state_before(what):
+    return bench + "/before/" + hashlib.sha256(what.encode()).hexdigest()
+if phase in ("change", "retire"):  # keep what is true before the first change, and before each step
+    for what in ("", step):
+        if not os.path.exists(state_before(what)):
+            shutil.copytree(config["env"]["ADMIN_FAKE_STATE"], state_before(what), symlinks=True)
+def ask_real(**env):
+    done = subprocess.run([real] + sys.argv[1:], env=dict(os.environ, **dict(config["env"], **env)),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          **({{}} if given is None else {{"input": given}}))
+    return [done.stdout, done.stderr, done.returncode]
+first, end = config["call"], config["call"] + config["span"]
+kind = config["kind"] if first <= n < end else None
+if config["kind"] in ("wrong", "old") and first >= 0 and n >= end and me in earlier[first:end]:
+    # A script that asks again until it is content gets the same answer. One that asks with other
+    # input gets the right one: a second proof may use the same command, and must not hide this one.
+    kind = config["kind"]
+if kind == "refuse":
+    given = given or ""
+    if given or os.environ.get("ADMIN_JOB_KEY"):  # one the script has not seen, so can't mask
+        given += " " + config["env"]["ADMIN_FAKE_KEY_5"]
+    # The words are ones a real refusal uses, so a loose `absent` takes them for "not there yet".
+    sys.exit("error: not signed in, or no access to this (refused by admin-kit) " + given)
+def hang():
+    open(bench + "/hanging", "w").close()
+    time.sleep(300)
+if kind == "before":
+    hang()
+then = state_before("" if phase == "prove" else step)
+if kind == "old" and phase in ("read-back", "prove") and os.path.exists(then):
+    # As if the change had not worked, with all else as it is.
+    answer = ask_real(ADMIN_FAKE_STATE=then)
+else:
+    answer = ask_real()
+if kind == "after":
+    hang()
+if kind == "wrong":
+    answer = config["answer"]
+with open(bench + "/answers.jsonl", "a") as log:
+    log.write(json.dumps([n, answer]) + "\\n")
+sys.stdout.write(answer[0])
+sys.stderr.write(answer[1])
+sys.exit(answer[2])
+'''
+
+# Gives the script a terminal of its own, so that Ctrl+C and hidden prompts are the real thing.
+IN_TERMINAL = ("import fcntl, os, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
+               "python = sys.executable; os.execv(python, [sys.executable, '-I', '-c', open(sys.argv[1]).read()])")
+
+
+class Refused(Exception):
+    """The script can't be tried or pasted as it is."""
+
+
+forms = runpy.run_path(str(TEMPLATE))["forms"]
+
+
+def slim(text):
+    """The script as it is run and pasted: the fixed part without comments, docstrings and
+    empty lines, and with one space per indent, which leaves room for the job under the copy limit. The filled-in part stays as written."""
+    filled, mark, fixed = text.partition(FIXED)
+    if not mark:
+        return text
+    tree = ast.parse(fixed.partition("\n")[2])
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(node):
+            node.body = node.body[1:] or [ast.Pass()]
+    short = re.sub(r"(?m)^(?:    )+", lambda m: " " * (len(m[0]) // 4), ast.unparse(tree))
+    short = re.sub(r"\n\n+", "\n", short)
+    if ast.dump(ast.parse(short)) != ast.dump(ast.parse(ast.unparse(tree))):
+        raise Refused("the fixed part can't be shortened safely")
+    return f"{filled}{mark}: the same in every job ----\n{short}\n"
+
+
+def fixed_part(text):
+    head, mark, tail = text.partition(FIXED)
+    return mark + tail
+
+
+def check_shape(text):
+    """The filled-in part has to go through the template's own calls, or the runs prove nothing."""
+    if fixed_part(text) != fixed_part(TEMPLATE.read_text()):
+        raise Refused("the fixed part differs from the template's. Change only what is above it, "
+                      "or start again from template/job.py")
+    filled = text.partition(FIXED)[0]
+    if found := BYPASSES.search(filled):
+        raise Refused(f"the filled-in part uses {found[0]!r}: use job.run and job.say, which keep "
+                      "keys out of the output and off command lines")
+    try:
+        ast.parse(text, feature_version=(3, 9))
+    except SyntaxError as error:
+        raise Refused(f"line {error.lineno} is no Python 3.9, which a Mac may have: {error.msg}")
+
+
+class Run:
+    """One run of the script, and what it left behind."""
+
+    def __init__(self, output, code, calls, answers, leaks, leftovers, still_open,
+                 timed_out, changed, state):
+        self.output, self.code, self.calls, self.answers = output, code, calls, answers
+        self.leaks, self.leftovers, self.still_open = leaks, leftovers, still_open
+        self.timed_out, self.changed, self.state = timed_out, changed, state
+
+    def phases(self, *names, after=-1):
+        return [c for c in self.calls[after + 1:] if c["phase"] in names]
+
+    @property
+    def done(self):
+        return re.search(r"^Done: ", self.output, re.M) is not None
+
+
+class Bench:
+    """A throwaway home, PATH and set of fakes. Runs on one bench share the fakes' state."""
+
+    def __init__(self, root, script, fakes, keys):
+        self.root, self.script, self.keys = Path(root), script, keys
+        self.fakes = {fake.name: fake for fake in fakes}
+        self.dirs = {}
+        for name in ("bin", "home", "tmp", "state", "open", "interpreter", "fakes-home"):
+            self.dirs[name] = self.root / name
+            self.dirs[name].mkdir()
+        # The fakes run on this Python and write any cache in a home of their own: Apple's python3
+        # keeps one, which would read as a file the script left behind.
+        (self.dirs["interpreter"] / "python3").symlink_to(sys.executable)
+        home = str(self.dirs["fakes-home"])
+        self.fake_env = {"PATH": f"{self.dirs['interpreter']}:/usr/bin:/bin", "HOME": home,
+                         "TMPDIR": home, "ADMIN_FAKE_STATE": str(self.dirs["state"]),
+                         "ADMIN_FAKE_OPEN": str(self.dirs["open"]),
+                         **{f"ADMIN_FAKE_{name}": key for name, key in keys.items()}}
+        # Any 8 characters in a row count, since the end of a key is a leak too.
+        self.pieces = {form[n:n + 8] for key in keys.values() for form in forms(key)
+                       for n in range(len(form) - 7)}
+        if seed := self.fakes.pop("seed", None):
+            subprocess.run([seed], env=self.fake_env, check=True, timeout=RUN_SECONDS)
+        for fake in self.fakes.values():
+            wrapper = self.dirs["bin"] / fake.name
+            wrapper.write_text(WRAPPER.format(python=sys.executable, bench=str(root),
+                                              tool=fake.name, real=str(fake)))
+            wrapper.chmod(0o755)
+
+    def leaked(self, text):
+        return any(piece in text for piece in self.pieces)
+
+    def hide(self, text):
+        marked = set()
+        for piece in self.pieces:
+            for found in re.finditer(re.escape(piece), text):
+                marked.update(range(found.start(), found.end()))
+        return re.sub("\0+", "[made-up key]",
+                      "".join("\0" if n in marked else c for n, c in enumerate(text)))
+
+    def state(self):
+        return {str(p.relative_to(self.dirs["state"])): p.read_bytes() if p.is_file() else None
+                for p in self.dirs["state"].rglob("*")}
+
+    def run(self, confirm="\n", word=True, early="", stop_at_question=False, call=-1, span=1,
+            kind=None, answer=None):
+        for name in ("calls.jsonl", "answers.jsonl", "hanging"):
+            (self.root / name).unlink(missing_ok=True)
+        before = self.state()
+        (self.root / "config.json").write_text(
+            json.dumps({"call": call, "span": span, "kind": kind, "answer": answer,
+                        "env": self.fake_env}))
+        env = {"PATH": str(self.dirs["bin"]), "HOME": str(self.dirs["home"]),
+               "TMPDIR": str(self.dirs["tmp"]), "TERM": "dumb", "LC_ALL": "C.UTF-8",
+               "ADMIN_JOB_NO_WAIT": "1"}
+        main, side = os.openpty()
+        if early:
+            os.write(main, early.encode())
+        proc = subprocess.Popen([sys.executable, "-I", "-c", IN_TERMINAL, str(self.script)],
+                                stdin=side, stdout=side, stderr=side, env=env,
+                                cwd=self.dirs["home"], start_new_session=True)
+        os.close(side)
+        try:
+            output, timed_out = self.talk(proc, main, confirm, word, stop_at_question)
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            os.close(main)
+        calls, answers = ([json.loads(line) for line in log.read_text().splitlines()]
+                          if log.exists() else []
+                          for log in (self.root / name for name in ("calls.jsonl", "answers.jsonl")))
+        answers = dict(answers)
+        leaks = [f"output line {n}" for n, line in enumerate(output.splitlines(), 1)
+                 if self.leaked(line)]
+        leaks += [f"the command line of {c['tool']}" for c in calls if self.leaked(" ".join(c["argv"]))]
+        leaks += [f"a call of {calls[n]['tool']} that didn't say key=" for n, answer in answers.items()
+                  if not calls[n]["key"] and self.leaked(answer[0])]
+        leftovers = []
+        for name in ("home", "tmp"):
+            for path in sorted(self.dirs[name].rglob("*")):
+                leftovers.append(str(path.relative_to(self.root)))
+                if path.is_file() and self.leaked(path.read_text(errors="replace")):
+                    leaks.append(f"the leftover file {leftovers[-1]}")
+            for path in self.dirs[name].iterdir():
+                shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+        still_open = sorted(p.name for p in self.dirs["open"].iterdir())
+        for name in still_open:
+            (self.dirs["open"] / name).unlink()
+        after = self.state()
+        return Run(self.hide(output), proc.returncode, calls, answers, leaks, leftovers,
+                   still_open, timed_out, before != after, after)
+
+    def talk(self, proc, main, confirm, word, stop_at_question):
+        """Answer the script's questions until it ends."""
+        output, seen, stopped = "", 0, 0.0
+        deadline = time.monotonic() + RUN_SECONDS
+        while time.monotonic() < deadline:
+            if select.select([main], [], [], 0.02)[0]:
+                try:
+                    data = os.read(main, 65536)
+                except OSError:  # Linux: the other end has closed
+                    data = b""
+                if not data:
+                    proc.wait(max(0.1, deadline - time.monotonic()))
+                    return output, False
+                output += data.decode(errors="replace").replace("\r", "")
+            elif proc.poll() is not None:
+                if select.select([main], [], [], 0)[0]:  # its last words came in between
+                    continue
+                return output, False
+            # One Ctrl+C can land just before Python starts to wait, and is then seen only at the
+            # next key. A person presses it again, so this does too.
+            now = time.monotonic()
+            if (now - stopped > 3 if stopped else (self.root / "hanging").exists()):
+                stopped = now
+                os.write(main, b"\x03")
+            tail = output[seen:]
+            answer = None
+            if tail.endswith("Press Enter to start, or type no: "):
+                answer = "\x03" if stop_at_question else confirm
+                stopped = now if stop_at_question else stopped
+            elif tail.endswith("(hidden), then Enter: "):
+                answer = self.keys["TYPED"] + "\n"
+            elif asked := re.search(r"Type (.+?) to switch off .*: $", tail):
+                answer = (asked[1] if word else "yes") + "\n"
+            if answer is not None:
+                seen = len(output)
+                os.write(main, answer.encode())
+        return output, True
+
+
+def problems(run, may_stay_open=False):
+    """What must hold in every run."""
+    found = [f"a key reached {place}" for place in run.leaks]
+    if run.timed_out:
+        found.append(f"it was still running after {RUN_SECONDS} s. A wait belongs in job.wait_for")
+    if run.leftovers:
+        found.append("it left files behind: " + ", ".join(run.leftovers[:3]))
+    if run.still_open and not may_stay_open:
+        found.append("it stayed signed in: " + ", ".join(run.still_open))
+    outside = sorted({c["tool"] for c in run.calls if not c["phase"]})
+    if outside:
+        found.append("it called a tool outside job.run: " + ", ".join(outside))
+    return found
+
+
+def expect(found, ok, text):
+    if not ok:
+        found.append(text)
+
+
+def first_runs(bench):
+    """The normal run and the rerun, on one bench."""
+    normal = bench.run()
+    found = problems(normal)
+    expect(found, normal.done and normal.code == 0, f"it didn't finish (exit {normal.code})")
+    done = {}
+    for c in normal.phases("change"):
+        done.setdefault(c["step"], []).append([c["tool"], c["argv"], c["given"]])
+    planned = re.findall(r"^  will do: (.*)$", normal.output, re.M)
+    expect(found, len(planned) == len(set(planned)), "two steps have the same name")
+    names = list(done)
+    for n, name in enumerate(names):
+        for other in names[:n]:
+            expect(found, done[name] != done[other],
+                   f"two steps made the same calls: {other} / {name}. In a loop, build each step in a "
+                   "function that takes the item, or every step gets the last one")
+    asked = "Press Enter to start" in normal.output
+    expect(found, normal.phases("change", "retire") or not asked, "it changed nothing")
+    expect(found, asked or not (normal.changed or normal.phases("change")),
+           "it changed something without asking first")
+    # The fakes start as things are today, so a check that is already content is too easy.
+    expect(found, "already done: " not in normal.output,
+           "it took a step as done before doing it: compare with what was set, or let `seed` "
+           "start before the job")
+    expect(found, "already off: " not in normal.output,
+           "it took the old key as off while it was on: fix is_off, or `seed`")
+    expect(found, not normal.phases("prove") or normal.phases("retire"),
+           "the new key's proof failed though nothing was wrong, so switching off was never tried")
+    expect(found, not normal.phases("retire") or normal.phases("prove"),
+           "it switched the old key off, and no tool was asked whether the new one works")
+    # With no read-back there is no answer to get wrong below, so its absence is a problem here.
+    read = {c["step"] for c in normal.phases("read-back")}
+    for step in dict.fromkeys(c["step"] for c in normal.phases("change", "retire")):
+        expect(found, step in read, f"it read nothing back after: {step}")
+    yield "a normal run", normal, found
+    again = bench.run()
+    found = problems(again)
+    expect(found, again.done and again.code == 0, f"it didn't finish (exit {again.code})")
+    expect(found, not again.phases("change", "retire"), "it changed something a second time")
+    yield "a second run", again, found
+
+
+def no_change(run, code=0):
+    found = problems(run)
+    expect(found, not run.changed and not run.phases("change", "retire"), "it changed something")
+    expect(found, not run.done, "it said Done")
+    expect(found, run.code == code, f"it exited with {run.code}, not {code}")
+    return found
+
+
+def said_no(bench):
+    run = bench.run(confirm="no\n")
+    return run, no_change(run)
+
+
+def early_enters(bench):
+    # The answer to the real question is no, so any change came from the stray Enters.
+    run = bench.run(early="\n\n\n", confirm="no\n")
+    return run, no_change(run)
+
+
+def stopped_at_question(bench):
+    run = bench.run(stop_at_question=True)
+    return run, no_change(run, code=130)
+
+
+def wrong_word(bench):
+    run = bench.run(word=False)
+    found = problems(run)
+    expect(found, not run.phases("retire"), "it switched the old key off")
+    expect(found, run.done and "The old key may still work" in run.output,
+           "it didn't finish with the old key under Left for you")
+    return run, found
+
+
+def interrupted(bench, call, when, goal):
+    run = bench.run(call=call, kind=when)
+    found = problems(run)
+    expect(found, run.code == 130 and not run.done, f"it didn't stop (exit {run.code})")
+    expect(found, not run.phases("change", "retire", after=call), "it went on changing things")
+    if run.calls[call]["phase"] == "start":
+        expect(found, not run.changed, "it changed something before it was told to start")
+    if run.calls[call]["phase"] == "retire":
+        expect(found, "The old key may still work" in run.output, "it didn't say the old key is on")
+    again = bench.run()
+    found += [f"in the run after it, {p}" for p in problems(again)]
+    # A key made but not saved is lost, so the next run can't always finish. Then it has to say
+    # what the person does about it.
+    helped = re.search(r"^What to do: (?!Nothing to undo)", again.output, re.M) or (
+        # Or it refused up front in words of its own, not a tool's or an error's.
+        not again.phases("change", "retire")
+        and re.search(r"^Did not finish\. (?!`|\w+ at line )", again.output, re.M))
+    finished = again.done and again.code == 0
+    expect(found, finished or helped, "the next run neither finished nor said what to do")
+    differs = [name for name in {*goal, *again.state} if goal.get(name, 0) != again.state.get(name, 0)]
+    expect(found, not finished or not differs,
+           f"the next run said Done, but this isn't as after a normal run: {', '.join(sorted(differs))}."
+           " Give each change its own step, or make the one that is checked last")
+    return run, found
+
+
+def stretches(run, n):
+    """(length, answers that count) of each run of calls from call n on, in one check or proof."""
+    right = {}
+    for m, call in enumerate(run.calls[n:n + STRETCH], n):
+        if (call["phase"], call["step"]) != (run.calls[n]["phase"], run.calls[n]["step"]):
+            return
+        if call["answer"]:
+            right[m] = run.answers[m]
+        if right:
+            yield m - n + 1, dict(right)
+
+
+def faulted(bench, call, kind, phase, span=1, right=None):
+    run = bench.run(call=call, span=span, kind=kind, answer=NONSENSE)
+    if kind == "old" and PLACE.sub("", str({n: run.answers.get(n) for n in right})) == PLACE.sub("", str(right)):
+        return None, []  # the change makes no difference to these answers, so nothing went wrong here
+    found = problems(run, may_stay_open=phase == "cleanup")
+    advice = (". Compare that answer, or say answer=False when nothing depends on it"
+              if kind in ("wrong", "old") else "")
+    if phase == "prove":
+        expect(found, not run.phases("retire"), "it switched the old key off with no proof" + advice)
+        expect(found, "The old key may still work" in run.output, "it didn't say the old key is on")
+        return run, found
+    expect(found, run.code != 0, "it reported success" + advice)
+    if phase == "cleanup":
+        expect(found, "Do this by hand" in run.output, "it didn't say what was left signed in")
+        return run, found
+    expect(found, not run.done, "it said Done")
+    expect(found, not run.phases("change", "retire", after=call), "it went on changing things")
+    if phase in ("start", "check"):
+        expect(found, not run.changed, "it changed something before it was told to start")
+    if phase == "retire":
+        expect(found, "The old key may still work" in run.output, "it didn't say the old key is on")
+    return run, found
+
+
+def proof_of_nothing(bench, call, span):
+    """The whole proof is as it would be had nothing changed. No answer may differ then, and that is
+    the mistake: a proof that asks nothing about the new key."""
+    run = bench.run(call=call, span=span, kind="old")
+    found = problems(run)
+    expect(found, not run.phases("retire"), "it switched the old key off, though its whole proof was "
+           "as if nothing had changed. Ask what only the new key can answer, and have the fake answer "
+           "differently without it. Was the new key in use before this job? Then switch the old one "
+           "off in a job of its own")
+    expect(found, run.phases("retire") or "The old key may still work" in run.output,
+           "it didn't say the old key is on")
+    return run, found
+
+
+def try_script(script, fakes_dir, shape=True, only=""):
+    """Every run as (name, Run, problems), in order. A broken normal run ends it there.
+    `only` keeps the later runs whose name holds it."""
+    text = Path(script).read_text()
+    if shape:
+        check_shape(text)
+    fakes = sorted(p.absolute() for p in Path(fakes_dir).iterdir()
+                   if p.is_file() and os.access(p, os.X_OK))
+    if not fakes:
+        raise Refused(f"{fakes_dir} holds no executable")
+    keys = {f"KEY_{n}": secrets.token_urlsafe(30) for n in range(1, 6)}
+    keys["TYPED"] = secrets.token_urlsafe(30)
+    with tempfile.TemporaryDirectory(prefix="admin-kit-") as root:
+        copy = Path(root, "job.py")
+        copy.write_text(slim(text))
+
+        def bench(name):
+            place = Path(root, name)
+            place.mkdir()
+            return Bench(place, copy, fakes, keys)
+
+        results = list(first_runs(bench("normal")))
+        handles_keys = any(c["key"] for c in results[0][1].calls) or "(hidden)" in results[0][1].output
+        expect(results[0][2], not handles_keys or re.search(r"^USES_KEYS = True\b", text, re.M),
+               "it handles keys: set USES_KEYS = True, so that it refuses to run in tmux")
+        if any(found for _, _, found in results):
+            return results
+        normal = results[0][1]
+        calls, plan = normal.calls, []
+        if "Press Enter to start" in normal.output:  # a script that only lists asks nothing
+            plan += [('a "no"', said_no, ()),
+                     ("Enters that came with the paste", early_enters, ()),
+                     ("Ctrl+C at the question", stopped_at_question, ())]
+        proof = [n for n, c in enumerate(calls) if c["phase"] == "prove"]
+        if any(c["phase"] == "retire" for c in calls):
+            plan.append(("a wrong word for the old key", wrong_word, ()))
+            if any(c["phase"] == "change" for c in calls):  # else the job only switches a key off
+                plan.append(("the whole proof, had nothing changed", proof_of_nothing,
+                             (proof[0], len(proof))))
+        alike = collections.Counter()
+        for n, c in enumerate(calls):
+            shape = (c["phase"], c["tool"], *c["argv"][:1])
+            alike[shape] += 1
+            if alike[shape] > ALIKE:
+                continue
+            what = f"{c['phase']}: {shlex.join([c['tool'], *c['argv']])[:60]}"
+            if c["phase"] in ("change", "retire"):
+                plan.append((f"Ctrl+C before {what}", interrupted, (n, "before", normal.state)))
+            if c["phase"] in ("start", "change", "retire"):
+                plan.append((f"Ctrl+C after {what}", interrupted, (n, "after", normal.state)))
+            plan.append((f"refused, {what}", faulted, (n, "refuse", c["phase"])))
+            looked_at = c["answer"] and normal.answers[n][0].strip()  # else the refusals cover it
+            if looked_at and (c["phase"] in ("read-back", "prove")
+                              or c["phase"] == "start" and not c["key"]):
+                plan.append((f"nonsense from {what}", faulted, (n, "wrong", c["phase"])))
+            for span, right in stretches(normal, n) if c["phase"] in ("read-back", "prove") else ():
+                if span > 1 or looked_at:
+                    name = "the old answer" if span == 1 else f"the old answers of {span} calls"
+                    plan.append((f"{name} from {what}", faulted, (n, "old", c["phase"], span, right)))
+
+        def one(numbered):
+            n, (name, how, args) = numbered
+            return (name, *how(bench(f"run-{n}"), *args))
+
+        with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+            results += [result for result in
+                        pool.map(one, enumerate(p for p in plan if only in p[0])) if result[1]]
+        for shape, count in alike.items():
+            if count > ALIKE:
+                results.append((f"(left out: {count - ALIKE} more calls like {shlex.join(shape[1:])} "
+                                f"in {shape[0]})", normal, []))
+    return results
+
+
+def report(results):
+    """The lines to show, and whether every run held."""
+    lines = []
+    for name, run, found in results:
+        lines.append(f"{'FAIL' if found else '    ' if name.startswith('(') else 'ok  '} {name}")
+        lines += [f"       {problem}" for problem in found]
+    bad = [r for r in results if r[2]]
+    if bad:
+        lines += [f"What the script said in: {bad[0][0]}", *bad[0][1].output.splitlines()]
+    ran = sum(not name.startswith("(left out") for name, _, _ in results)
+    lines.append(f"admin-kit: {ran - len(bad)} of {ran} runs held"
+                 + (", the rest were not tried" if bad and len(results) == 2 else ""))
+    return lines, not bad
+
+
+def paste_block(text, note):
+    """Reads the script into a variable and runs those same bytes, so no file can change between
+    the check and the run. `read` works the same in bash 3.2, bash 5 and zsh."""
+    if "\t" in text or not text.isascii():
+        raise Refused("the script holds a tab or a non-ASCII character, which a paste can change")
+    if f"\n{END}\n" in text:
+        raise Refused(f"the script holds a line {END}")
+    text = slim(text) if text.endswith("\n") else slim(text) + "\n"
+    digest = hashlib.sha256(text.encode()).hexdigest()[:16]
+    # `:` and not a comment: an interactive zsh runs a typed "#" as a command.
+    return (f": {shlex.quote(note)}\n"
+            f"IFS= read -r -d '' ADMIN_JOB <<'{END}'\n{text}{END}\n"
+            'if [ "$(printf %s "$ADMIN_JOB" | { shasum -a 256 || sha256sum; } 2>/dev/null | cut -c1-16)"'
+            f' = {digest} ]; then python3 -I -c "$ADMIN_JOB"; '
+            "else echo 'The paste did not arrive whole. Nothing ran. Paste it again.'; fi; "
+            "unset ADMIN_JOB\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=("try", "paste"))
+    parser.add_argument("script")
+    parser.add_argument("--fakes", help="folder of fake tools")
+    parser.add_argument("--untested", metavar="WHY", help="paste only: skip the runs, and say so")
+    args = parser.parse_args()
+    if bool(args.fakes) == bool(args.untested) or (args.untested and args.command == "try"):
+        parser.error("give --fakes DIR, or with paste --untested WHY")
+    try:
+        text = Path(args.script).read_text()
+        if args.untested:
+            check_shape(text)
+            note = "Not tested, not even on fake tools: " + " ".join(args.untested.split())
+        else:
+            results = try_script(args.script, args.fakes)
+            lines, held = report(results)
+            print("\n".join(lines), file=sys.stderr if args.command == "paste" else sys.stdout)
+            if not held:
+                return 1
+            note = f"Tested on fake tools only, not on the real ones: {lines[-1]}"
+        if args.command == "paste":
+            block = paste_block(text, note)
+            print(block, end="")
+            if len(block) > COPY_LIMIT:
+                print(f"admin-kit: {len(block):,} bytes. A copy out of a remote terminal stops at "
+                      f"{COPY_LIMIT:,}. Save this to a file, and have the person copy that on their "
+                      "own computer: ssh HOST cat FILE | pbcopy",
+                      file=sys.stderr)
+    except (Refused, OSError) as error:
+        print(f"admin-kit: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
