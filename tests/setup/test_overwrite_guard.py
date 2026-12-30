@@ -323,10 +323,12 @@ class Guard(Fixture):
             "edit": ({"tool_name": "Edit", "tool_input": {"file_path": self.file}}, False),
             "no path": ({"tool_name": "Write", "tool_input": {}}, False)}
         for c in ("echo x > f", "echo x >f", "a >| f", "a &> f", "a >&1.log", "ls | tee f",
-                  "ls\ntee f", "a >> b; c > d", "a 2>&1 > f", ">&2 >&2 " * 9000 + "> f"):
+                  "ls\ntee f", "a >> b; c > d", "a 2>&1 > f", ">&2 >&2 " * 9000 + "> f",
+                  "a >&2026-12-21", "a >&12-", "a 2>&1-2; b", "a >&--", "a >&2|tee f",
+                  "a 2>&1|tee f", "a >&-|tee f"):
             cases["bash " + c[-20:]] = (bash(c), True)
         for c in ("ls", "a >> f", "a 2>&1", "a >&2; b", "a > /dev/null 2>&1", "echo committee",
-                  "a >&2\nb", "wc <> f", ">&2 " * 20000):
+                  "a >&2\nb", "wc <> f", ">&2 " * 20000, "a >&12", "a >&-", "a 2>&-; b"):
             cases["bash pass " + c[:20]] = (bash(c), False)
         env = dict(os.environ, XDG_STATE_HOME=self.state)
         results = _down.run(self.tmp, "overwrite-guard.sh",
@@ -672,9 +674,36 @@ class BashGuard(Fixture):
         self.denied("cd - && echo y > notes.md", "bash-unresolved")
         # `>&` onto a word that isn't an fd writes a file, past both prefilters.
         self.assertIn("1.log", self.denied("make >&1.log"))
+        for word in ("2026-12-21", "1-2", "12-", "--"):  # digits and dashes, but no fd in zsh
+            with self.subTest(word=word):
+                self.write(os.path.join(self.proj, word), "old\n")
+                self.assertIn(word, self.denied(f"make >&{word}"))
+        for word in ("2", "12", "-"):
+            with self.subTest(word=word):
+                self.write(os.path.join(self.proj, word), "old\n")
+                self.assertIsNone(self.run_bash(f"make >&{word}; make 2>&{word}"))
         # A shell's options before -c.
         self.assertIn(top, self.denied("bash -o pipefail -c 'echo y > notes.md'"))
         self.assertIn(top, self.denied("bash -O extglob -e -c 'echo y > notes.md'"))
+
+    def test_the_shells_agree_on_what_an_fd_is(self):
+        # What HARMLESS cuts must be an fd copy to the shell itself. zsh runs Claude's Bash calls,
+        # and it takes only all digits or a single `-` for one.
+        files = {"zsh": ("2026-12-21", "1-2", "12-", "2-", "--"), "bash": ("2026-12-21", "1-2")}
+        for shell, words in files.items():
+            if not shutil.which(shell):
+                continue
+            for word in words + ("2", "-"):
+                with self.subTest(shell=shell, word=word):
+                    d = os.path.join(self.tmp, shell, word.replace("-", "_"))
+                    path = os.path.join(d, word)
+                    os.makedirs(d)
+                    self.write(path, "old\n")
+                    norc = ["-f"] if shell == "zsh" else ["--norc"]
+                    subprocess.run([shell, *norc, "-c", f"echo new >&{word}"], cwd=d,
+                                   capture_output=True, timeout=10)
+                    with open(path) as f:
+                        self.assertEqual(f.read(), "new\n" if word in words else "old\n")
 
     def test_a_huge_command_passes_the_shim_fast(self):
         # bash's ${var//...} is quadratic: 5,000 `>>` in a 465 KB command took the shim 67 s,

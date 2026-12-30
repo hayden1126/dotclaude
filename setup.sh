@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # setup.sh — install this lean Claude Code setup into ~/.claude
 #
+#   ./setup.sh           install; it takes no other argument
+#   ./setup.sh --help    print this and change nothing
+#
 # Idempotent: safe to re-run. Existing non-symlink files are backed up to
 # ~/.claude/backups/pre-dotclaude-<unix-ts>/ before being replaced with symlinks
 # back to this repo, so future edits in either place stay in sync. Each replacement
@@ -19,6 +22,13 @@ BACKUP_DIR="$CLAUDE_DIR/backups/pre-dotclaude-$TS"
 
 say()  { printf "\033[1;36m==>\033[0m %s\n" "$*"; }
 warn() { printf "\033[1;33m!!\033[0m  %s\n" "$*" >&2; }
+
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help) sed -n '2,/^$/{/^#/p;}' "$REPO_DIR/setup.sh"; exit 0 ;;
+    *) warn "unknown argument: $arg (try --help); setup.sh stopped before changing anything"; exit 1 ;;
+  esac
+done
 
 # ---------------------------------------------------------------------------
 # macOS prerequisites

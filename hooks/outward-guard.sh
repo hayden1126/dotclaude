@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash) hook: asks before a command whose effect leaves this machine (a deploy, a write
-# to a remote database) and refuses one that publishes a package. The rules and why are in
-# hooks/outward_guard.py; tests/setup/test_outward_guard.py holds the cases.
+# to a remote database) and refuses one that publishes a package or runs a password manager's
+# command line tool. The rules and why are in hooks/outward_guard.py;
+# tests/setup/test_outward_guard.py holds the cases.
 #
 # This shim passes the event on stdin to the module beside this script's real path, run by
 # python3 -I. settings.json starts it only for a command that names one of the tools, so it FAILS
@@ -9,7 +10,7 @@
 set -uo pipefail
 
 ask() {
-    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "[outward] The outward guard could not run, so a command naming a tool that deploys, publishes or writes to a live database asks until it can."}}\n'
+    printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": "[outward] The outward guard could not run, so a command naming a tool that deploys, publishes, writes to a live database or reads a password manager asks until it can."}}\n'
     exit 0
 }
 

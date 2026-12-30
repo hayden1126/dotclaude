@@ -77,6 +77,6 @@ fi
 
 silent=()
 [ "$mute_sound" = 1 ] && silent=(-Silent)
-( powershell.exe -ExecutionPolicy Bypass -File "$winpath" ${silent[@]+"${silent[@]}"} \
+( powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$winpath" ${silent[@]+"${silent[@]}"} \
     -Message "$msg" >/dev/null 2>&1 & )
 exit 0

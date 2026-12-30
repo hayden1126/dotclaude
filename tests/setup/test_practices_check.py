@@ -5696,6 +5696,8 @@ class InstallCheck(BashBase):
                                        "v=$(npm view acme-widget scripts); echo done",
                                        "v=`npm view acme-widget scripts`; echo done",
                                        "npm view acme-widget scripts > out.txt",
+                                       "npm view acme-widget scripts >&1.log",
+                                       "npm view acme-widget scripts >&2026-12-21",
                                        "npm view acme-widget scripts >> out.txt",
                                        "npm view acme-widget scripts 1>/dev/null",
                                        "npm view acme-widget scripts &>/dev/null",

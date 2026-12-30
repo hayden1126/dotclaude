@@ -1,44 +1,49 @@
-"""PreToolUse(Bash) guard for commands whose effect leaves this machine: a deploy, a write to a
-remote database, a published package. hooks/outward-guard.sh runs it.
+"""PreToolUse(Bash) guard for commands whose effect leaves this machine (a deploy, a write to a
+remote database, a published package) and for password managers' command line tools.
+hooks/outward-guard.sh runs it.
 
 The test is the effect, not the code. A deploy can be rolled back and a migration reverted, but not
 what they did to the people using the app meanwhile, so these ask Hayden each time, whatever the
 auto-mode classifier thinks (Hayden, 2026-12-22). Publishing a package is refused: a session has no
-reason to, and a published version can't be recalled. docs/delegation.md, "Guard by effect", has
-the rule this is one part of; push_guard.py asks for public pushes, and settings.json for the MCP
-tools that apply a migration or deploy a function.
+reason to, and a published version can't be recalled. So is every call of a tool in VAULTS, --help
+and --version included: an unlocked password manager can answer any process of the same terminal
+program, so one approval of his could reach every session (Hayden, 2026-12-29). docs/delegation.md,
+"Guard by effect", has the rule this is one part of; push_guard.py asks for public pushes, and
+settings.json for the MCP tools that apply a migration or deploy a function.
 
 Each simple command of the line is read (bash_words.calls), through npx, bunx, `pnpm dlx` and the
 like, and the launchers in LAUNCHERS (`uv run`, `python -m`, `dotenv --`, `cross-env A=1`), with a
 version suffix dropped (`npx wrangler@4 deploy`). A permission rule can't do this: it matches text
 from the start, and would stop `wrangler deploy --dry-run` too, the common use.
 
-TOOLS lists what passes for each tool, and every other command of it asks, one the tool gains later
-included: reads pass whatever their options, but for the few that write (reading production data
-changes nothing for its users), and local forms pass unless an option sends them to a remote
-(`supabase db query --linked`). An entry passes that command alone, so a longer one asks (`railway
-variables set`) unless the entry says that names follow it. Options before the command are read by
-the tool's own list, and one not on it asks. gh is the exception: most of its commands are everyday
-ones with rules of their own, so GH and api_effect() list what asks, and `gh run rerun` asks GitHub
-what set the run off: a pull request's checks pass, and any other event asks, as does one GitHub
-doesn't tell. --help, a lone --version and --dry-run pass (but settings.json denies every plain
-`npm publish`, a dry run too: `npm pack --dry-run` lists the same files). A package manager's
+TOOLS lists what passes for each of its tools, and every other command of it asks, one the tool
+gains later included: reads pass whatever their options, but for the few that write (reading
+production data changes nothing for its users), and local forms pass unless an option sends them to
+a remote (`supabase db query --linked`). An entry passes that command alone, so a longer one asks
+(`railway variables set`) unless the entry says that names follow it. Options before the command are
+read by the tool's own list, and one not on it asks. gh is the exception: most of its commands are
+everyday ones with rules of their own, so GH and api_effect() list what asks, and `gh run rerun`
+asks GitHub what set the run off: a pull request's checks pass, and any other event asks, as does
+one GitHub doesn't tell. --help, a lone --version and --dry-run pass (but settings.json denies every
+plain `npm publish`, a dry run too: `npm pack --dry-run` lists the same files). A package manager's
 script with `deploy` in its name asks, but for one that says `dry`. npm keeps an option before `--`
 for itself, so only one after it reaches a script: `npm run deploy --dry-run` deploys, and asks.
-psql passes when its host is this machine (no host at all is a local socket), and asks for any
-other host and for one it can't read.
+psql passes when its host is this machine (no host at all is a local socket), and asks for any other
+host and for one it can't read.
 
-Accepted limits (accidents, not an adversary, are the target): a deploy inside a script file, a
+Accepted limits (accidents, not an adversary, are the target): a call inside a script file, a
 Makefile, an alias, xargs, ssh, docker, `npx -c`, a `bash -c` with an expansion or a heredoc into a
 shell, a launcher not in LAUNCHERS, a program named by a variable (`$W deploy`), a command given
-whole to an option (`doppler run --command`), a commit made through `gh api`, or a package script
-by a name without `deploy`, isn't seen, and neither is one that a merge or a push sets off (those
-have their own prompts); a tool not in TOOLS passes; `wrangler dev` may use live bindings its
-config names, and a project's own wrangler 3 writes to the live kv and r2 stores by default; a pull
-request's workflow that deploys passes; a word behind an option TOOLS doesn't know is taken for
-that option's value; prisma, drizzle-kit and a bare psql take their database from the environment
-or a file, which isn't read, so `prisma migrate dev` and a psql with no host pass wherever that
-points.
+whole to an option (`doppler run --command`), a commit made through `gh api`, or a package script by
+a name without `deploy`, isn't seen, nor is a deploy in an unquoted heredoc's $(...), and neither is
+one that a merge or a push sets off (those have their own prompts); a tool not in TOOLS passes;
+`wrangler dev` may use live bindings its config names, and a project's own wrangler 3 writes to the
+live kv and r2 stores by default; a pull request's workflow that deploys passes; a word behind an
+option TOOLS doesn't know is taken for that option's value; a user named `op` behind such an option
+(`sudo -u op ls`), an array's `op` that starts it or a line of it, and a variable in `(( op > 1 ))`
+are taken for the tool; prisma, drizzle-kit and a bare psql take their database from the
+environment or a file, which isn't read, so `prisma migrate dev` and a psql with no host pass
+wherever that points.
 
 judge(event) returns (decision, reason) or None. tests/setup/test_outward_guard.py holds the cases.
 """
@@ -208,7 +213,10 @@ GH = verbs("""workflow run, release create, release new, release edit, release u
 GH_API_VALUE = {"-X", "--method", "-f", "--raw-field", "-F", "--field", "-H", "--header", "--input",
                 "-q", "--jq", "-t", "--template", "-p", "--preview", "--cache", "--hostname"}
 ALIASES = {"fly": "flyctl", "ntl": "netlify", "eas-cli": "eas", "firebase-tools": "firebase",
-           "netlify-cli": "netlify", "vc": "vercel", "@railway/cli": "railway"}
+           "netlify-cli": "netlify", "vc": "vercel", "@railway/cli": "railway",
+           "op.exe": "op", "bw.exe": "bw", "@bitwarden/cli": "bw"}
+# Password managers' command line tools, refused whatever they are told to do.
+VAULTS = {"op": "1Password", "bw": "Bitwarden"}
 PUBLISH = {"npm": verbs("publish, unpublish, deprecate, dist-tag add, dist-tag rm, dist-tags add"),
            "pnpm": verbs("publish, unpublish, deprecate, dist-tag add, dist-tag rm"),
            "bun": verbs("publish"),
@@ -222,16 +230,22 @@ RUN_VERBS = {"npm": {"exec", "x"}, "pnpm": {"dlx", "exec"}, "yarn": {"dlx", "exe
 # Programs that run the command among their words, and the words that start it where one must.
 LAUNCHERS = {"uvx": None, "uv": ("run", "tool"), "pipx": ("run",), "poetry": ("run",),
              "dotenv": None, "dotenv-cli": None, "cross-env": None, "cross-env-shell": None,
-             "env-cmd": None, "doppler": ("run",), "infisical": ("run",), "op": ("run",)}
+             "env-cmd": None, "doppler": ("run",), "infisical": ("run",)}
 # The options of a launcher or a runner whose value is no command.
-LAUNCHER_VALUE = {"-w", "--with", "--with-requirements", "--with-editable", "--python", "--extra",
-                  "--group", "--env-file", "--project", "--directory", "--package", "--from"}
+LAUNCHER_VALUE = {"-w", "-p", "--with", "--with-requirements", "--with-editable", "--python",
+                  "--extra", "--group", "--env-file", "--project", "--directory", "--package", "--from"}
 RUNNER_VALUE = {"-p", "--package", "--prefix", "-w", "--workspace", "--filter", "-F", "-C", "--dir",
                 "--cwd"}
 OLD_WRANGLER = re.compile(r"wrangler@\D?[0-3](\.|$)")
 # `command -v x` looks x up. bash_words reads it as a call of x, and too much else relies on that
 # reader to change it for this.
 LOOKUP = re.compile(r"""(?<![\w-])command\s+-[pvV]*[vV]\s+[^;&|()<>\n`"']*""")
+VAULT = re.compile(r"(?<![\w-])(?:op|bw|@bitwarden/cli)(?![\w-])")
+# A bare name just before a `)` or a `()`: a case pattern, one of a regex's choices or a function's
+# definition. Only the word itself is passed over, so no call with arguments is.
+NAMESAKE = re.compile(r"""(?<![\w-])(?:op|bw)
+    (?=["']?\s*(?:\(\s*\)|(?:\|\s*[^\s()|;&<>]+\s*){0,20}\)))""", re.X)
+FILL = re.compile(r"\\.|\$\((?!\()|`", re.S)  # what filled_in looks for in a heredoc
 # A quoted heredoc on a line that names no shell: text, so a tool it names isn't run.
 DOCUMENT = re.compile(r"^(?!.*\b(?:ba|z|da)?sh\b).*<<-?\s*(['\"])(\w+)\1.*\n(?s:.*?)^\s*\2$", re.M)
 PYTHON = re.compile(r"python[\d.]*")
@@ -242,8 +256,8 @@ INSTALLS = {"add", "install", "i", "ci", "remove", "rm", "uninstall", "un", "upd
 HELP = {"--help", "-h"}
 DEPLOY_SCRIPT = re.compile(r"(?<![A-Za-z])deploy(?![a-z])")
 DRY_SCRIPT = re.compile(r"(?<![A-Za-z])dry(?![a-z])")
-RUNNABLE = set(TOOLS) | {"gh"}
-NAMED = set(TOOLS) | set(ALIASES) | set(PUBLISH) | RUNNERS | {"gh", "psql"}
+RUNNABLE = set(TOOLS) | set(VAULTS) | {"gh"}
+NAMED = set(TOOLS) | set(VAULTS) | set(ALIASES) | set(PUBLISH) | RUNNERS | {"gh", "psql"}
 HEADS = NAMED | set(LAUNCHERS) | {"python"} | {f"python3{v}" for v in
                                                 ("", *(f".{n}" for n in range(8, 20)))}
 NAMES = re.compile(r"(?<![\w-])(" + "|".join(sorted(map(re.escape, NAMED), key=len, reverse=True))
@@ -550,6 +564,9 @@ def judge_call(name, args, prefix, cwd):
     """("deny" | "ask", what it does) for one simple command, or None."""
     name, args, env = unwrap(name, args)
     name = ALIASES.get(name, name)
+    if name in VAULTS:
+        return "deny", (f"`{name}` is {VAULTS[name]}'s command line tool, and an unlocked vault "
+                        "answers it with any secret. No session runs it, not even for its version")
     if name == "cargo" and args and args[0].startswith("+"):
         args = args[1:]  # the toolchain
     if name == "psql":  # its -h is the host
@@ -559,7 +576,8 @@ def judge_call(name, args, prefix, cwd):
         return None
     # The texts below name the verb alone: an option or a later word may hold a token.
     if name in PUBLISH and (verb := matched(PUBLISH[name], args)):
-        return "deny", f"`{name} {verb}` changes a public package, which can't be undone"
+        return "deny", (f"`{name} {verb}` changes a public package, which can't be undone. No "
+                        "session publishes packages")
     if name in MANAGERS:
         found = script(name, args)
         return ("ask", f"`{name} {found}` runs a deploy script") if found else None
@@ -631,6 +649,28 @@ def psql_host(args, env):
     return away if re.fullmatch(r"[\w.:-]*", away) else unread
 
 
+def filled_in(shell, text, depth=0):
+    """What the shell runs to fill in text's unquoted heredocs: the inside of each $(...) and
+    `...` in them, also in a heredoc that a $(...) of text holds. Quotes mean nothing there, so
+    each is looked for by itself. shell: bash_words."""
+    if depth > shell.NEST_MAX:
+        raise ValueError(f"substitutions nested over {shell.NEST_MAX} deep")
+    bodies, docs, filled, out = [], [], [], []
+    shell.prepass(text, bodies, docs, filled=filled)
+    for body in bodies:
+        if "<<" in body and VAULT.search(body):
+            out += filled_in(shell, body, depth + 1)
+    for doc in (d for d, fills in zip(docs, filled) if fills):
+        i = 0
+        while m := FILL.search(doc, i):
+            i = m.end()
+            if m[0][0] != "\\":
+                start, i = i, shell.closing(doc, i) if m[0] == "$(" else \
+                    shell.skip_quoted(doc, i, "`")
+                out.append(doc[start:i - 1])
+    return out
+
+
 def judge(event):
     """("deny" | "ask", reason) for a Bash event, or None to let it run."""
     if event.get("tool_name") not in (None, "Bash"):
@@ -645,20 +685,21 @@ def judge(event):
     else:
         try:
             cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else None
-            found = [v for call in load("bash_words").calls(LOOKUP.sub("true ", command), HEADS,
-                                                            cwd)
+            shell = load("bash_words")
+            text = NAMESAKE.sub("x", LOOKUP.sub("true ", command))
+            texts = [text, *(filled_in(shell, text) if VAULT.search(text) else ())]
+            found = [v for t in texts for call in shell.calls(t, HEADS, cwd)
                      if (v := judge_call(*call))]
         except (ValueError, RecursionError) as e:
             if not NAMES.search(DOCUMENT.sub("", command)):
                 return None
             why = f"the command can't be parsed ({type(e).__name__})"
     if why:
-        return "ask", (f"{TAG} It names a tool that can deploy, publish or write to a live "
-                       f"service, and {why}, so it needs Hayden's ok.")
+        return "ask", (f"{TAG} It names a tool that can deploy, publish, write to a live "
+                       f"service or read a password manager, and {why}, so it needs Hayden's ok.")
     denied = [text for kind, text in found if kind == "deny"]
     if denied:
-        return "deny", (f"{TAG} {denied[0]}. No session publishes packages: tell Hayden, who can "
-                        "run it in his own terminal.")
+        return "deny", f"{TAG} {denied[0]}: tell Hayden, who can run it in his own terminal."
     if found:
         return "ask", (f"{TAG} " + "; ".join(text for _, text in found) + ". What it does to the "
                        "people using it can't be undone, so it needs Hayden's ok.")

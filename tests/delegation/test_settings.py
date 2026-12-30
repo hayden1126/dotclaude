@@ -4,6 +4,7 @@ permission rules.
 A wrong type or a missing suffix here fails silently in Claude Code (an unknown value is
 ignored; a hook that exits non-2 doesn't block), so the baseline is pinned by test."""
 import contextlib
+import fnmatch
 import glob
 import importlib.util
 import io
@@ -48,6 +49,10 @@ def matching(kind, command):
 def commands(event, matcher=None):
     return [h["command"] for entry in S["hooks"].get(event, [])
             if matcher is None or entry.get("matcher") == matcher for h in entry["hooks"]]
+
+# Where 1Password's and Bitwarden's command line tools keep their state, by default.
+VAULT_DIRS = {"~/.config/op", "~/.op", "~/.config/Bitwarden CLI",
+              "~/Library/Application Support/Bitwarden CLI"}
 
 
 class Baseline(unittest.TestCase):
@@ -130,7 +135,7 @@ class Baseline(unittest.TestCase):
         self.assertEqual({r.removesuffix("/**") for r in rules if r.endswith("/**")},
                          {"~/.config/gh", "~/.ssh", "~/.aws", "~/.google_workspace_mcp",
                           "~/.config/gcloud", "~/.config/.wrangler", "~/.supabase", "~/.azure",
-                          "~/.gnupg", "~/.okta"})
+                          "~/.gnupg", "~/.okta", "~/.claude/backups", *VAULT_DIRS})
 
     def test_tool_credentials_and_shell_history_are_read_protected(self):
         # Sandbox audit, 2026-10-04. `claude` and `codex` run outside the sandbox, so they
@@ -140,6 +145,32 @@ class Baseline(unittest.TestCase):
                   "~/.azure", "~/.claude.json", "~/.codex/config.toml", "~/.zsh_history",
                   "~/.bash_history"):
             self.assertIn(p, deny)
+
+    def test_the_password_managers_folders_are_read_protected(self):
+        # outward_guard refuses their tools by name, which a script file gets past.
+        self.assertLessEqual(VAULT_DIRS, set(S["sandbox"]["filesystem"]["denyRead"]))
+
+    def test_the_copies_of_claude_json_are_read_protected_too(self):
+        # Claude Code keeps rolling backups of ~/.claude.json, a save that is cut off leaves a
+        # .tmp file, and people copy it by hand. A pattern in denyRead covers what exists as each
+        # sandboxed command starts. The folder is named whole: the backups in it come and go, and
+        # a match that vanishes between the listing and the mount stops the command (bwrap).
+        deny = S["sandbox"]["filesystem"]["denyRead"]
+        for p in ("~/.claude.json?*", "~/.claude/.claude.json", "~/.claude/.claude.json?*",
+                  "~/.claude/backups"):
+            self.assertIn(p, deny)
+            for tool in ("Read", "Edit"):
+                rule = p + "/**" if p.endswith("backups") else p
+                self.assertIn(f"{tool}({rule})", S["permissions"]["deny"])
+        # Each file keeps its own entry beside its pattern, so it stays hidden if patterns stop.
+        patterns = [p for p in deny if re.search(r"[*?\[]", p)]
+        self.assertEqual(patterns, ["~/.claude.json?*", "~/.claude/.claude.json?*"])
+        for pattern in patterns:
+            file = pattern.removesuffix("?*")
+            self.assertIn(file, deny)
+            self.assertFalse(fnmatch.fnmatchcase(file, pattern))
+            for end in (".bak-1", ".pre-x", ".tmp.12.ab", "~", "-old"):
+                self.assertTrue(fnmatch.fnmatchcase(file + end, pattern), end)
 
     def test_tmux_state_and_sounds_are_wired_once(self):
         # tmux-state.sh exits at once outside a tab, so every machine carries it. The permission
@@ -953,7 +984,8 @@ class Baseline(unittest.TestCase):
     HOME_DIRS = ("~/.local", "~/.config", "~/.ssh", "~/.bun", "~/.cargo", "~/.rustup", "~/.npm",
                  "~/.pub-cache", "~/.oh-my-zsh", "~/.codex", "~/.agents", "~/.vscode-server",
                  "~/bin", "~/node_modules", "~/.aws", "~/.google_workspace_mcp", "~/.docker",
-                 "~/.supabase", "~/.azure")
+                 "~/.supabase", "~/.azure", "~/.op",
+                 "~/Library/Application Support/Bitwarden CLI")
     CACHES = ("uv", "pip", "pnpm", "node", "node-gyp", "ms-playwright", "go-build", "puppeteer",
               "google-chrome-for-testing-headless", "pipx")
     HOME_FILES = (".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".bashrc",
@@ -1645,7 +1677,8 @@ class GuardLinesWithNoShim(unittest.TestCase):
         self.check("overwrite-guard", [
             ("Bash", {"command": c}, rc) for c, rc in (
                 ("echo x > f", 2), ("ls | tee f", 2), ("tee f < g", 2), ("teeth", 0), ("ls", 0),
-                ("make >&1.log", 2), ("a 2>&1 | b", 0), ("a >&2\nb", 0), ("a >&2; b 2>&1", 0), ("a >> f 2>&1", 0),
+                ("make >&1.log", 2), ("a >&2026-12-21", 2), ("a 2>&1-2; b", 2), ("a >&2|tee f", 2),
+                ("a >&-|tee f", 2), ("a >&-; b", 0), ("a 2>&1 | b", 0), ("a >&2\nb", 0), ("a >&2; b 2>&1", 0), ("a >> f 2>&1", 0),
                 ("a > /dev/null", 0), ("echo committee", 0))] + [
             ("Write", {"file_path": p, "content": 'x "file_path": "/etc/passwd" >'}, rc)
             for p, rc in ((self.full, 2), (self.full + ".new", 0), (self.home + '/a"b', 2))])

@@ -1126,8 +1126,8 @@ class Analyzer:
     # ------------------------------------------------ file tools
 
     def read_denied(self):
-        return [expand(x, self.home) for x in
-                self.p["protect"]["read_denied"] + self.sandbox["denyRead"]]
+        return [p for x in self.p["protect"]["read_denied"] + self.sandbox["denyRead"]
+                for p in dc.with_matches(expand(x, self.home))]
 
     def check_read_path(self, path):
         p = resolve(expand(path, self.home), self.cwd)

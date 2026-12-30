@@ -494,8 +494,8 @@ class Base(LanesRepo):
             self.assertIn(" in tab 3: ", m[-1])
         if toast:
             (argv,) = self.toasts()
-            self.assertEqual(argv[:-1], ["powershell.exe", "-ExecutionPolicy", "Bypass", "-File",
-                                         WINPATH, *(["-Silent"] if silent else []), "-Message"])
+            self.assertEqual(argv[:-1], ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                                         "-File", WINPATH, *(["-Silent"] if silent else []), "-Message"])
             # The toast names the window too: no status bar beside it says which tab.
             self.assertIn(words.replace(" in tab 3: ", " in tab 3 ([repo] chart work): "),
                           argv[-1])
@@ -1429,7 +1429,7 @@ class Plain(Base):
         for m in self.notices():
             self.assertIn('monitor "##(touch pwned) ##{pane_id} %%H" (m1)', m[-1])
         (toast,) = self.toasts()
-        self.assertIn('monitor "#(touch pwned) #{pane_id} %H" (m1)', toast[6])
+        self.assertIn('monitor "#(touch pwned) #{pane_id} %H" (m1)', toast[-1])
 
     def test_a_wait_is_named_from_the_records_tasks(self):
         self.stop_waits = ["shell"]
