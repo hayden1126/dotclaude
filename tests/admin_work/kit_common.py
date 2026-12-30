@@ -30,6 +30,12 @@ def load_kit():
 kit = load_kit()
 
 
+def with_steps(steps):
+    """The starter with other steps and no old key."""
+    text = JOB.read_text()
+    return text[:text.index("def steps(job):")] + steps + text[text.index("def left_for_you(job):"):]
+
+
 class Workdir(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="admin-kit-test-"))

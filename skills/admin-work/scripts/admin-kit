@@ -273,7 +273,7 @@ class Bench:
 
     def talk(self, proc, main, confirm, word, stop_at_question):
         """Answer the script's questions until it ends."""
-        output, seen, stopped = "", 0, False
+        output, seen, stopped = "", 0, 0.0
         deadline = time.monotonic() + RUN_SECONDS
         while time.monotonic() < deadline:
             if select.select([main], [], [], 0.02)[0]:
@@ -287,13 +287,17 @@ class Bench:
                 output += data.decode(errors="replace").replace("\r", "")
             elif proc.poll() is not None:
                 return output, False
-            if not stopped and (self.root / "hanging").exists():
-                stopped = True
+            # One Ctrl+C can land just before Python starts to wait, and is then seen only at the
+            # next key. A person presses it again, so this does too.
+            now = time.monotonic()
+            if (now - stopped > 3 if stopped else (self.root / "hanging").exists()):
+                stopped = now
                 os.write(main, b"\x03")
             tail = output[seen:]
             answer = None
             if tail.endswith("Press Enter to start, or type no: "):
                 answer = "\x03" if stop_at_question else confirm
+                stopped = now if stop_at_question else stopped
             elif tail.endswith("(hidden), then Enter: "):
                 answer = self.keys["TYPED"] + "\n"
             elif asked := re.search(r"Type (.+?) to switch off .*: $", tail):

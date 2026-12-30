@@ -16,7 +16,7 @@ BREAKS = [
      'a normal run'),
     ("a failed call is ignored",
      'raise Stop("`%s` failed with', 'return done.stdout\n        raise Stop("`%s` failed with',
-     "it reported success",
+     "it went on changing things",
      'refused, start: keyshop login'),
     ("a refusal counts as not there yet",
      "if absent and absent in done.stderr + done.stdout:", "if absent:", "it reported success",
