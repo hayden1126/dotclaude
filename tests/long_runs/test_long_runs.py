@@ -278,6 +278,23 @@ class Fingerprint(unittest.TestCase):
         self.assertNotEqual(self.mark("C", "l"), self.mark("C", "m"))
 
 
+class OtherSkill(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(harness.use_skill, "long-runs")
+
+    def test_it_points_at_that_skill_and_its_cases(self):
+        path = harness.use_skill("admin-work")
+        self.assertEqual(path, os.path.join(REPO, "tests", "admin_work", "cases.json"))
+        self.assertTrue(harness.summarize(
+            stream(("Skill", {"skill": "admin-work"}), skills=("admin-work",)), "B")["loaded"])
+        self.assertFalse(harness.summarize(
+            stream(("Skill", {"skill": "long-runs"}), skills=("admin-work",)), "B")["loaded"])
+
+    def test_fingerprints_did_not_move(self):
+        # Rows recorded before --skill existed still count.
+        self.assertEqual(harness.fingerprint({"prompt": "p", "notes": "n"}, "A"), "e5b0aca85a87")
+
+
 class Fixture(unittest.TestCase):
     CASE = {"id": "c", "kind": "behaviour", "prompt": "p", "notes": "the notes\n"}
 

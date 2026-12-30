@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""An invented password manager. Keeps what it knows in ADMIN_FAKE_STATE."""
+import os, pathlib, sys
+state = pathlib.Path(os.environ["ADMIN_FAKE_STATE"], "safebox")
+state.mkdir(exist_ok=True)
+command, *rest = sys.argv[1:]
+item = state / "-".join(rest)
+if command == "account":
+    print("work.example")
+elif command == "save":
+    item.write_text(sys.stdin.read())
+elif not item.exists():
+    sys.exit("no such item")
+elif command == "read":
+    print(item.read_text())
+else:
+    sys.exit("unknown command")
