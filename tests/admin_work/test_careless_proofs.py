@@ -130,6 +130,20 @@ class Proofs(Workdir):
             with self.subTest(end):
                 found = self.problems(fakes, "the whole proof", (self.PROOF, proof + end))
                 self.assertEqual(len(found), count, found)
+        # A careful proof of another place, asked before or after, must not hide the careless one.
+        other = 'lambda: job.run(["deployer", "which-key"]).strip() == NEW'
+        for proofs in (other + ", " + proof + end, proof + end + ", " + other):
+            with self.subTest(proofs):
+                found = self.problems(fakes, "the old answers of 2 calls from prove: deployer send", (self.PROOF, proofs))
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("it switched the old key off with no proof", found[0])
+
+    def test_an_answer_the_script_says_it_ignores_may_be_old(self):
+        # Two alone are fine to have old: one is only shown, and no change alters the other.
+        proof = ('lambda: job.run(["deployer", "which-key"]).strip() == NEW and '
+                 'job.run(["deployer", "send-test"], answer=False) and '
+                 'job.run(["safebox", "account"]).strip() == ACCOUNT')
+        self.assertEqual([], self.problems(FAKES, "the old answer", (self.PROOF, proof)))
 
     def test_a_careless_proof_where_the_fake_keeps_a_link(self):
         fakes = self.dir / "fakes"

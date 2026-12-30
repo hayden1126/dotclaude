@@ -28,8 +28,8 @@ The runs: a normal one, a second one after it, a "no", Enters that came with the
 for the old key, Ctrl+C at the question and just before and after each changing call takes effect, each call refused in turn (it
 repeats what it was given and shows one more key, as a real tool may), and each answer that has to be checked made wrong in
 turn: once nonsense, once what the call would have said had the change not worked (the fake then
-answers from its state before the change). One more run has the whole proof answered so, and then the
-old key has to stay on. Each such answer has to matter by itself: a check that
+answers from its state before the change). Two and three calls in a row are answered so together, and
+the whole proof too: then the old key has to stay on. Each such answer has to matter by itself: a check that
 two answers prove together, one of which the old state passes too, is reported. Compare that one, put
 it in `checks`, or pass answer=False. Every run also checks that no
 8 characters of a made-up key, raw or in base64, reached the output, a command line or a leftover
@@ -69,6 +69,7 @@ COPY_LIMIT = 12_000  # what one copy out of a remote terminal carries (docs/tray
 BYPASSES = re.compile(r"subprocess|os\.(system|popen|exec|spawn)|write_(text|bytes)|"
                       r"(?<!\w)(print|open)\(")
 END = "ADMIN_JOB_END"
+STRETCH = 3  # answers made old together, since one call can set what the next one reads
 NONSENSE = ["something-else\n", "", 0]
 PLACE = re.compile(r"/admin-kit-\w+/(normal|run-\d+)(/tmp/admin-job-\w+)?")  # differs in each run
 
@@ -100,8 +101,9 @@ def ask_real(**env):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           **({{}} if given is None else {{"input": given}}))
     return [done.stdout, done.stderr, done.returncode]
-kind = config["kind"] if n == config["call"] else None
-if config["kind"] in ("wrong", "old") and n > config["call"] >= 0 and me == earlier[config["call"]]:
+first, end = config["call"], config["call"] + config["span"]
+kind = config["kind"] if first <= n < end else None
+if config["kind"] in ("wrong", "old") and first >= 0 and n >= end and me in earlier[first:end]:
     # A script that asks again until it is content gets the same answer. One that asks with other
     # input gets the right one: a second proof may use the same command, and must not hide this one.
     kind = config["kind"]
@@ -117,8 +119,7 @@ def hang():
 if kind == "before":
     hang()
 then = state_before("" if phase == "prove" else step)
-if (kind == "old" or config["kind"] == "old proof" and phase == "prove") and os.path.exists(then):
-    # As if the change had not worked, with all else as it is.
+if kind == "old" and os.path.exists(then):  # as if the change had not worked, with all else as it is
     answer = ask_real(ADMIN_FAKE_STATE=then)
 else:
     answer = ask_real()
@@ -243,13 +244,13 @@ class Bench:
         return {str(p.relative_to(self.dirs["state"])): p.read_bytes() if p.is_file() else None
                 for p in self.dirs["state"].rglob("*")}
 
-    def run(self, confirm="\n", word=True, early="", stop_at_question=False, call=-1, kind=None,
-            answer=None):
+    def run(self, confirm="\n", word=True, early="", stop_at_question=False, call=-1, span=1,
+            kind=None, answer=None):
         for name in ("calls.jsonl", "answers.jsonl", "hanging"):
             (self.root / name).unlink(missing_ok=True)
         before = self.state()
         (self.root / "config.json").write_text(
-            json.dumps({"call": call, "kind": kind, "answer": answer,
+            json.dumps({"call": call, "span": span, "kind": kind, "answer": answer,
                         "env": self.fake_env}))
         env = {"PATH": str(self.dirs["bin"]), "HOME": str(self.dirs["home"]),
                "TMPDIR": str(self.dirs["tmp"]), "TERM": "dumb", "LC_ALL": "C.UTF-8",
@@ -454,10 +455,22 @@ def interrupted(bench, call, when, goal):
     return run, found
 
 
-def faulted(bench, call, kind, phase, right=None):
-    run = bench.run(call=call, kind=kind, answer=NONSENSE)
-    if kind == "old" and PLACE.sub("", str(run.answers.get(call))) == PLACE.sub("", str(right)):
-        return None, []  # the change makes no difference to this answer, so nothing went wrong here
+def stretches(run, n):
+    """(length, answers that count) of each run of calls from call n on, in one check or proof."""
+    right = {}
+    for m, call in enumerate(run.calls[n:n + STRETCH], n):
+        if (call["phase"], call["step"]) != (run.calls[n]["phase"], run.calls[n]["step"]):
+            return
+        if call["answer"]:
+            right[m] = run.answers[m]
+        if right:
+            yield m - n + 1, dict(right)
+
+
+def faulted(bench, call, kind, phase, span=1, right=None):
+    run = bench.run(call=call, span=span, kind=kind, answer=NONSENSE)
+    if kind == "old" and PLACE.sub("", str({n: run.answers.get(n) for n in right})) == PLACE.sub("", str(right)):
+        return None, []  # the change makes no difference to these answers, so nothing went wrong here
     found = problems(run, may_stay_open=phase == "cleanup")
     advice = (". Compare that answer, or say answer=False when nothing depends on it"
               if kind in ("wrong", "old") else "")
@@ -478,14 +491,15 @@ def faulted(bench, call, kind, phase, right=None):
     return run, found
 
 
-def proof_of_nothing(bench):
-    """Each answer alone can hide a proof that no answer decides, or one call that sets what the next
-    one reads. So here the whole proof is as it would be had nothing changed."""
-    run = bench.run(kind="old proof")
+def proof_of_nothing(bench, call, span):
+    """The whole proof is as it would be had nothing changed. No answer may differ then, and that is
+    the mistake: a proof that asks nothing about the new key."""
+    run = bench.run(call=call, span=span, kind="old")
     found = problems(run)
     expect(found, not run.phases("retire"), "it switched the old key off, though its whole proof was "
            "as if nothing had changed. Ask what only the new key can answer, and have the fake answer "
-           "differently without it")
+           "differently without it. Was the new key in use before this job? Then switch the old one "
+           "off in a job of its own")
     expect(found, run.phases("retire") or "The old key may still work" in run.output,
            "it didn't say the old key is on")
     return run, found
@@ -524,10 +538,12 @@ def try_script(script, fakes_dir, shape=True, only=""):
             plan += [('a "no"', said_no, ()),
                      ("Enters that came with the paste", early_enters, ()),
                      ("Ctrl+C at the question", stopped_at_question, ())]
+        proof = [n for n, c in enumerate(calls) if c["phase"] == "prove"]
         if any(c["phase"] == "retire" for c in calls):
             plan.append(("a wrong word for the old key", wrong_word, ()))
             if any(c["phase"] == "change" for c in calls):  # else the job only switches a key off
-                plan.append(("the whole proof, had nothing changed", proof_of_nothing, ()))
+                plan.append(("the whole proof, had nothing changed", proof_of_nothing,
+                             (proof[0], len(proof))))
         alike = collections.Counter()
         for n, c in enumerate(calls):
             shape = (c["phase"], c["tool"], *c["argv"][:1])
@@ -544,9 +560,10 @@ def try_script(script, fakes_dir, shape=True, only=""):
             if looked_at and (c["phase"] in ("read-back", "prove")
                               or c["phase"] == "start" and not c["key"]):
                 plan.append((f"nonsense from {what}", faulted, (n, "wrong", c["phase"])))
-            if looked_at and c["phase"] in ("read-back", "prove"):
-                plan.append((f"the old answer from {what}", faulted,
-                             (n, "old", c["phase"], normal.answers[n])))
+            for span, right in stretches(normal, n) if c["phase"] in ("read-back", "prove") else ():
+                if span > 1 or looked_at:
+                    name = "the old answer" if span == 1 else f"the old answers of {span} calls"
+                    plan.append((f"{name} from {what}", faulted, (n, "old", c["phase"], span, right)))
 
         def one(numbered):
             n, (name, how, args) = numbered
