@@ -65,22 +65,25 @@ BYPASSES = re.compile(r"subprocess|os\.(system|popen|exec|spawn)|write_(text|byt
 END = "ADMIN_JOB_END"
 
 WRAPPER = '''#!{python} -I
-import json, os, subprocess, sys, time
+import hashlib, json, os, subprocess, sys, time
 bench, tool, real = {bench!r}, {tool!r}, {real!r}
 config = json.load(open(bench + "/config.json"))
+given = None if sys.stdin.isatty() else sys.stdin.read()
+env = sorted(item for item in os.environ.items() if not item[0].startswith("ADMIN_JOB_"))
 with open(bench + "/calls.jsonl", "a+") as log:
     log.seek(0)
     n = len(log.readlines())
     log.write(json.dumps(dict(tool=tool, argv=sys.argv[1:], phase=os.environ.get("ADMIN_JOB_PHASE"),
                              step=os.environ.get("ADMIN_JOB_STEP"),
                              key=bool(os.environ.get("ADMIN_JOB_KEY")),
-                             answer=bool(os.environ.get("ADMIN_JOB_ANSWER")))) + "\\n")
+                             answer=bool(os.environ.get("ADMIN_JOB_ANSWER")),
+                             given=hashlib.sha256(repr((given, env)).encode()).hexdigest())) + "\\n")
 me = [tool, sys.argv[1:], os.environ.get("ADMIN_JOB_PHASE"), os.environ.get("ADMIN_JOB_STEP")]
 kind = config["kind"] if n == config["call"] else None
 if config["kind"] == "wrong" and n > config["call"] >= 0 and me == config["me"]:
     kind = "wrong"  # a script that asks again until it is content gets the same answer
 if kind == "refuse":
-    given = "" if sys.stdin.isatty() else sys.stdin.read()
+    given = given or ""
     if given or os.environ.get("ADMIN_JOB_KEY"):  # one the script has not seen, so can't mask
         given += " " + config["env"]["ADMIN_FAKE_KEY_5"]
     # The words are ones a real refusal uses, so a loose `absent` takes them for "not there yet".
@@ -91,7 +94,8 @@ def hang():
 if kind == "before":
     hang()
 done = subprocess.run([real] + sys.argv[1:], env=dict(os.environ, **config["env"]),
-                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                      **({{}} if given is None else {{"input": given}}))
 if kind == "after":
     hang()
 answer = [done.stdout, done.stderr, done.returncode]
@@ -335,7 +339,9 @@ def first_runs(bench):
     expect(found, normal.done and normal.code == 0, f"it didn't finish (exit {normal.code})")
     done = {}
     for c in normal.phases("change"):
-        done.setdefault(c["step"], []).append([c["tool"], c["argv"]])
+        done.setdefault(c["step"], []).append([c["tool"], c["argv"], c["given"]])
+    planned = re.findall(r"^  will do: (.*)$", normal.output, re.M)
+    expect(found, len(planned) == len(set(planned)), "two steps have the same name")
     names = list(done)
     for n, name in enumerate(names):
         for other in names[:n]:

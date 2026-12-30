@@ -147,7 +147,7 @@ class Job:
         value = value.strip() + "\n" if "\n" in value.strip() else value.strip("\r\n")
         if len(value.strip()) < 8:
             raise Stop("A key came back empty, or with under 8 characters: too short to keep out of "
-                       "what this prints. Move that one by hand.")
+                       "what this prints. Move that one by hand, and take it out of this script.")
         self._keys = sorted(set(self._keys + forms(value.strip())), key=len, reverse=True)
         return value
 
@@ -227,15 +227,16 @@ class Job:
         raise Stop("`%s` failed with code %s: %s" % (name, done.returncode, why))
 
     def wait_for(self, check, seconds=120):
-        """Ask until `check` answers True, for a change that takes a while to be seen."""
-        if os.environ.get("ADMIN_JOB_NO_WAIT"):  # set by admin-kit: two tries, no pause
-            return check() or check()
-        for left in range(seconds, -1, -5):
-            if check():
-                return True
-            if left:
-                time.sleep(5)
-        return False
+        """Ask until `check` answers True, for a change that takes a while to be seen. Before the
+        change there is nothing to wait for, so then it asks once, as it does under admin-kit."""
+        if self.phase == "check" or os.environ.get("ADMIN_JOB_NO_WAIT"):
+            seconds = 0
+        while not check():
+            if seconds <= 0:
+                return False
+            time.sleep(min(5, seconds))
+            seconds -= 5
+        return True
 
     def at_end(self, name, do):
         """Runs however the job ends. Register it before the thing it undoes."""
@@ -350,6 +351,7 @@ def work(job):
         job.say("  done: %s" % step.name)
     if old:
         replace_old(job, old)
+    job.phase = "after"
     job.left.extend(left_for_you(job))
     job.say("Done: %d changed, %d already done." % (job.changed, len(plan) - len(todo)))
     return 0

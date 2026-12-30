@@ -84,6 +84,29 @@ def old_key(job):
         self.assertIn("     (left out: 3 more calls like safebox save in change)", lines)
         self.assertEqual(lines[-1], "admin-kit: 2 of 2 runs held")
 
+    def test_a_loop_whose_items_differ_only_on_stdin_or_in_env(self):
+        save = '["safebox", "save", VAULT, name], stdin="note " + name'
+        by_env = '["safebox", "save", VAULT], env={"ITEM": name}'
+        fakes = self.fakes(("safebox", "item = state /", """if command == "save" and len(rest) == 1:
+    given = sys.stdin.read()
+    name = os.environ.get("ITEM") or given.split()[1]
+    (state / f"{rest[0]}-{name}").write_text("note " + name)
+    sys.exit()
+item = state /"""))
+        path = self.dir / "job.py"
+        for how in ('["safebox", "save", VAULT], stdin="note " + name', by_env):
+            with self.subTest(how):
+                self.assertEqual(self.ITEMS.count(save), 1)
+                path.write_text(with_steps(self.ITEMS.replace("COUNT", "2").replace(save, how)))
+                self.assertHolds(path, fakes, "change")
+
+    def test_a_call_for_the_last_lines_with_an_old_key_that_stays(self):
+        self.assertHolds(self.job(
+            ('proofs=[lambda: job.run(["deployer", "send-test"]).strip() == "sent with " + NEW]',
+             "proofs=[]"),
+            ("    return []\n", '    return job.run(["keyshop", "list"], answer=False).split()\n')),
+            FAKES, "after")
+
     def test_a_job_that_finds_a_lost_key_and_says_what_to_do(self):
         old = "        return stored is not None and made in ([], [stored])"
         self.assertHolds(self.job((old, '        if stored is None and NEW in job.run(["keyshop", "list"]).split():\n'

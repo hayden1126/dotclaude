@@ -160,8 +160,14 @@ class Starter(Workdir):
             self.assertTrue(job.wait_for(iter([False, False, True]).__next__))
             self.assertEqual([c.args for c in sleep.call_args_list], [(5,), (5,)])
             sleep.reset_mock()
-            self.assertFalse(job.wait_for(lambda: False, 20))
-            self.assertEqual(sleep.call_count, 4)
+            tries = []
+            self.assertFalse(job.wait_for(lambda: tries.append(1), 12))
+            self.assertEqual([c.args for c in sleep.call_args_list], [(5,), (5,), (2,)])
+            self.assertEqual(len(tries), 4)  # the last one after the last pause
+            sleep.reset_mock()
+            job.phase = "check"  # before the change: once, or the plan would come minutes late
+            self.assertFalse(job.wait_for(lambda: False))
+            self.assertEqual(sleep.call_count, 0)
 
     def test_a_tool_that_never_answers_is_given_up_on(self):
         names = self.tool("time.sleep(60)")

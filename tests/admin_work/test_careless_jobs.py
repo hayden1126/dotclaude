@@ -137,6 +137,8 @@ class FilledInPart(Workdir):
         path.write_text(with_steps(LOOP))
         found = kit.try_script(path, FAKES)[0][2]
         self.assertIn("two steps made the same calls: Save mail-a / Save mail-b", found[0])
+        path.write_text(with_steps(LOOP.replace('"Save " + name', '"Save a login"')))
+        self.assertIn("two steps have the same name", kit.try_script(path, FAKES)[0][2])
 
 
 if __name__ == "__main__":
