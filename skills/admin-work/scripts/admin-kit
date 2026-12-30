@@ -17,7 +17,9 @@ or counts, since the state after an interrupted job and a rerun has to equal a n
 
 What a fake gets in its environment:
   ADMIN_FAKE_STATE         a folder to keep its state in; it lasts across a rerun
-  ADMIN_FAKE_OPEN          put a file here while a temporary sign-in is open, remove it at sign-out
+  ADMIN_FAKE_OPEN          put a file here while a temporary sign-in is open, remove it at sign-out.
+                           Never keep one in ADMIN_FAKE_STATE: the old answers below are asked
+                           of the state before a change, which would not be signed in
   ADMIN_FAKE_KEY_1 to _5   the made-up keys to hand out. They are what is searched for afterwards,
                            so a fake never invents one of its own
   ADMIN_FAKE_TYPED         the made-up key that is pasted when the script asks for one
@@ -25,7 +27,8 @@ What a fake gets in its environment:
 The runs: a normal one, a second one after it, a "no", Enters that came with the paste, a wrong word
 for the old key, Ctrl+C at the question and just before and after each changing call takes effect, each call refused in turn (it
 repeats what it was given and shows one more key, as a real tool may), and each answer that has to be checked made wrong in
-turn: once nonsense, once what the same call said before the change. Every run also checks that no
+turn: once nonsense, once what the call would have said had the change not worked (in the normal run
+the fake answers such a call a second time, from a copy of its state before the change). Every run also checks that no
 8 characters of a made-up key, raw or in base64, reached the output, a command line or a leftover
 file, and that nothing stayed signed in. A report names where a key got out, never the key.
 
@@ -63,10 +66,9 @@ COPY_LIMIT = 12_000  # what one copy out of a remote terminal carries (docs/tray
 BYPASSES = re.compile(r"subprocess|os\.(system|popen|exec|spawn)|write_(text|bytes)|"
                       r"(?<!\w)(print|open)\(")
 END = "ADMIN_JOB_END"
-KEPT = ("home", "tmp", "state", "open", "fakes-home")  # where a tool or a fake keeps things
 
 WRAPPER = '''#!{python} -I
-import hashlib, json, os, shutil, subprocess, sys, time
+import hashlib, json, os, shutil, subprocess, sys, tempfile, time
 bench, tool, real = {bench!r}, {tool!r}, {real!r}
 config = json.load(open(bench + "/config.json"))
 given = None if sys.stdin.isatty() else sys.stdin.read()
@@ -81,12 +83,29 @@ with open(bench + "/calls.jsonl", "a+") as log:
                          answer=bool(os.environ.get("ADMIN_JOB_ANSWER")),
                          given=hashlib.sha256(repr((given, env)).encode()).hexdigest())) + "\\n"
     log.write(me)
-with open(bench + "/given.jsonl", "a") as log:  # to ask the same thing again, as of before
-    log.write(json.dumps([given, dict(env)]) + "\\n")
-if (os.environ.get("ADMIN_JOB_PHASE") in ("change", "retire")
-        and not os.path.exists(bench + "/before")):
-    for name in {kept!r}:  # signed in, and nothing changed yet
-        shutil.copytree(bench + "/" + name, bench + "/before/" + name, symlinks=True)
+phase, step = (os.environ.get("ADMIN_JOB_" + name, "") for name in ("PHASE", "STEP"))
+def state_before(what):
+    return bench + "/before/" + hashlib.sha256(what.encode()).hexdigest()
+if phase in ("change", "retire"):  # keep what is true before the first change, and before each step
+    for what in ("", step):
+        if not os.path.exists(state_before(what)):
+            shutil.copytree(config["env"]["ADMIN_FAKE_STATE"], state_before(what))
+def ask_real(**env):
+    done = subprocess.run([real] + sys.argv[1:], env=dict(os.environ, **dict(config["env"], **env)),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          **({{}} if given is None else {{"input": given}}))
+    return [done.stdout, done.stderr, done.returncode]
+old = state_before("" if phase == "prove" else step)
+if (config["kind"] is None and phase in ("read-back", "prove") and os.environ.get("ADMIN_JOB_ANSWER")
+        and os.path.exists(old)):
+    # The answer if the change had not worked: the state of then, and all else as it is now, the
+    # sign-ins too. Asked of copies, so that asking twice leaves no trace.
+    with tempfile.TemporaryDirectory(dir=bench) as copies:
+        shutil.copytree(old, copies + "/state")
+        shutil.copytree(config["env"]["ADMIN_FAKE_OPEN"], copies + "/open")
+        answer = ask_real(ADMIN_FAKE_STATE=copies + "/state", ADMIN_FAKE_OPEN=copies + "/open")
+    with open(bench + "/old.jsonl", "a") as log:
+        log.write(json.dumps([n, answer]) + "\\n")
 kind = config["kind"] if n == config["call"] else None
 if config["kind"] == "wrong" and n > config["call"] >= 0 and me == earlier[config["call"]]:
     # A script that asks again until it is content gets the same answer. One that asks with other
@@ -103,12 +122,9 @@ def hang():
     time.sleep(300)
 if kind == "before":
     hang()
-done = subprocess.run([real] + sys.argv[1:], env=dict(os.environ, **config["env"]),
-                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                      **({{}} if given is None else {{"input": given}}))
+answer = ask_real()
 if kind == "after":
     hang()
-answer = [done.stdout, done.stderr, done.returncode]
 if kind == "wrong":
     answer = config["answer"]
 with open(bench + "/answers.jsonl", "a") as log:
@@ -170,10 +186,10 @@ def check_shape(text):
 class Run:
     """One run of the script, and what it left behind."""
 
-    def __init__(self, output, code, calls, answers, given, leaks, leftovers, still_open,
+    def __init__(self, output, code, calls, answers, old, leaks, leftovers, still_open,
                  timed_out, changed, state):
         self.output, self.code, self.calls, self.answers = output, code, calls, answers
-        self.given = given  # [stdin, environment] of each call
+        self.old = old  # what each read-back and proof would have heard had nothing changed
         self.leaks, self.leftovers, self.still_open = leaks, leftovers, still_open
         self.timed_out, self.changed, self.state = timed_out, changed, state
 
@@ -210,7 +226,7 @@ class Bench:
             subprocess.run([seed], env=self.fake_env, check=True, timeout=RUN_SECONDS)
         for fake in self.fakes.values():
             wrapper = self.dirs["bin"] / fake.name
-            wrapper.write_text(WRAPPER.format(python=sys.executable, bench=str(root), kept=KEPT,
+            wrapper.write_text(WRAPPER.format(python=sys.executable, bench=str(root),
                                               tool=fake.name, real=str(fake)))
             wrapper.chmod(0o755)
 
@@ -225,26 +241,13 @@ class Bench:
         return re.sub("\0+", "[made-up key]",
                       "".join("\0" if n in marked else c for n, c in enumerate(text)))
 
-    def ask_before(self, call, given):
-        """What the fake says to this call of the first run when nothing has been changed yet:
-        [output, error, exit code]. None when no change came. Puts the bench back to that moment."""
-        if not (self.root / "before").exists():
-            return None
-        for name in KEPT:
-            shutil.rmtree(self.dirs[name])
-            shutil.copytree(self.root / "before" / name, self.dirs[name], symlinks=True)
-        done = subprocess.run([self.fakes[call["tool"]], *call["argv"]], input=given[0] or "",
-                              env={**given[1], **self.fake_env}, text=True, capture_output=True,
-                              timeout=RUN_SECONDS)
-        return [done.stdout, done.stderr, done.returncode]
-
     def state(self):
         return {str(p.relative_to(self.dirs["state"])): p.read_bytes() if p.is_file() else None
                 for p in self.dirs["state"].rglob("*")}
 
     def run(self, confirm="\n", word=True, early="", stop_at_question=False, call=-1, kind=None,
             answer=None):
-        for name in ("calls.jsonl", "answers.jsonl", "given.jsonl", "hanging"):
+        for name in ("calls.jsonl", "answers.jsonl", "old.jsonl", "hanging"):
             (self.root / name).unlink(missing_ok=True)
         before = self.state()
         (self.root / "config.json").write_text(
@@ -269,10 +272,10 @@ class Bench:
                 pass
             proc.wait()
             os.close(main)
-        calls, answers, given = ([json.loads(line) for line in log.read_text().splitlines()]
+        calls, answers, old = ([json.loads(line) for line in log.read_text().splitlines()]
                           if log.exists() else []
-                          for log in (self.root / name for name in ("calls.jsonl", "answers.jsonl", "given.jsonl")))
-        answers = dict(answers)
+                          for log in (self.root / name for name in ("calls.jsonl", "answers.jsonl", "old.jsonl")))
+        answers, old = dict(answers), dict(old)
         leaks = [f"output line {n}" for n, line in enumerate(output.splitlines(), 1)
                  if self.leaked(line)]
         leaks += [f"the command line of {c['tool']}" for c in calls if self.leaked(" ".join(c["argv"]))]
@@ -290,7 +293,7 @@ class Bench:
         for name in still_open:
             (self.dirs["open"] / name).unlink()
         after = self.state()
-        return Run(self.hide(output), proc.returncode, calls, answers, given, leaks, leftovers,
+        return Run(self.hide(output), proc.returncode, calls, answers, old, leaks, leftovers,
                    still_open, timed_out, before != after, after)
 
     def talk(self, proc, main, confirm, word, stop_at_question):
@@ -475,23 +478,18 @@ def faulted(bench, call, kind, phase, answer=None):
     return run, found
 
 
-def wrong_answers(run, n, bench):
-    """(what, answer) for a call whose answer the script has to look at: nonsense, and what the same
-    call said before the change. An earlier call of the run knows that, else the fakes as they were."""
-    calls, answers = run.calls, run.answers
-    call, right = calls[n], answers[n]
+def wrong_answers(run, n):
+    """(what, answer) for a call whose answer the script has to look at: nonsense, and what the
+    call would have said had the change not worked."""
+    call, right = run.calls[n], run.answers[n]
     if not call["answer"] or not right[0].strip():
         return  # one that answers by failing is covered by the refusals
     if call["phase"] == "start" and not call["key"]:
         yield "nonsense from", ["something-else\n", "", 0]
     if call["phase"] in ("read-back", "prove"):
         yield "nonsense from", ["something-else\n", "", 0]
-        same = (m for m in range(n) if all(calls[m][part] == call[part]
-                                           for part in ("tool", "argv", "given")))
-        first = next(same, None)
-        old = answers[first] if first is not None else bench.ask_before(call, run.given[n])
-        if old not in (None, right):
-            yield "the old answer from", old
+        if run.old.get(n, right) != right:
+            yield "the old answer from", run.old[n]
 
 
 def try_script(script, fakes_dir, shape=True, only=""):
@@ -515,8 +513,7 @@ def try_script(script, fakes_dir, shape=True, only=""):
             place.mkdir()
             return Bench(place, copy, fakes, keys)
 
-        first = bench("normal")
-        results = list(first_runs(first))
+        results = list(first_runs(bench("normal")))
         handles_keys = any(c["key"] for c in results[0][1].calls) or "(hidden)" in results[0][1].output
         expect(results[0][2], not handles_keys or re.search(r"^USES_KEYS = True\b", text, re.M),
                "it handles keys: set USES_KEYS = True, so that it refuses to run in tmux")
@@ -542,7 +539,7 @@ def try_script(script, fakes_dir, shape=True, only=""):
             if c["phase"] in ("start", "change", "retire"):
                 plan.append((f"Ctrl+C after {what}", interrupted, (n, "after", normal.state)))
             plan.append((f"refused, {what}", faulted, (n, "refuse", c["phase"])))
-            for which, answer in wrong_answers(normal, n, first):
+            for which, answer in wrong_answers(normal, n):
                 plan.append((f"{which} {what}", faulted, (n, "wrong", c["phase"], answer)))
 
         def one(numbered):

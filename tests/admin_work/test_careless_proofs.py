@@ -64,6 +64,46 @@ class Proofs(Workdir):
                     self.assertEqual(sum("no proof" in str(found) for _, _, found in results),
                                      problems)
 
+    def problems(self, fakes, only, *changes):
+        results = kit.try_script(self.job(*changes), fakes, only=only)
+        self.assertEqual([found for _, _, found in results[:2]], [[], []], results[0][1].output)
+        self.assertTrue(results[0][1].phases("retire"), results[0][1].output)
+        return [f"{name}: {found[0]}" for name, _, found in results if found]
+
+    def test_a_careless_proof_asked_once_before_with_the_new_key_in_place(self):
+        use = 'job.run(["deployer", "set-secret", "MAIL_KEY"], stdin=key)'
+        found = self.problems(
+            FAKES, "prove",
+            (use, use + '\n        job.say(job.run(["deployer", "send-test"]))'),
+            ('.strip() == "sent with " + NEW', '.startswith("sent with mail-")'))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("the old answer from prove: deployer send-test: it switched the old key off", found[0])
+
+    def test_a_careless_proof_that_signs_in_itself_and_keeps_that_where_it_runs(self):
+        fakes = self.dir / "fakes"
+        shutil.copytree(FAKES, fakes)
+        (fakes / "mailer").write_text(
+            '#!/usr/bin/env python3\nimport os, pathlib, sys\n'
+            'login, command = pathlib.Path("mailer-login"), sys.argv[1]\n'
+            'if command == "login": login.touch()\n'
+            'elif command == "logout": login.unlink()\n'
+            'elif not login.exists(): sys.exit("not signed in")\n'
+            'else: print("mail-2026" if pathlib.Path(os.environ["ADMIN_FAKE_STATE"], "keyshop", '
+            '"key-mail-2026").exists() else "mail-2025")\n')
+        (fakes / "mailer").chmod(0o755)
+        ask = 'lambda: job.run(["deployer", "send-test"]).strip() == "sent with " + NEW'
+        proof = ('lambda: job.at_end("sign out", lambda: job.run(["mailer", "logout"])) or '
+                 'job.run(["mailer", "login"]) == "" and job.run(["mailer", "active"])')
+        for end, count in (('.strip() == NEW', 0), ('.startswith("mail-")', 1)):
+            with self.subTest(end):
+                found = self.problems(fakes, "prove: mailer active", (ask, proof + end))
+                self.assertEqual(len(found), count, found)
+
+    def test_a_check_that_the_old_key_is_off_which_looks_only_for_the_new_one(self):
+        found = self.problems(FAKES, "read-back: keyshop list",
+                              ("return NEW in names and OLD not in names", "return NEW in names"))
+        self.assertIn("the old answer from read-back: keyshop list: it reported success", " / ".join(found))
+
 
 if __name__ == "__main__":
     unittest.main()
