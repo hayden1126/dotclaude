@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""An invented host that runs the app. Keeps what it knows in ADMIN_FAKE_STATE."""
+import os, pathlib, sys
+secret = pathlib.Path(os.environ["ADMIN_FAKE_STATE"], "deployer-MAIL_KEY")
+right = secret.exists() and secret.read_text() == os.environ["ADMIN_FAKE_KEY_1"]
+command = sys.argv[1]
+if command == "set-secret":
+    secret.write_text(sys.stdin.read())
+elif command == "which-key":
+    print("mail-2026" if right else "mail-2025")
+elif command == "send-test":
+    print("sent with", "mail-2026" if right else "mail-2025")
+else:
+    sys.exit("unknown command")

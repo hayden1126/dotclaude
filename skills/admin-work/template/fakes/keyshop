@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""An invented site that makes keys. Keeps what it knows in ADMIN_FAKE_STATE."""
+import os, pathlib, sys
+state = pathlib.Path(os.environ["ADMIN_FAKE_STATE"], "keyshop")
+login = pathlib.Path(os.environ["ADMIN_FAKE_OPEN"], "keyshop-login")
+command, *rest = sys.argv[1:]
+if command == "login":
+    login.touch()
+elif command == "logout":
+    login.unlink(missing_ok=True)
+elif not login.exists():
+    sys.exit("not signed in")
+elif command == "create":
+    if (state / f"key-{rest[0]}").exists():
+        sys.exit("that name is taken")
+    (state / f"key-{rest[0]}").touch()
+    print(os.environ["ADMIN_FAKE_KEY_1"])
+elif command == "list":
+    print("\n".join(sorted(p.name[4:] for p in state.glob("key-*"))))
+elif command == "delete":
+    (state / f"key-{rest[0]}").unlink()
+else:
+    sys.exit("unknown command")
