@@ -662,9 +662,11 @@ meant for one command could reach every session. No session runs `op` (1Password
   and through npx, the package managers and the launchers it knows (`npx @bitwarden/cli`). A command
   that only holds the words (a commit message, a search, a script being written) passes, unless the
   word sits where a command would: first in an array or on a line of one (`tools=(op jq)`), a
-  variable in a `(( bw > 1 ))`, or a wrapper's option (`sudo -u op ls`). In 265,464 Bash commands
-  from 30 days, 850 held one of the words, and all 850 pass. A command that names one and can't be
-  parsed asks.
+  variable in a `(( bw > 1 ))`, or a word behind a wrapper's or a runner's option (`sudo -u op ls`,
+  `sudo -n ls op`, `npx -y serve op`). In 265,464 Bash commands from 30 days, 850 held one of the
+  words, and all 850 pass. A command that names one and can't be parsed asks. The name alone just
+  before a `)` passes the guard, as in `x=$(op)`, since a `case` pattern looks the same. A call with
+  an argument never passes that way.
 - **The plain rules** (`Bash(op *)` and the like in `settings.json`) add one thing: a refusal when
   the guard is missing or too slow, where its fallback only asks. Probed on 2.1.358 with no hook,
   they refused each direct form, a full path, `timeout 5 op` and `$(op ...)` included, and no

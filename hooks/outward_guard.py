@@ -39,11 +39,11 @@ a name without `deploy`, isn't seen, nor is a deploy in an unquoted heredoc's $(
 one that a merge or a push sets off (those have their own prompts); a tool not in TOOLS passes;
 `wrangler dev` may use live bindings its config names, and a project's own wrangler 3 writes to the
 live kv and r2 stores by default; a pull request's workflow that deploys passes; a word behind an
-option TOOLS doesn't know is taken for that option's value; a user named `op` behind such an option
-(`sudo -u op ls`), an array's `op` that starts it or a line of it, and a variable in `(( op > 1 ))`
-are taken for the tool; prisma, drizzle-kit and a bare psql take their database from the
-environment or a file, which isn't read, so `prisma migrate dev` and a psql with no host pass
-wherever that points.
+option TOOLS doesn't know is taken for that option's value; an `op` that isn't the command is taken
+for the tool behind a wrapper's or a runner's option (`sudo -u op ls`, `sudo -n ls op`, `npx -y
+serve op`), first in an array or on a line of one, and in `(( op > 1 ))`; a bare `op` just before a
+`)` passes; prisma, drizzle-kit and a bare psql take their database from the environment or a file,
+which isn't read, so `prisma migrate dev` and a psql with no host pass wherever that points.
 
 judge(event) returns (decision, reason) or None. tests/setup/test_outward_guard.py holds the cases.
 """
