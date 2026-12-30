@@ -18,7 +18,7 @@ class Paste(Workdir):
     def paste(self, shell, block, bracketed, then=b"Ann\n"):
         pid, fd = pty.fork()
         if pid == 0:
-            os.environ.update(PS1="$ ", HOME=str(self.dir))
+            os.environ.update(PS1="READY> ", HOME=str(self.dir))
             os.execvp(shell[0], shell)
         out = b""
 
@@ -32,7 +32,7 @@ class Paste(Workdir):
                     except OSError:
                         return
         try:
-            read(b"$ " if shell[0] == "bash" else b"% ", 5)
+            read(b"READY> ")
             data = block.encode()
             if bracketed:
                 data = b"\x1b[200~" + data.rstrip(b"\n") + b"\x1b[201~\r"
@@ -62,6 +62,13 @@ class Paste(Workdir):
             self.assertIn("ran: !! !x $HOME `id` \\n it's True", out)
             self.assertIn("got Ann", out)
             self.assertNotIn("not found", out)
+
+    def test_a_paste_of_a_real_jobs_size_arrives_whole(self):
+        padding = "".join(f"# line {n} {'x' * 60}\n" for n in range(150))
+        block = kit.paste_block(padding + self.SCRIPT, "note")
+        self.assertGreater(len(block), 10_000)
+        for shell, bracketed in self.shells():
+            self.assertIn("got Ann", self.paste(shell, block, bracketed))
 
     def test_a_changed_paste_runs_nothing(self):
         block = kit.paste_block(self.SCRIPT, "note").replace("assert 1 != 2", "assert 1 != 3")
