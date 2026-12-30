@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 """Try an admin script on fake tools, and turn it into one paste.
 
   admin-kit try SCRIPT --fakes DIR      run it every way it can go wrong; exit 0 only if all held
@@ -119,7 +119,8 @@ def hang():
 if kind == "before":
     hang()
 then = state_before("" if phase == "prove" else step)
-if kind == "old" and os.path.exists(then):  # as if the change had not worked, with all else as it is
+if kind == "old" and phase in ("read-back", "prove") and os.path.exists(then):
+    # As if the change had not worked, with all else as it is.
     answer = ask_real(ADMIN_FAKE_STATE=then)
 else:
     answer = ask_real()
@@ -136,7 +137,7 @@ sys.exit(answer[2])
 
 # Gives the script a terminal of its own, so that Ctrl+C and hidden prompts are the real thing.
 IN_TERMINAL = ("import fcntl, os, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
-               "os.execv(sys.executable, [sys.executable, '-I', '-c', open(sys.argv[1]).read()])")
+               "python = sys.executable; os.execv(python, [sys.executable, '-I', '-c', open(sys.argv[1]).read()])")
 
 
 class Refused(Exception):
@@ -207,14 +208,14 @@ class Bench:
         self.root, self.script, self.keys = Path(root), script, keys
         self.fakes = {fake.name: fake for fake in fakes}
         self.dirs = {}
-        for name in ("bin", "home", "tmp", "state", "open", "python", "fakes-home"):
+        for name in ("bin", "home", "tmp", "state", "open", "interpreter", "fakes-home"):
             self.dirs[name] = self.root / name
             self.dirs[name].mkdir()
         # The fakes run on this Python and write any cache in a home of their own: Apple's python3
         # keeps one, which would read as a file the script left behind.
-        (self.dirs["python"] / "python3").symlink_to(sys.executable)
+        (self.dirs["interpreter"] / "python3").symlink_to(sys.executable)
         home = str(self.dirs["fakes-home"])
-        self.fake_env = {"PATH": f"{self.dirs['python']}:/usr/bin:/bin", "HOME": home,
+        self.fake_env = {"PATH": f"{self.dirs['interpreter']}:/usr/bin:/bin", "HOME": home,
                          "TMPDIR": home, "ADMIN_FAKE_STATE": str(self.dirs["state"]),
                          "ADMIN_FAKE_OPEN": str(self.dirs["open"]),
                          **{f"ADMIN_FAKE_{name}": key for name, key in keys.items()}}
