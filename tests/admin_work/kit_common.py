@@ -45,5 +45,5 @@ class Workdir(unittest.TestCase):
         return path
 
     def kit(self, *args):
-        return subprocess.run([sys.executable, str(KIT), *map(str, args)], capture_output=True,
+        return subprocess.run([str(KIT), *map(str, args)], capture_output=True,
                               text=True, timeout=300)

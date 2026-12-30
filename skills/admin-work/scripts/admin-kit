@@ -23,17 +23,20 @@ What a fake gets in its environment:
   ADMIN_FAKE_TYPED         the made-up key that is pasted when the script asks for one
 
 The runs: a normal one, a second one after it, a "no", Enters that came with the paste, a wrong word
-for the old key, Ctrl+C at the question and before and after each call takes effect, each call refused in turn (it
+for the old key, Ctrl+C at the question and just before and after each changing call takes effect, each call refused in turn (it
 repeats what it was given and shows one more key, as a real tool may), and each answer that has to be checked made wrong in
 turn: once nonsense, once what the same call said before the change. Every run also checks that no
 8 characters of a made-up key, raw or in base64, reached the output, a command line or a leftover
 file, and that nothing stayed signed in. A report names where a key got out, never the key.
 
 limit: this shows what the script does with these fakes. It can't show that a fake acts like the
-real tool, nor see a call the script makes without a tool (a network library, say).
+real tool, nor see a call the script makes without a tool (a network library, say). Runs of calls that
+are alike (same phase, tool and first word) stop at the 4th, and the report says how many were left
+out. Python 3.9 is checked for syntax only, and not inside f-strings.
 """
 import argparse
 import ast
+import collections
 import concurrent.futures
 import hashlib
 import json
@@ -54,6 +57,7 @@ from pathlib import Path
 TEMPLATE = Path(__file__).resolve().parent.parent / "template" / "job.py"
 FIXED = "# ---- Fixed part"
 JOBS = 3
+ALIKE = 4  # a job over 30 logins would otherwise take some 400 runs
 RUN_SECONDS = 60
 COPY_LIMIT = 12_000  # what one copy out of a remote terminal carries (docs/tray.md, "Copying")
 BYPASSES = re.compile(r"subprocess|os\.(system|popen|exec|spawn)|write_(text|bytes)|"
@@ -113,8 +117,8 @@ forms = runpy.run_path(str(TEMPLATE))["forms"]
 
 
 def slim(text):
-    """The script as it is run and pasted: the fixed part without comments and docstrings and
-    with one space per indent, which leaves room for the job under the copy limit. The filled-in part stays as written."""
+    """The script as it is run and pasted: the fixed part without comments, docstrings and
+    empty lines, and with one space per indent, which leaves room for the job under the copy limit. The filled-in part stays as written."""
     filled, mark, fixed = text.partition(FIXED)
     if not mark:
         return text
@@ -123,6 +127,7 @@ def slim(text):
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(node):
             node.body = node.body[1:] or [ast.Pass()]
     short = re.sub(r"(?m)^(?:    )+", lambda m: " " * (len(m[0]) // 4), ast.unparse(tree))
+    short = re.sub(r"\n\n+", "\n", short)
     if ast.dump(ast.parse(short)) != ast.dump(ast.parse(ast.unparse(tree))):
         raise Refused("the fixed part can't be shortened safely")
     return f"{filled}{mark}: the same in every job ----\n{short}\n"
@@ -224,7 +229,8 @@ class Bench:
             json.dumps({"call": call, "kind": kind, "answer": answer, "me": me,
                         "env": self.fake_env}))
         env = {"PATH": str(self.dirs["bin"]), "HOME": str(self.dirs["home"]),
-               "TMPDIR": str(self.dirs["tmp"]), "TERM": "dumb", "LC_ALL": "C.UTF-8"}
+               "TMPDIR": str(self.dirs["tmp"]), "TERM": "dumb", "LC_ALL": "C.UTF-8",
+               "ADMIN_JOB_NO_WAIT": "1"}
         main, side = os.openpty()
         if early:
             os.write(main, early.encode())
@@ -302,7 +308,7 @@ def problems(run, may_stay_open=False):
     """What must hold in every run."""
     found = [f"a key reached {place}" for place in run.leaks]
     if run.timed_out:
-        found.append(f"it was still running after {RUN_SECONDS} s")
+        found.append(f"it was still running after {RUN_SECONDS} s. A wait belongs in job.wait_for")
     if run.leftovers:
         found.append("it left files behind: " + ", ".join(run.leftovers[:3]))
     if run.still_open and not may_stay_open:
@@ -323,6 +329,15 @@ def first_runs(bench):
     normal = bench.run()
     found = problems(normal)
     expect(found, normal.done and normal.code == 0, f"it didn't finish (exit {normal.code})")
+    done = {}
+    for c in normal.phases("change"):
+        done.setdefault(c["step"], []).append([c["tool"], c["argv"]])
+    names = list(done)
+    for n, name in enumerate(names):
+        for other in names[:n]:
+            expect(found, done[name] != done[other],
+                   f"two steps made the same calls: {other} / {name}. In a loop, build each step in a "
+                   "function that takes the item, or every step gets the last one")
     asked = "Press Enter to start" in normal.output
     expect(found, normal.phases("change", "retire") or not asked, "it changed nothing")
     expect(found, asked or not (normal.changed or normal.phases("change")),
@@ -395,13 +410,16 @@ def interrupted(bench, call, when, goal):
     found += [f"in the run after it, {p}" for p in problems(again)]
     # A key made but not saved is lost, so the next run can't always finish. Then it has to say
     # what the person does about it.
-    helped = re.search(r"^What to do: (?!Nothing to undo)", again.output, re.M)
+    helped = re.search(r"^What to do: (?!Nothing to undo)", again.output, re.M) or (
+        # Or it refused up front in words of its own, not a tool's or an error's.
+        not again.phases("change", "retire")
+        and re.search(r"^Did not finish\. (?!`|\w+ at line )", again.output, re.M))
     finished = again.done and again.code == 0
     expect(found, finished or helped, "the next run neither finished nor said what to do")
     differs = [name for name in {*goal, *again.state} if goal.get(name, 0) != again.state.get(name, 0)]
     expect(found, not finished or not differs,
            f"the next run said Done, but this isn't as after a normal run: {', '.join(sorted(differs))}."
-           " Give each change its own step")
+           " Give each change its own step, or make the one that is checked last")
     return run, found
 
 
@@ -480,7 +498,12 @@ def try_script(script, fakes_dir, shape=True, only=""):
                      ("Ctrl+C at the question", stopped_at_question, ())]
         if any(c["phase"] == "retire" for c in calls):
             plan.append(("a wrong word for the old key", wrong_word, ()))
+        alike = collections.Counter()
         for n, c in enumerate(calls):
+            shape = (c["phase"], c["tool"], *c["argv"][:1])
+            alike[shape] += 1
+            if alike[shape] > ALIKE:
+                continue
             what = f"{c['phase']}: {shlex.join([c['tool'], *c['argv']])[:60]}"
             if c["phase"] in ("change", "retire"):
                 plan.append((f"Ctrl+C before {what}", interrupted, (n, "before", normal.state)))
@@ -497,6 +520,10 @@ def try_script(script, fakes_dir, shape=True, only=""):
 
         with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
             results += pool.map(one, enumerate(p for p in plan if only in p[0]))
+        for shape, count in alike.items():
+            if count > ALIKE:
+                results.append((f"(left out: {count - ALIKE} more calls like {shlex.join(shape[1:])} "
+                                f"in {shape[0]})", normal, []))
     return results
 
 
@@ -504,12 +531,13 @@ def report(results):
     """The lines to show, and whether every run held."""
     lines = []
     for name, run, found in results:
-        lines.append(f"{'FAIL' if found else 'ok  '} {name}")
+        lines.append(f"{'FAIL' if found else '    ' if name.startswith('(') else 'ok  '} {name}")
         lines += [f"       {problem}" for problem in found]
     bad = [r for r in results if r[2]]
     if bad:
         lines += [f"What the script said in: {bad[0][0]}", *bad[0][1].output.splitlines()]
-    lines.append(f"admin-kit: {len(results) - len(bad)} of {len(results)} runs held"
+    ran = sum(not name.startswith("(left out") for name, _, _ in results)
+    lines.append(f"admin-kit: {ran - len(bad)} of {ran} runs held"
                  + (", the rest were not tried" if bad and len(results) == 2 else ""))
     return lines, not bad
 
@@ -553,7 +581,7 @@ def main():
             print("\n".join(lines), file=sys.stderr if args.command == "paste" else sys.stdout)
             if not held:
                 return 1
-            note = f"Tested on fake tools only: {len(results)} runs, not on the real ones."
+            note = f"Tested on fake tools only, not on the real ones: {lines[-1]}"
         if args.command == "paste":
             block = paste_block(text, note)
             print(block, end="")

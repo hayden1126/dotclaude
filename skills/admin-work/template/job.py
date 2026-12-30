@@ -80,6 +80,7 @@ def left_for_you(job):
 
 # ---- Fixed part: the same in every job. `admin-kit` refuses a changed copy. ----
 import base64
+import collections
 import datetime
 import json
 import os
@@ -90,6 +91,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+import time
 import urllib.parse
 
 DAYS_TO_KEEP_OLD = 14
@@ -103,18 +105,10 @@ class Interrupted(BaseException):
     """Ctrl+C, a closed window or a kill."""
 
 
-class Step:
-    """One change. `check` answers whether it is in place: asked before, so a rerun skips it, and
-    again after `do`, as the read-back."""
-
-    def __init__(self, name, check, do, undo="Nothing to undo."):
-        self.name, self.check, self.do, self.undo = name, check, do, undo
-
-
-class OldKey:
-    def __init__(self, name, proofs, is_off, switch_off, by_hand):
-        self.name, self.proofs, self.is_off = name, proofs, is_off
-        self.switch_off, self.by_hand = switch_off, by_hand
+# One change. `check` answers whether it is in place: asked before, so a rerun skips it, and again
+# after `do`, as the read-back. `undo` is what to do about a stop halfway.
+Step = collections.namedtuple("Step", "name check do undo", defaults=["Nothing to undo."])
+OldKey = collections.namedtuple("OldKey", "name proofs is_off switch_off by_hand")
 
 
 def forms(key):
@@ -149,11 +143,12 @@ class Job:
 
     def remember_key(self, value):
         """Every key goes through here, so nothing can print it or put it on a command line."""
-        value = value.strip()
-        if len(value) < 8:
+        # A key of several lines ends in a newline: OpenSSH, for one, refuses it without.
+        value = value.strip() + "\n" if "\n" in value.strip() else value.strip("\r\n")
+        if len(value.strip()) < 8:
             raise Stop("A key came back empty, or with under 8 characters: too short to keep out of "
                        "what this prints. Move that one by hand.")
-        self._keys = sorted(set(self._keys + forms(value)), key=len, reverse=True)
+        self._keys = sorted(set(self._keys + forms(value.strip())), key=len, reverse=True)
         return value
 
     def ask_key(self, what):
@@ -230,6 +225,17 @@ class Job:
         if key or stdin or env:
             why = "(its message is hidden, since it may hold a key)"
         raise Stop("`%s` failed with code %s: %s" % (name, done.returncode, why))
+
+    def wait_for(self, check, seconds=120):
+        """Ask until `check` answers True, for a change that takes a while to be seen."""
+        if os.environ.get("ADMIN_JOB_NO_WAIT"):  # set by admin-kit: two tries, no pause
+            return check() or check()
+        for left in range(seconds, -1, -5):
+            if check():
+                return True
+            if left:
+                time.sleep(5)
+        return False
 
     def at_end(self, name, do):
         """Runs however the job ends. Register it before the thing it undoes."""

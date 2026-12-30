@@ -298,7 +298,14 @@ class OtherSkill(unittest.TestCase):
 
     def test_fingerprints_did_not_move(self):
         # Rows recorded before --skill existed still count.
-        self.assertEqual(harness.fingerprint({"prompt": "p", "notes": "n"}, "A"), "e5b0aca85a87")
+        # The three values are what the runner gave before then.
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        with open(os.path.join(root, "SKILL.md"), "w") as f:
+            f.write("one")
+        case = {"prompt": "p", "notes": "n"}
+        self.assertEqual([harness.fingerprint(case, arm, root, "l") for arm in "ABC"],
+                         ["e5b0aca85a87", "e9d152125d96", "39a5117ec8a3"])
 
 
     def test_arm_c_without_its_line_stops_before_any_run(self):

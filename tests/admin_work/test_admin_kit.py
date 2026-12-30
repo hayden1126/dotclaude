@@ -84,7 +84,8 @@ class Starter(Workdir):
         for lines in ([b"-----BEGIN KEY-----\n", b"secondsecretline\n", b"-----END KEY-----\n"],
                       [b"x" * 3000, b"y" * 3000 + b"\n"]):
             with self.subTest(len(lines)):
-                digest = hashlib.sha256(b"".join(lines).strip()).hexdigest()
+                key = b"".join(lines)  # several lines keep their last newline
+                digest = hashlib.sha256(key if len(key.splitlines()) > 1 else key.strip()).hexdigest()
                 out = self.in_terminal('import hashlib; print(hashlib.sha256('
                                        'Job().ask_key("it").encode()).hexdigest())', lines)
                 self.assertIn(digest, out)
@@ -152,6 +153,15 @@ class Starter(Workdir):
         with self.assertRaises(names["Stop"]) as caught:
             job.run(["tool"])
         self.assertNotIn("456789", str(caught.exception))
+
+    def test_a_wait_ends_when_it_is_true_and_gives_up_in_time(self):
+        job = self.template()["Job"]()
+        with mock.patch("time.sleep") as sleep:
+            self.assertTrue(job.wait_for(iter([False, False, True]).__next__))
+            self.assertEqual([c.args for c in sleep.call_args_list], [(5,), (5,)])
+            sleep.reset_mock()
+            self.assertFalse(job.wait_for(lambda: False, 20))
+            self.assertEqual(sleep.call_count, 4)
 
     def test_a_tool_that_never_answers_is_given_up_on(self):
         names = self.tool("time.sleep(60)")

@@ -36,7 +36,17 @@ class Paste(Workdir):
             data = block.encode()
             if bracketed:
                 data = b"\x1b[200~" + data.rstrip(b"\n") + b"\x1b[201~\r"
-            os.write(fd, data)
+            # Read while writing, as a terminal does: zsh stops taking input until its echo is read.
+            os.set_blocking(fd, False)
+            end = time.monotonic() + 20
+            while data and time.monotonic() < end:
+                ready, free, _ = select.select([fd], [fd], [], 0.1)
+                if ready:
+                    out += os.read(fd, 65536)
+                if free:
+                    with contextlib.suppress(BlockingIOError):
+                        data = data[os.write(fd, data[:1024]):]
+            os.set_blocking(fd, True)
             read(b"Name? " if then else b"Paste it again.\r\n")
             os.write(fd, then)
             read(b"got Ann\r" if then else b"Paste it again.\r\n")

@@ -76,7 +76,7 @@ BREAKS = [
      'lambda: job.run(["deployer", "send-test"]).strip() == "sent with " + NEW', "lambda: True",
      "no tool was asked whether the new one works", "a normal run"),
     ("a loose `absent` takes a refusal for not there yet",
-     'absent="no such item"', 'absent="no"', "it ", "refused, check: safebox read"),
+     'absent="no such item"', 'absent="no"', "it reported success", "refused, check: safebox read"),
     ("the sign-out is registered after the sign-in",
      'job.at_end("sign out of keyshop", lambda: job.run(["keyshop", "logout"]))\n'
      '    job.run(["keyshop", "login"])',
@@ -92,6 +92,29 @@ BREAKS = [
     ("a job with keys allows tmux",
      "USES_KEYS = True", "USES_KEYS = False", "it handles keys: set USES_KEYS", "a normal run"),
 ]
+
+
+LOOP = """def steps(job):
+    plan = []
+    for name in ("mail-a", "mail-b"):
+        def saved():
+            return job.run(["safebox", "read", VAULT, name], absent="no such item") == "note " + name + "\\n"
+        plan.append(Step("Save " + name, saved,
+                         lambda: job.run(["safebox", "save", VAULT, name], stdin="note " + name)))
+    return plan
+
+
+def old_key(job):
+    return None
+
+
+"""
+
+
+def with_steps(steps):
+    """The starter with other steps and no old key."""
+    text = JOB.read_text()
+    return text[:text.index("def steps(job):")] + steps + text[text.index("def left_for_you(job):"):]
 
 
 class FilledInPart(Workdir):
@@ -113,6 +136,13 @@ class FilledInPart(Workdir):
         call = 'job.run(["keyshop", "create", NEW], key=True)'
         good = self.job((call, call.replace("True", 'lambda out: json.loads(out)["key"]')))
         self.assertEqual([p for _, _, found in kit.try_script(good, fakes) for p in found], [])
+
+
+    def test_a_loop_whose_steps_all_get_the_last_item_is_noticed(self):
+        path = self.dir / "job.py"
+        path.write_text(with_steps(LOOP))
+        found = kit.try_script(path, FAKES)[0][2]
+        self.assertIn("two steps made the same calls: Save mail-a / Save mail-b", found[0])
 
 
 class CorrectJobs(Workdir):
@@ -166,6 +196,44 @@ class CorrectJobs(Workdir):
         self.assertHolds(self.job(('OLD = "mail-2025"', 'OLD = "mail 2025"'),
                                   ('["keyshop", "list"]).split()',
                                    '["keyshop", "list"]).strip().split(",")')), fakes, "retire")
+
+    ITEMS = """def one(job, name):
+    def saved():
+        return job.run(["safebox", "read", VAULT, name], absent="no such item") == "note " + name + "\\n"
+    return Step("Save " + name, saved,
+                lambda: job.run(["safebox", "save", VAULT, name], stdin="note " + name))
+
+
+def steps(job):
+    return [one(job, "mail-%d" % n) for n in range(COUNT)]
+
+
+def old_key(job):
+    return None
+
+
+"""
+
+    def test_a_loop_over_items_and_what_a_long_one_leaves_out(self):
+        path = self.dir / "job.py"
+        path.write_text(with_steps(self.ITEMS.replace("COUNT", "2")))
+        self.assertNotIn("left out", str([r[0] for r in self.assertHolds(path, FAKES)]))
+        path.write_text(with_steps(self.ITEMS.replace("COUNT", "7")))
+        results = self.assertHolds(path, FAKES, "nothing but the first two")
+        lines, _ = kit.report(results)
+        self.assertIn("     (left out: 3 more calls like safebox save in change)", lines)
+        self.assertEqual(lines[-1], "admin-kit: 2 of 2 runs held")
+
+    def test_a_job_that_finds_a_lost_key_and_says_what_to_do(self):
+        old = "        return stored is not None and made in ([], [stored])"
+        self.assertHolds(self.job((old, '        if stored is None and NEW in job.run(["keyshop", "list"]).split():\n'
+                                   '            raise Stop("keyshop has the key and the vault does not. '
+                                   'Delete it there.")\n' + old)), FAKES, "change")
+
+    def test_a_proof_that_waits_for_minutes(self):
+        proof = 'job.run(["deployer", "send-test"]).strip() == "sent with " + NEW'
+        self.assertHolds(self.job(("lambda: " + proof, f"lambda: job.wait_for(lambda: {proof}, 600)")),
+                         FAKES, "prove")
 
     def test_a_proof_that_asks_until_it_is_content(self):
         proof = 'job.run(["deployer", "send-test"]).strip() == "sent with " + NEW'
