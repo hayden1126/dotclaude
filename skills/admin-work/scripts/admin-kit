@@ -78,6 +78,8 @@ with open(bench + "/calls.jsonl", "a+") as log:
                              key=bool(os.environ.get("ADMIN_JOB_KEY")),
                              answer=bool(os.environ.get("ADMIN_JOB_ANSWER")),
                              given=hashlib.sha256(repr((given, env)).encode()).hexdigest())) + "\\n")
+with open(bench + "/given.jsonl", "a") as log:  # to ask the same thing again on a fresh set of fakes
+    log.write(json.dumps([given, dict(env)]) + "\\n")
 me = [tool, sys.argv[1:], os.environ.get("ADMIN_JOB_PHASE"), os.environ.get("ADMIN_JOB_STEP")]
 kind = config["kind"] if n == config["call"] else None
 if config["kind"] == "wrong" and n > config["call"] >= 0 and me == config["me"]:
@@ -214,10 +216,15 @@ class Bench:
         return re.sub("\0+", "[made-up key]",
                       "".join("\0" if n in marked else c for n, c in enumerate(text)))
 
-    def ask(self, call):
+    def given(self, n):
+        """What call n of the last run was given: [stdin, environment]."""
+        return json.loads((self.root / "given.jsonl").read_text().splitlines()[n])
+
+    def ask(self, call, given):
         """What a fake answers with no script around: [output, error, exit code]."""
-        done = subprocess.run([self.fakes[call["tool"]], *call["argv"]], env=self.fake_env, text=True,
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=RUN_SECONDS)
+        done = subprocess.run([self.fakes[call["tool"]], *call["argv"]], input=given[0] or "",
+                              env={**given[1], **self.fake_env}, text=True, capture_output=True,
+                              timeout=RUN_SECONDS)
         return [done.stdout, done.stderr, done.returncode]
 
     def state(self):
@@ -226,7 +233,7 @@ class Bench:
 
     def run(self, confirm="\n", word=True, early="", stop_at_question=False, call=-1, kind=None,
             answer=None, me=None):
-        for name in ("calls.jsonl", "answers.jsonl", "hanging"):
+        for name in ("calls.jsonl", "answers.jsonl", "given.jsonl", "hanging"):
             (self.root / name).unlink(missing_ok=True)
         before = self.state()
         (self.root / "config.json").write_text(
@@ -455,7 +462,7 @@ def faulted(bench, call, kind, phase, answer=None, me=None):
     return run, found
 
 
-def wrong_answers(calls, answers, n, fresh):
+def wrong_answers(calls, answers, n, fresh, given):
     """(what, answer) for a call whose answer the script has to look at: nonsense, and what the same
     call said before the change. An earlier call of the run knows that, else a fresh set of fakes."""
     call, right = calls[n], answers[n]
@@ -465,10 +472,10 @@ def wrong_answers(calls, answers, n, fresh):
         yield "nonsense from", ["something-else\n", "", 0]
     if call["phase"] in ("read-back", "prove"):
         yield "nonsense from", ["something-else\n", "", 0]
-        same = (m for m in range(n) if (calls[m]["tool"], calls[m]["argv"]) ==
-                (call["tool"], call["argv"]))
+        same = (m for m in range(n) if all(calls[m][part] == call[part]
+                                           for part in ("tool", "argv", "given")))
         first = next(same, None)
-        old = answers[first] if first is not None else fresh.ask(call)
+        old = answers[first] if first is not None else fresh.ask(call, given[n])
         if old != right:
             yield "the old answer from", old
 
@@ -479,7 +486,7 @@ def try_script(script, fakes_dir, shape=True, only=""):
     text = Path(script).read_text()
     if shape:
         check_shape(text)
-    fakes = sorted(p.resolve() for p in Path(fakes_dir).iterdir()
+    fakes = sorted(p.absolute() for p in Path(fakes_dir).iterdir()
                    if p.is_file() and os.access(p, os.X_OK))
     if not fakes:
         raise Refused(f"{fakes_dir} holds no executable")
@@ -494,7 +501,11 @@ def try_script(script, fakes_dir, shape=True, only=""):
             place.mkdir()
             return Bench(place, copy, fakes, keys)
 
-        results = list(first_runs(bench("normal")))
+        first = bench("normal")
+        runs = first_runs(first)
+        results = [next(runs)]
+        given = [first.given(n) for n in range(len(results[0][1].calls))]
+        results += runs
         handles_keys = any(c["key"] for c in results[0][1].calls) or "(hidden)" in results[0][1].output
         expect(results[0][2], not handles_keys or re.search(r"^USES_KEYS = True\b", text, re.M),
                "it handles keys: set USES_KEYS = True, so that it refuses to run in tmux")
@@ -520,7 +531,7 @@ def try_script(script, fakes_dir, shape=True, only=""):
             if c["phase"] in ("start", "change", "retire"):
                 plan.append((f"Ctrl+C after {what}", interrupted, (n, "after", normal.state)))
             plan.append((f"refused, {what}", faulted, (n, "refuse", c["phase"])))
-            for which, answer in wrong_answers(calls, normal.answers, n, fresh):
+            for which, answer in wrong_answers(calls, normal.answers, n, fresh, given):
                 me = [c["tool"], c["argv"], c["phase"], c["step"]]
                 plan.append((f"{which} {what}", faulted, (n, "wrong", c["phase"], answer, me)))
 

@@ -132,6 +132,27 @@ class FilledInPart(Workdir):
         self.assertEqual([p for _, _, found in kit.try_script(good, fakes) for p in found], [])
 
 
+    def test_a_careless_proof_through_one_command_for_everything(self):
+        # The question goes in on stdin, so the command alone doesn't say which old answer is meant.
+        fakes = self.dir / "fakes"
+        shutil.copytree(FAKES, fakes)
+        (fakes / "deployer").rename(fakes / "real-deployer")
+        (fakes / "api").write_text('#!/usr/bin/env python3\nimport os, subprocess, sys\n'
+                                   'what = sys.stdin.read()\n'
+                                   'if what == "account": sys.exit(print("work.example"))\n'
+                                   f'sys.exit(subprocess.call([{str(fakes / "real-deployer")!r}, what]))\n')
+        (fakes / "api").chmod(0o755)
+        (fakes / "deployer").symlink_to("real-deployer")
+        account = ('job.run(["safebox", "account"])', 'job.run(["api"], stdin="account")')
+        ask = 'job.run(["deployer", "send-test"]).strip() == "sent with " + NEW'
+        good = 'job.run(["api"], stdin="send-test").strip() == "sent with " + NEW'
+        bad = 'job.run(["api"], stdin="send-test").startswith("sent with mail-")'
+        for proof, problems in ((good, 0), (bad, 1)):
+            with self.subTest(proof):
+                results = kit.try_script(self.job(account, (ask, proof)), fakes, only="prove")
+                self.assertTrue(results[0][1].phases("retire"), results[0][1].output)
+                self.assertEqual(sum("no proof" in str(found) for _, _, found in results), problems)
+
     def test_a_loop_whose_steps_all_get_the_last_item_is_noticed(self):
         path = self.dir / "job.py"
         path.write_text(with_steps(LOOP))
