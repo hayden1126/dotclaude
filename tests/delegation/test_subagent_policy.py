@@ -887,6 +887,20 @@ class Files(Base):
         self.assertIsNone(self.decide("Read", {"file_path": os.path.join(self.proj, "README")}))
         self.assertIsNone(self.decide("Read", {"file_path": self.home + "/.workspace-mcp/attachments/a.pdf"}))
 
+    def test_a_read_denied_pattern_covers_the_files_it_matches(self):
+        # The copies of ~/.claude.json: a listed pattern counts for what it matches now, so a
+        # search above a copy is held as one above the file is.
+        os.makedirs(self.home, exist_ok=True)
+        copy = os.path.join(self.home, ".claude.json.bak-1")
+        other = os.path.join(self.home, ".claude-notes")
+        for path in (copy, other):
+            with open(path, "w") as f:
+                f.write("x")
+        self.assertDenied(self.decide("Read", {"file_path": copy}), "credential-read", "hard_stop")
+        self.assertDenied(self.decide("Grep", {"pattern": "x", "path": self.home}),
+                          "credential-search", "scope_down")
+        self.assertIsNone(self.decide("Read", {"file_path": other}))
+
     def test_the_secrets_file_and_proc_are_credential_reads(self):
         self.assertDenied(self.decide("Read", {"file_path": self.home + "/.secrets.env"}),
                           "credential-read", "hard_stop")

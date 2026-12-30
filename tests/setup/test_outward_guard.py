@@ -453,6 +453,112 @@ gh api repos/o/r/issues/5/comments -f body=visibility=public
 gh api graphql -f query=x""".split("\n")
 
 
+# A password manager's command line tool: refused whatever it is told to do.
+VAULT = """op
+op --version
+op --help
+op read op://v/i/f
+op run -- npm test
+op run --env-file=.env -- wrangler deploy --dry-run
+op.exe read op://v/i/f
+/usr/bin/op vault list
+"/mnt/c/Program Files/1Password CLI/op.exe" item get x
+OP_ACCOUNT=a op item get x
+cd /x && op signin
+true; op whoami
+eval $(op signin)
+KEY=$(op read op://v/i/f)
+KEY="$(op read op://v/i/f)" npm test
+cat <(op read op://v/i/f)
+if op whoami; then ls; fi
+op read op://v/i/f | tr -d x
+sudo -u me op read x
+env -i op read x
+timeout 5 op read x
+bash -c "op read x"
+bash -lc 'cd /x && bw list items'
+dotenv -- op read x
+uv run op read x
+npx op run -- npm test
+bw
+bw --version
+bw --help
+bw unlock --raw
+bw.exe list items
+~/.local/bin/bw get password x
+BW_SESSION=x bw list items
+export BW_SESSION=$(bw unlock --raw)
+npx bw get password x
+npx @bitwarden/cli
+npx @bitwarden/cli --version
+npx -y @bitwarden/cli@2026.1.0 get password x
+npx -p @bitwarden/cli bw list items
+npm exec -- @bitwarden/cli list items
+npm exec @bitwarden/cli -- --version
+pnpm dlx @bitwarden/cli list items
+pnpm bw list items
+yarn bw list items
+yarn dlx @bitwarden/cli list items
+bunx @bitwarden/cli list items
+bun run bw list items
+command -v op && op whoami
+op() { op read x; }
+case $x in op) op read x;; esac
+a=($(op read x))
+(grep -q 'TOOLS=(' setup.sh; op whoami)
+(grep -q 'T=(' f; npx @bitwarden/cli list items)
+(echo ';; a'; op whoami)
+(cd x && op read y)
+(cat x | op read y)
+tools=(op bw jq); ls
+sudo -u op ls""".split("\n") + [
+    "grep -n 'tools=(' install.sh\nop item list\ngrep -n '^)' install.sh",
+    "cat > .env <<EOF\nKEY=$(op read op://v/i/f)\nEOF",
+    "cat > .env <<-EOF\n\tit's KEY=`bw get password x`\n\tEOF",
+    "cat > .env <<EOF\nA=$((1 + 2))\nKEY=$(cat x | op read y)\nEOF",
+    "git commit -m \"$(cat <<EOF\nkey $(op read x)\nEOF\n)\"",
+    "cat > a <<'EOF'\nx\nEOF\ncat > b <<EOF\n$(op read x)\nEOF"]
+
+VAULT_PASSES = """command -v op
+command -v op bw
+which op
+type bw
+echo "op read op://v/i/f"
+grep -rn "op read" .
+grep -rn bw .
+git commit -m "op --version is refused"
+git log --grep=bw
+ls op
+cat docs/op.md
+for op in a b; do echo $op; done
+op=1; echo $op
+case $op in add) ls;; esac
+case $x in add) ls;; op) echo hi;; a | bw) ls;; esac
+case $x in op) ls;; esac
+[[ $t =~ ^(op|bw)$ ]] && ls
+op() { echo hi; }
+doppler run -p op -- node server.js
+python3 calc.py op --version
+jq '.op' x.json
+op-sync --now
+npm install -g @bitwarden/cli
+npm view @bitwarden/cli version
+npm run op
+man bw""".split("\n") + [
+    "cat > get.sh <<'EOF'\n#!/bin/sh\nop --version\nbw list items\nEOF",
+    "cat > get.sh <<EOF\nop --version\nEOF",
+    "case $x in\n  op)\n    ls ;;\n  bw)\n    ls ;;\nesac",
+    "case $1 in\n  # 1Password\n  op) echo hi;;\n  'bw') ls;;\nesac",
+    "cat > get.sh <<'EOF'\nKEY=$(op read x)\nEOF",
+    "cat > get.sh <<'EOF'\nKEY=$(op read x)\nEOF\ngrep -c KEY <<< word",
+    "cat > get.sh <<'EOF'\nKEY=$(op read x)\nEOF\necho $((1 << 3))",
+    "cat > get.sh <<\\EOF\nKEY=$(op read x)\nEOF",
+    "cat > get.sh <<EOF\nKEY=\\$(op read x)\nEOF",
+    "cat > a <<'EOF'\n$(op read x)\nEOF\ncat > b <<EOF\n$(date)\nEOF",
+    "git commit -m \"$(cat <<'EOF'\nrefuse $(op read x)\nEOF\n)\"",
+    "python3 - <<'PY'\nop = 1\nbw = 'bw list items'\nPY"]
+
+
 class Judge(unittest.TestCase):
     def setUp(self):  # each load compiles the module again, which adds up over these tables
         patch = mock.patch.object(O, "load", functools.cache(O.load))
@@ -470,6 +576,40 @@ class Judge(unittest.TestCase):
             for command in commands:
                 with self.subTest(command=command):
                     self.assertEqual(self.verdict(command), want)
+
+    def test_a_password_managers_tool_is_refused_and_its_name_in_text_isn_t(self):
+        for want, commands in (("deny", VAULT), (None, VAULT_PASSES)):
+            for command in commands:
+                with self.subTest(command=command):
+                    self.assertEqual(self.verdict(command), want)
+        for extra, tool_input in (({"agent_id": "a"}, {}),
+                                  ({}, {"dangerouslyDisableSandbox": True})):
+            self.assertEqual(O.judge({"tool_name": "Bash", **extra, "tool_input": {
+                "command": "op read x", **tool_input}})[0], "deny")
+
+    def test_a_vaults_refusal_says_who_can_run_it_and_shows_no_word_of_the_call(self):
+        for command, name in (("op item get hunter2", "`op`"), ("bw unlock hunter2", "`bw`"),
+                              ("npx @bitwarden/cli unlock hunter2", "`bw`")):
+            text = O.judge({"tool_input": {"command": command}})[1]
+            self.assertIn(name, text)
+            self.assertIn("his own terminal", text)
+            self.assertNotIn("hunter2", text)
+            self.assertNotIn("package", text)
+
+    def test_a_long_command_that_names_a_vault_is_read_in_time(self):
+        for command in ("op=1 in" + " " * 60000, "op" + " " * 60000, "op|" * 20000,
+                        "op=1; " + "$(" * 29000, "op=1; " + "$(cat <<E\n" * 6000,
+                        "cat <<EOF\nop " + "$(" * 30000 + "\nEOF",
+                        "cat <<EOF\nop " + "$(a) " * 12000 + "\nEOF"):
+            start = time.process_time()
+            self.verdict(command)
+            self.assertLess(time.process_time() - start, 3, command[:20])  # the shim ends at 4 s
+
+    def test_a_vaults_name_in_a_command_that_can_t_be_read_asks(self):
+        for command in ("op read 'x", "bw " + "x" * O.CMD_MAX):
+            out = O.judge({"tool_input": {"command": command}})
+            self.assertEqual(out[0], "ask")
+            self.assertIn("password manager", out[1])
 
     def table(self):
         """(tool, "reads" or "local", the command's words, whether names may follow, the option it
@@ -650,6 +790,21 @@ class Settings(unittest.TestCase):
                         "ls prisma-notes", "git log --grep increase"):
             with self.subTest(command=command):
                 self.assertIsNone(self.run_line(command))
+
+    def test_a_missing_shim_asks_for_a_password_managers_tool(self):
+        for command in VAULT:
+            for seps in ((", ", ": "), (",", ":")):
+                with self.subTest(command=command, seps=seps):
+                    self.assertEqual(self.run_line(command, seps), "ask")
+                    self.assertEqual(self.run_line("ls\n" + command, seps), "ask")
+        for command in ("ls top", "op-sync", "stop it", "ls bwrap", "npm view x"):
+            self.assertIsNone(self.run_line(command), command)
+
+    def test_the_installed_shim_refuses_a_password_managers_tool(self):
+        os.symlink(HOOK, os.path.join(self.hooks, "outward-guard.sh"))
+        for command in ("op --version", "bw --version", "npx @bitwarden/cli --version"):
+            self.assertEqual(self.run_line(command), "deny", command)
+        self.assertIsNone(self.run_line("cat > get.sh <<'EOF'\nop --version\nEOF"))
 
     def test_the_installed_shim_answers(self):
         os.symlink(HOOK, os.path.join(self.hooks, "outward-guard.sh"))

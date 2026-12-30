@@ -126,13 +126,23 @@ def read_settings(path):
     return read_object(path, "settings file")
 
 
+def with_matches(path):
+    """path, and what it matches now when it holds a wildcard. The sandbox expands a denyRead
+    pattern as each command starts; the checks outside it compare paths, so they expand it too,
+    as the check runs. A file made after that counts from the next check on, as one made after a
+    sandboxed command starts does from the next command: accepted, since each check is one call.
+    A closing `/**` is the folder itself; any other `**` is read as a `*`, one level deep."""
+    path = path.removesuffix("/**") or "/"
+    return [path, *(glob.glob(path, include_hidden=True) if glob.has_magic(path) else ())]
+
+
 def sandbox_paths(home=None):
     """(read_denied, write_denied): the sandbox's denyRead and denyWrite from the trusted
     settings tiers (user and managed) plus policy.toml's [protect] lists, each as its expanded
-    path and its symlink-resolved one. Our wrappers run outside the sandbox, so they hold their
-    own path arguments to these lists, which the sandbox can't do for them. ValueError when a
-    settings file (read_settings) or policy.toml exists but can't be read, since skipping it
-    would drop its lists."""
+    path and its symlink-resolved one, with what a pattern matches now. Our
+    wrappers run outside the sandbox, so they hold their own path arguments to these lists, which
+    the sandbox can't do for them. ValueError when a settings file (read_settings) or policy.toml
+    exists but can't be read, since skipping it would drop its lists."""
     home = home or os.path.expanduser("~")
     lists = {"denyRead": [], "denyWrite": []}
     for path in (os.path.join(config_dir(home), "settings.json"),
@@ -161,7 +171,8 @@ def sandbox_paths(home=None):
         for p in entries:
             p = str(p).replace("{uid}", str(os.getuid())).replace("{state_dir}", state_dir(home))
             p = os.path.normpath(home + p[1:] if p == "~" or p.startswith("~/") else p)
-            out |= {p, os.path.realpath(p)}
+            for q in with_matches(p):
+                out |= {q, os.path.realpath(q)}
         return sorted(out)
     return roots(lists["denyRead"]), roots(lists["denyWrite"])
 

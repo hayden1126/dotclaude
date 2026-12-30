@@ -79,6 +79,22 @@ class ConfigDir(unittest.TestCase):
         self.assertIn("/deny-home", read_denied)
         self.assertNotIn("/deny-cfg", read_denied)
 
+    def test_a_read_denied_pattern_covers_the_files_it_matches(self):
+        # The sandbox expands a denyRead pattern itself; the wrappers outside it compare paths.
+        copy, other = (os.path.join(self.home, n) for n in (".conf.json.bak", "notes"))
+        for path in (copy, other):
+            self.write(path, "x")
+        self.write(os.path.join(self.cfg, "settings.json"), json.dumps(
+            {"sandbox": {"filesystem": {"denyRead": ["~/.conf.json?*", "~/vault/**", "~/d/*.txt"]}}}))
+        self.write(os.path.join(self.home, "d", ".x.txt"), "x")
+        read_denied = dc.sandbox_paths(self.home)[0]
+        self.assertEqual(dc.path_conflict(copy, read_denied), os.path.realpath(copy))
+        self.assertIsNone(dc.path_conflict(other, read_denied))
+        # `/**` is all a folder holds, and `*` takes a dot-name, as in the sandbox.
+        for path in ("vault/.a", "vault/b/c", "d/.x.txt"):
+            self.assertTrue(dc.path_conflict(os.path.join(self.home, path), read_denied), path)
+        self.assertEqual(dc.with_matches("/**"), ["/"])
+
     def test_subagent_policy_reads_the_config_dirs_user_settings(self):
         for where, root in ((self.cfg, "/deny-cfg"), (self.home_cfg, "/deny-home")):
             self.write(os.path.join(where, "settings.json"), json.dumps(

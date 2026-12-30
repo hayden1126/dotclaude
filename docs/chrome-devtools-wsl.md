@@ -129,7 +129,7 @@ Without mirrored networking you would need port forwarding.
 profile so it does not collide with your normal windows:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Ubuntu\home\<user>\dotclaude\chrome-debug.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File \\wsl.localhost\Ubuntu\home\<user>\dotclaude\chrome-debug.ps1
 ```
 
 Make a desktop shortcut to that for one-click launching. To use your *real*

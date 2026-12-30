@@ -80,7 +80,7 @@ Each layer covers what the others can't.
 | Sandbox | `settings.json` `sandbox` | Enforces (OS): the write roots, `denyRead` (the credential barrier, plus tool tokens and shell history), `denyWrite` (the enforcement sources, and the repo files that run outside the sandbox: `statusline/`, `notify-toast.ps1`, `chrome-debug.ps1`, `chrome-bg.ps1` (`bin/chrome-bg` runs it on every start), `codex/`, `tmux/`, `bin/`, `setup-tmux.sh`, `tests/` (the canary runs it), and `setup.sh` with the scripts and lists it installs from; installed from a lane, that checkout's copies too), and the network allowlist. Each of those repo paths has an Edit deny rule beside its `denyWrite` line, and an install from a lane adds that checkout's copies of both (`merge-settings.py --checkout`), so the Edit and Write tools can't change live code before review; the `denyWrite` lines stay because `pass-respawn` reads only them. The home PATH and install dirs an excluded command resolves through are Edit deny rules in `permissions.deny` instead, which Claude Code also merges into the sandbox and which bind the Edit and Write tools too (see "The excluded-command guard"). A sandboxed `git switch` or `merge` that touches a `denyWrite` file fails; `git pull` already runs outside. `failIfUnavailable`, and `autoAllowBashIfSandboxed: false`, so Hayden's prompts stay as they were |
 | Excluded-command guard | `hooks/excluded-guard.sh`, `hooks/excluded_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: an excluded command runs only when its cwd resolves to the project's own repository, the other git config it reads and every PATH dir and file its head resolves through are write-protected, and `claude` or `codex` runs from the project root, and a git push forces only in the one pinned lease form ("Force pushes" below). See "The excluded-command guard" below. Fails closed for excluded heads |
 | Protected-path git guard | `hooks/git-protected-guard.sh`, `hooks/git_protected_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: a sandboxed switch, checkout, reset, merge, rebase, cherry-pick, revert, am, stash, restore or bisect that would rewrite a path the sandbox keeps read-only is refused before it half-applies, and a sandboxed pull is refused for a bare `git pull`. See "The protected-path git guard" below. Fails closed for those subcommands |
-| Outward guard | `hooks/outward-guard.sh`, `hooks/outward_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: a deploy or a write to a remote database asks, publishing a package is refused. Fails closed to an ask |
+| Outward guard | `hooks/outward-guard.sh`, `hooks/outward_guard.py`, a `Bash` entry in `settings.json` (timeout 5) | Enforces on every thread: a deploy or a write to a remote database asks, publishing a package and running a password manager's tool are refused. Fails closed to an ask |
 | Plan-start gate | `hooks/plan-start.sh`, `hooks/plan_start.py`, a `Bash\|Monitor\|Agent\|mcp__.*\|Artifact\|RemoteTrigger\|SendToProject` entry in `settings.json` (timeout 5) | Enforces on every thread, only while a session runs a plan that a hook started and Hayden has typed nothing since: a call that visibly writes outside this PC asks. See docs/lanes.md, "Plans that start without a click". Fails closed to an ask |
 | Excluded-command check | `hooks/excluded-check.sh` (`excluded_guard.py --session`), a SessionStart entry in `settings.json` (timeout 5) | Observes: what the guard would refuse from the session's project and PATH, shown once per change in its findings. Fails open |
 | Subagent policy | `hooks/subagent-policy.sh`, `skills/delegation/scripts/subagent-policy`, `skills/delegation/policy.toml` | Enforces: see "Subagent policy" below. Fails closed for the tools it polices |
@@ -246,7 +246,8 @@ repo that turns the sandbox off loses subagent Bash; the policy still applies.
   - shell rc files and other tools' startup files;
   - what unsandboxed code runs or trusts in home: `~/.local`, `~/.config`, tool dirs such as
     `~/.cargo` and `~/.npm`, named dirs in `~/.cache` and credentials (`write_denied` in
-    `policy.toml` lists them all; the same paths are Edit denies in `settings.json`);
+    `policy.toml` lists them all; the same paths are Edit denies in `settings.json`, which adds a
+    few patterns);
   - the live enforcement sources in `~/dotclaude`;
   - the ledger and the liveness index (`~/.local/state/dotclaude`), so an agent can't reset its
     own deadline clock.
@@ -616,7 +617,7 @@ and a leak can't be recalled. The first line that fits decides:
 
 | The action | Response | Where |
 |---|---|---|
-| is never right in a session: a force push, publishing a package, reading a secret | refused | `settings.json` denies, the outward guard |
+| is never right in a session: a force push, publishing a package, reading a secret, running a password manager's tool | refused | `settings.json` denies, the outward guard |
 | reaches users, production data or the public: a public push, a deploy, a database write, a merge | asks Hayden each time, even when it can be reverted | `push_guard.py`, the outward guard, `settings.json` asks (the MCP `apply_migration` and `deploy_edge_function` tools included) |
 | is local, but loses something held nowhere else | to be kept, with no prompt | not built yet: beyond the `settings.json` denies (`git reset --hard`, `git clean -f`), a git command that discards local work has no guard |
 | is local and loses nothing | runs | |
@@ -648,6 +649,44 @@ credential barrier are the boundary. Each module's docstring lists its limits.
 request helper only sends GETs to one fixed host, with proxies ignored and redirects refused; it
 writes only under `./sources/ed`, through directory fds that follow no symlink; it takes no output
 path; and no error or output holds the token.
+
+#### Password managers
+
+An unlocked password manager can answer any process of the same terminal program, so one approval
+meant for one command could reach every session. No session runs `op` (1Password) or `bw`
+(Bitwarden), on any thread, sandboxed or not (Hayden, 2026-12-29). You run them in your own terminal.
+
+- **The outward guard** refuses every call it can read, `--help` and `--version` included: by name
+  or path, `op.exe` and `bw.exe`, after `VAR=x`, in a compound line, in a `$(...)` (one in an
+  unquoted heredoc too, as in `KEY=$(op read x)` for an env file), in a `bash -c` with no expansion,
+  and through npx, the package managers and the launchers it knows (`npx @bitwarden/cli`). A command
+  that only holds the words (a commit message, a search, a script being written) passes, unless the
+  word sits where a command would: first in an array or on a line of one (`tools=(op jq)`), a
+  variable in a `(( bw > 1 ))`, or a word behind a wrapper's or a runner's option (`sudo -u op ls`,
+  `sudo -n ls op`, `npx -y serve op`). In 265,464 Bash commands from 30 days, 850 held one of the
+  words, and all 850 pass. A command that names one and can't be parsed asks. The name alone just
+  before a `)` passes the guard, as in `x=$(op)`, since a `case` pattern looks the same. A call with
+  an argument never passes that way.
+- **The plain rules** (`Bash(op *)` and the like in `settings.json`) add one thing: a refusal when
+  the guard is missing or too slow, where its fallback only asks. Probed on 2.1.358 with no hook,
+  they refused each direct form, a full path, `timeout 5 op` and `$(op ...)` included, and no
+  command that only held the word. They missed `bash -c "op ..."`.
+- **The sandbox** hides the folders where the two keep their state by default on Linux and macOS:
+  `~/.config/op`, `~/.op`, `~/.config/Bitwarden CLI` and `~/Library/Application Support/Bitwarden
+  CLI`. On Linux a sandboxed command can't open a Unix socket either, which is how `op` reaches the
+  desktop app there. Probed on 2.1.358 with made-up files and a script file; neither tool was run,
+  and macOS is untried.
+
+What the guard and the rules don't stop: a call inside a script file, a Makefile or an alias, one an
+interpreter makes (`python3 -c`), a name that is computed (`$W read x`), and one behind `eval`,
+`trap`, `xargs`, `find -exec`, `env -S`, `ssh`, `npx -c`, a launcher the guard doesn't know
+(`setsid`), a one-line `function f { ... }`, a wrapper or a shell behind a launcher (`dotenv --
+timeout 5 op x`), a subshell in arithmetic's place (`$((op x) | cat)`), a `bash -c` with an
+expansion, or text fed to a shell (`echo 'op x' | sh`, a heredoc). For those only the sandbox is
+left, and it doesn't cover a call that runs outside it, a state folder moved by a variable
+(`OP_CONFIG_DIR`, `BITWARDENCLI_APPDATA_DIR`) or by a Snap install, the Windows tools' state under
+`/mnt/c`, or a token already in the environment. Keep `OP_SERVICE_ACCOUNT_TOKEN`, `OP_SESSION_*` and
+`BW_SESSION` out of the shell that starts Claude Code.
 
 ### The protected-path git guard
 
@@ -1959,6 +1998,13 @@ wins.
     `/tmp/claude-<uid>`;
   - a `denyRead` directory reads as empty, and a `denyRead` file as permission denied;
   - `~` expands in `denyRead` and `allowWrite`, and a missing path is skipped harmlessly;
+  - on Linux a `denyRead` pattern is expanded as each command starts, so a file made mid-session is
+    hidden from the next command on, and a `Read(...)` deny rule's pattern is expanded the same way
+    (2.1.358, 2026-12-27). A match deleted between the listing and the mount stops the command
+    before it runs (`bwrap: Can't create file`; run it again): 1 of 300 commands with 8 to 117
+    matches vanishing a second. So the baseline names a folder whose files come and go
+    (`~/.claude/backups`) whole, and uses patterns only for the copies of `~/.claude.json` and
+    `~/.claude/.claude.json`;
   - npx reuses an `~/.npm/_npx/<hash>/` tree for an exact-version spec without an integrity
     recheck (npm 11.11.1, `libnpmexec`), and plugin MCP servers run from those trees outside
     the sandbox. A sandboxed edit to one ran at the next npx (gap N1, 2026-10-25), so `~/.npm`
@@ -2431,8 +2477,8 @@ re-arm allow rule among them; README's permissions paragraph lists the rest), so
 `setup.sh` replaces a live `permissions` object with the baseline's, and `merge-settings.py`
 names the reset on stderr. `setup.sh` saves the replaced copy to
 `~/.claude/backups/pre-dotclaude-<ts>/` and prints "backing up" as it does, so a lost rule is
-recovered from there. Personal permission rules go in `settings.machine.json`, whose lists
-append to the baseline's.
+recovered from there, in your own terminal: sessions can't read that folder. Personal permission
+rules go in `settings.machine.json`, whose lists append to the baseline's.
 
 **If Claude Code won't start** because the sandbox can't (a missing bwrap after an upgrade, say), set
 `"enabled": false` under `sandbox` in `~/.claude/settings.json` with an editor. That also takes

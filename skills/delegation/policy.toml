@@ -177,10 +177,12 @@ write_denied = ["~/.claude", "~/.gitconfig", "~/.config/git", "~/.zshrc", "~/.zs
   # all load outside the sandbox at session start.
   "~/.config/cd4a", "~/chrome", "~/.cache/chrome-devtools-mcp",
   # What unsandboxed code runs, sources or trusts in home: the same list as settings.json's Edit
-  # denies. Listed by tool, never by a glob over dot-dirs: ~/.cache/claude-sandbox stays open.
+  # denies, less their patterns (subagent-policy expands none here). Listed by tool, never by a glob over
+  # dot-dirs: ~/.cache/claude-sandbox stays open.
   "~/.local", "~/.config", "~/.bun", "~/.cargo", "~/.rustup", "~/.npm", "~/.pub-cache",
   "~/.agents", "~/.vscode-server", "~/bin", "~/node_modules", "~/.aws", "~/.google_workspace_mcp",
-  "~/.docker", "~/.supabase", "~/.azure", "~/.cache/uv", "~/.cache/pip", "~/.cache/pnpm",
+  "~/.docker", "~/.supabase", "~/.azure", "~/.op",
+  "~/Library/Application Support/Bitwarden CLI", "~/.cache/uv", "~/.cache/pip", "~/.cache/pnpm",
   "~/.cache/node", "~/.cache/node-gyp", "~/.cache/ms-playwright", "~/.cache/go-build",
   "~/.cache/puppeteer", "~/.cache/google-chrome-for-testing-headless", "~/.cache/pipx",
   "~/.zlogout", "~/.bash_login", "~/.bash_logout", "~/.bash_aliases", "~/.curlrc", "~/.wgetrc",
@@ -221,6 +223,10 @@ read_denied = ["~/.config/gh", "~/.ssh", "~/.netrc", "~/.aws", "~/.claude/.crede
   "~/.npmrc", "~/.pypirc", "~/.config/gcloud", "~/.secrets.env", "~/.config/.wrangler",
   "~/.supabase", "~/.azure", "~/.claude.json", "~/.codex/config.toml", "~/.zsh_history",
   "~/.bash_history",
+  # Where 1Password's and Bitwarden's command line tools keep their state, by default.
+  "~/.config/op", "~/.op", "~/.config/Bitwarden CLI", "~/Library/Application Support/Bitwarden CLI",
+  # Copies of ~/.claude.json: made by hand, left by a save that was cut off, and Claude Code's own.
+  "~/.claude.json?*", "~/.claude/.claude.json", "~/.claude/.claude.json?*", "~/.claude/backups",
   # No secret, but the setup improver's held-back half: an agent that proposes a change from past
   # sessions must not see the cases the change is judged on (skills/improver).
   "~/.local/state/dotclaude/improver/test.jsonl",

@@ -1415,8 +1415,8 @@ def resolve_bin(name: str, roots: list[str], path: str) -> str:
 
 def toast_command(roots: list[str], path: str) -> list[str] | None:
     """The Windows toast's argv less its message, as hooks/notify.sh runs it: powershell.exe
-    -ExecutionPolicy Bypass -File <notify-toast.ps1 as a Windows path> -Message. notify.sh
-    itself isn't called: it reads a Notification payload on stdin and rings and logs a
+    -NoProfile -ExecutionPolicy Bypass -File <notify-toast.ps1 as a Windows path> -Message.
+    notify.sh itself isn't called: it reads a Notification payload on stdin and rings and logs a
     permission prompt, which a refused pass is not. WSL only (wslpath; tmux and pass-respawn
     don't run under git-bash). None when anything is missing or sits where the sandbox can
     write (the same checks as tmux's): the toast is best-effort and never refuses a pass. The
@@ -1443,7 +1443,7 @@ def toast_command(roots: list[str], path: str) -> list[str] | None:
     winpath = p.stdout.strip()
     if p.returncode != 0 or not winpath or "\n" in winpath:
         return None
-    return [powershell, "-ExecutionPolicy", "Bypass", "-File", winpath, "-Message"]
+    return [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", winpath, "-Message"]
 
 
 def mute_reader(roots: list[str]) -> str | None:

@@ -87,6 +87,7 @@ sandboxed with no credential (probe 2); a function, an alias or a script file is
 `$X` or a `\\$` reads as an expansion; an unquoted glob in a word is scanned as written.
 tests/setup/test_gh_publish_check.py holds the cases.
 """
+import glob
 import json
 import os
 import re
@@ -362,9 +363,9 @@ def rule_covers(rule, path, *bases):
 
 def read_denied():
     """The sandbox's denyRead roots from the user, managed and project settings, plus
-    policy.toml's [protect] read_denied, each as its expanded path and its realpath
-    (delegation_common's sandbox_paths, read side only, plus the project's files, which can
-    only add roots). `~/` is the passwd home, and a relative entry resolves against
+    policy.toml's [protect] read_denied, each as its expanded path and its realpath, with what a
+    pattern matches now (delegation_common's sandbox_paths, read side only, plus the project's
+    files, which can only add roots). `~/` is the passwd home, and a relative entry resolves against
     $CLAUDE_PROJECT_DIR. Fills _RULES with the project files' `Read(...)` deny rules on the way.
     Unusable when one of those files can't be read, or holds one of these keys in another shape,
     since its list can't be told."""
@@ -412,7 +413,11 @@ def read_denied():
         elif not p.startswith("/") and project:
             p = os.path.join(project, p)
         p = os.path.normpath(p)
-        roots |= {p, os.path.realpath(p)}
+        # The sandbox expands a pattern as each command starts, so its matches count here too, as
+        # they are when this call is checked (delegation_common's with_matches).
+        p = p.removesuffix("/**") or "/"  # the folder itself
+        for q in [p, *(glob.glob(p, include_hidden=True) if glob.has_magic(p) else ())]:
+            roots |= {q, os.path.realpath(q)}
     _DENIED.append(sorted(roots))
     return _DENIED[0]
 

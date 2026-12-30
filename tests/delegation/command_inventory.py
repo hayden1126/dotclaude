@@ -442,7 +442,13 @@ PRACTICES_DENY = [
 # hooks/outward_guard.py refuses the other package managers' publish, and every wrapped form.
 PUBLISH_DENY = [Rule("Bash(npm publish*)", "a published version can't be recalled",
                      ["npm publish", "npm publish --access public"])]
-DENIES = CLAUDE_DENY + PRACTICES_DENY + PUBLISH_DENY
+# The same guard refuses a password manager's tool in every form it reads. These hold when it
+# can't run, where its own fallback only asks.
+VAULT_DENY = [Rule(f"Bash({name}{tail})", "an unlocked password manager answers any session",
+                   [name + end for end in ends])
+              for name in ("op", "op.exe", "bw", "bw.exe")
+              for tail, ends in (("", [""]), (" *", [" --version", " list items"]))]
+DENIES = CLAUDE_DENY + PRACTICES_DENY + PUBLISH_DENY + VAULT_DENY
 
 # The hot path (rule D): calls skills and real use make, which must match an excluded entry and
 # no ask or deny.
