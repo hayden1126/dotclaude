@@ -492,18 +492,18 @@ need nothing extra.
   `nudge_min` (`skills/delegation/policy.toml` `[deadline]`), its next successful call gets one
   reminder to report, as `additionalContext`. Fails open, so a broken install only loses the
   nudge; `subagent-policy` enforces the stop.
-- **SessionStart (every source): `delegation-due.sh`** (in this repo). Does nothing on `clear` and
-  `compact`. Otherwise runs `delegation-ledger due --hook`: on the first session of a new Claude
-  Code version it starts the quick canary in the background (the command inventory against the
-  installed `claude`, sandbox posture, strings in the binary, and a check that the installed
-  watch-guard shim runs clean; no model calls), and once a day it starts
-  `audit`. It prints one line (a `systemMessage`, for you, not the model) only when a check failed
-  or can't run, the daily audit warned, the full `delegation-ledger canary` is due (weekly, when
-  the version moved), the monthly `delegation-ledger audit --monthly` is due, a dated item in
+- **SessionStart (every source): `delegation-due.sh`** (in this repo). Runs
+  `delegation-ledger due --hook`, which does nothing on `clear` and `compact`. On the first session
+  of a new Claude Code version it starts the quick canary in the background (the command inventory
+  against the installed `claude`, sandbox posture, strings in the binary, and a check that the
+  installed watch-guard shim runs clean; no model calls), and once a day it starts `audit`. It
+  prints one line (a `systemMessage`, for you, not the model) only when a check failed or can't
+  run, the daily audit warned, the full `delegation-ledger canary` is due (weekly, when the version
+  moved), the monthly `delegation-ledger audit --monthly` is due, a dated item in
   `skills/delegation/due.toml` is due, a session started with a source that
-  `SESSION_START_SOURCES` lacks (named until it is listed), an unresolved watch's waiter's exit reaches nobody (named
-  at every start until it is re-armed or dropped), or a watch ended while no Claude process
-  listened (named once). Fails open: always exits 0.
+  `SESSION_START_SOURCES` lacks (named until it is listed), an unresolved watch's waiter's exit
+  reaches nobody (named at every start until it is re-armed or dropped), or a watch ended while no
+  Claude process listened (named once). Fails open: always exits 0.
 - **PreToolUse(`*`): `subagent-policy.sh`** (in this repo). Runs only for tool calls made inside a
   subagent or teammate (the settings command exits before Python when the input has no
   `agent_id`, so the main thread is never policed). The rules live in
