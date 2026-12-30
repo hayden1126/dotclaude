@@ -78,15 +78,18 @@ def left_for_you(job):
 
 
 # ---- Fixed part: the same in every job. `admin-kit` refuses a changed copy. ----
+import base64
 import datetime
-import getpass
+import json
 import os
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import termios
+import urllib.parse
 
 DAYS_TO_KEEP_OLD = 14
 
@@ -113,55 +116,107 @@ class OldKey:
         self.switch_off, self.by_hand = switch_off, by_hand
 
 
+def forms(key):
+    """How a key can look in other text: as it is, one line of it, in JSON, in an address, and in
+    base64 at each of the three places it can start."""
+    found = {key, json.dumps(key)[1:-1], urllib.parse.quote(key, safe="")}
+    found.update(line for line in key.split() if len(line) >= 16)
+    raw = key.encode()
+    for before in range(3):
+        code = base64.b64encode(bytes(before) + raw).decode()
+        code = code[(before * 8 + 5) // 6:(before + len(raw)) * 8 // 6]
+        found.update((code, code.replace("+", "-").replace("/", "_")))
+    return sorted(found, key=len, reverse=True)
+
+
 class Job:
     def __init__(self):
-        self.phase, self.step = "check", ""
+        self.phase, self.step = "start", ""
         self.stopping = False
         self.changed = 0
         self.left = []
         self._keys = []
         self._endings = []
 
+    def hide(self, text):
+        for form in self._keys:
+            text = text.replace(form, "[key]")
+        return text
+
     def say(self, text=""):
-        for key in self._keys:
-            text = text.replace(key, "[key]")
-        print(text, flush=True)
+        print(self.hide(text), flush=True)
 
     def remember_key(self, value):
         """Every key goes through here, so nothing can print it or put it on a command line."""
         value = value.strip()
         if len(value) < 8:
             raise Stop("A key came back empty or too short.")
-        self._keys.append(value)
+        self._keys = sorted(set(self._keys + forms(value)), key=len, reverse=True)
         return value
 
     def ask_key(self, what):
-        """A key that can only be made on a website: the person pastes it once, unseen."""
-        termios.tcflush(sys.stdin, termios.TCIFLUSH)
-        return self.remember_key(getpass.getpass("Paste %s (hidden), then Enter: " % what))
+        """A key that can only be made on a website: the person pastes it once, unseen. It may have
+        several lines or a very long one, so this reads until Enter and then half a second of
+        nothing, with the terminal's echo and line limit off."""
+        fd, pasted = sys.stdin.fileno(), b""
+        usual, hidden = termios.tcgetattr(fd), termios.tcgetattr(fd)
+        hidden[3] &= ~(termios.ECHO | termios.ICANON)
+        try:
+            termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
+            print("Paste %s (hidden), then Enter: " % what, end="", flush=True)
+            while not pasted.endswith(b"\n") or select.select([fd], [], [], 0.5)[0]:
+                more = os.read(fd, 4096)
+                if not more:
+                    raise Stop("The terminal closed.")
+                pasted += more
+        finally:
+            termios.tcsetattr(fd, termios.TCSAFLUSH, usual)
+            print(flush=True)
+        return self.remember_key(pasted.decode())
 
-    def run(self, argv, stdin="", key=False, absent=None, env=None):
-        """Run a tool and return what it printed. `key`: that is a key. `absent`: words in its
-        error that mean "not there yet", and then the answer is None. Any other failure stops
-        the job. Keys go in on stdin."""
-        tool = argv[0]
-        if any(k in part for k in self._keys for part in argv):
-            raise Stop("A key was about to go on %s's command line." % tool)
-        path = shutil.which(tool) if os.sep not in tool else None
+    def _tool(self, argv, env, key=False):
+        if any(form in part for form in self._keys for part in argv):
+            raise Stop("A key was about to go on %s's command line." % argv[0])
+        path = shutil.which(argv[0]) if os.sep not in argv[0] else None
         if not path:
-            raise Stop("%s isn't installed, or isn't on PATH." % tool)
-        done = subprocess.run([path] + argv[1:], input=stdin, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, universal_newlines=True,
-                              env=dict(os.environ, **dict(env or {}, ADMIN_JOB_PHASE=self.phase,
-                                                          ADMIN_JOB_STEP=self.step)))
+            raise Stop("%s isn't installed, or isn't on PATH." % argv[0])
+        extra = dict(env or {}, ADMIN_JOB_PHASE=self.phase, ADMIN_JOB_STEP=self.step,
+                     ADMIN_JOB_KEY="1" if key else "")
+        return [path] + argv[1:], dict(os.environ, **extra)
+
+    def sign_in(self, argv, env=None):
+        """Run a sign-in that talks to the person: it shows a link or a code and waits. What it
+        prints goes straight to the screen, so never use this for a tool that prints a key."""
+        command, env = self._tool(argv, env)
+        if subprocess.run(command, env=env).returncode:
+            raise Stop("`%s` failed." % " ".join(argv[:2]))
+
+    def run(self, argv, stdin="", key=False, absent=None, env=None, seconds=120):
+        """Run a tool and return what it printed. `key=True`: that is a key. When the key is only a
+        part of it, `key` is the function that takes it out: key=lambda out: json.loads(out)["key"].
+        `absent`: words in its error that mean "not there yet", and then the answer is None. Any
+        other failure stops the job. Keys go in on stdin, or in `env` for a tool that takes its
+        login no other way."""
+        command, full_env = self._tool(argv, env, key)
+        name = " ".join(argv[:2])
+        if self.phase == "cleanup":
+            seconds = min(seconds, 20)  # Ctrl+C is off by then
+        try:
+            done = subprocess.run(command, input=stdin, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, universal_newlines=True, env=full_env,
+                                  timeout=seconds)
+        except subprocess.TimeoutExpired:
+            raise Stop("`%s` gave no answer in %d seconds." % (name, seconds))
         if done.returncode == 0:
-            return self.remember_key(done.stdout) if key else done.stdout
+            if not key:
+                return done.stdout
+            return self.remember_key(key(done.stdout) if callable(key) else done.stdout)
         if absent and absent in done.stderr + done.stdout:
             return None
-        why = done.stderr.strip()[-300:]
-        if key or any(k in stdin for k in self._keys):
+        why = self.hide(done.stderr.strip())[-300:]
+        if key or stdin or env:
             why = "(its message is hidden, since it may hold a key)"
-        raise Stop("`%s` failed with code %s: %s" % (" ".join(argv[:2]), done.returncode, why))
+        raise Stop("`%s` failed with code %s: %s" % (name, done.returncode, why))
 
     def at_end(self, name, do):
         """Runs however the job ends. Register it before the thing it undoes."""
@@ -192,10 +247,12 @@ def reason(error):
     kind and line show."""
     if isinstance(error, Stop):
         return str(error)
-    line = error.__traceback__
-    while line.tb_next:
+    line, at = error.__traceback__, 0
+    while line:
+        if line.tb_frame.f_code.co_filename == reason.__code__.co_filename:
+            at = line.tb_lineno
         line = line.tb_next
-    return "%s at line %d." % (type(error).__name__, line.tb_lineno)
+    return "%s at line %d." % (type(error).__name__, at)
 
 
 def ask(job, question):
@@ -208,6 +265,10 @@ def ask(job, question):
 
 
 def replace_old(job, old):
+    # Said however this ends, and taken back only once the old key is off.
+    until = datetime.date.today() + datetime.timedelta(days=DAYS_TO_KEEP_OLD)
+    still_on = "The old key may still work. By %s: %s." % (until.isoformat(), old.by_hand)
+    job.left.append(still_on)
     job.phase = "prove"
     try:
         proven = bool(old.proofs) and all(proof() for proof in old.proofs)
@@ -222,14 +283,12 @@ def replace_old(job, old):
             old.switch_off()
             job.phase = "read-back"
             if not old.is_off():
-                raise Stop("%s still seems to be on. To finish: %s." % (old.name, old.by_hand))
+                raise Stop("%s still seems to be on." % old.name)
+            job.left.remove(still_on)
             job.changed += 1
             job.say("  off: %s" % old.name)
-            return
     else:
         job.say("The new key isn't proven to work, so the old one stays on.")
-    until = datetime.date.today() + datetime.timedelta(days=DAYS_TO_KEEP_OLD)
-    job.left.append("The old key still works. By %s: %s." % (until.isoformat(), old.by_hand))
 
 
 def work(job):
@@ -241,10 +300,12 @@ def work(job):
         raise Stop("Run this in a terminal, so that it can ask you.")
     job.say(TITLE)
     checks(job)
+    job.phase = "check"
     plan = steps(job)
     todo = [step for step in plan if not step.check()]
     old = old_key(job)
     if old and old.is_off():
+        job.say("  already off: %s" % old.name)
         old = None
     for step in plan:
         job.say("  %s %s" % ("will do:" if step in todo else "already done:", step.name))
@@ -283,7 +344,10 @@ def main():
             job.stopping = True
             raise Interrupted()
 
-    for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    # Python's own report of an error quotes its message, which can hold a key.
+    sys.excepthook = lambda kind, error, trace: print("Did not finish: %s." % kind.__name__)
+    stops = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+    for signum in stops:
         signal.signal(signum, interrupt)
     code = 1
     try:
@@ -298,7 +362,7 @@ def main():
             job.stopping = True
     finally:
         # Tools started from here on ignore Ctrl+C too, so a second one can't cut this short.
-        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        for signum in stops:
             signal.signal(signum, signal.SIG_IGN)
         if not job.clean_up():
             code = code or 1

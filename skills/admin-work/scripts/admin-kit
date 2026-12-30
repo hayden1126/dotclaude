@@ -10,6 +10,10 @@ named like the tool (template/fakes has three). Nothing real is reached: the scr
 only wrappers around those fakes, its home and temporary folders are throwaway ones, and a tool with
 no fake "isn't installed".
 
+DIR may also hold a program `seed`, which is run once before the script and sets what is true today
+(the old key exists, say). A fake never sets that up itself: a run in which the person said no has
+to leave the fakes' state exactly as it was.
+
 What a fake gets in its environment:
   ADMIN_FAKE_STATE         a folder to keep its state in; it lasts across a rerun
   ADMIN_FAKE_OPEN          put a file here while a temporary sign-in is open, remove it at sign-out
@@ -17,21 +21,23 @@ What a fake gets in its environment:
                            so a fake never invents one of its own
 
 The runs: a normal one, a second one after it, a "no", Enters that came with the paste, a wrong word
-for the old key, Ctrl+C at the question and during each change, each call refused in turn, and each
-read-back or proof answered wrongly in turn. Every run also checks that no made-up key, raw or in
-base64, reached the output, a command line or a leftover file, and that nothing stayed signed in.
-A report names where a key got out, never the key.
+for the old key, Ctrl+C at the question and during each change, each call refused in turn (it
+repeats what it was given and shows one more key, as a real tool may), and each answer that has to be checked made wrong in
+turn: once nonsense, once what the same call said before the change. Every run also checks that no
+8 characters of a made-up key, raw or in base64, reached the output, a command line or a leftover
+file, and that nothing stayed signed in. A report names where a key got out, never the key.
 
 limit: this shows what the script does with these fakes. It can't show that a fake acts like the
 real tool, nor see a call the script makes without a tool (a network library, say).
 """
 import argparse
-import base64
+import ast
 import concurrent.futures
 import hashlib
 import json
 import os
 import re
+import runpy
 import secrets
 import select
 import shlex
@@ -40,7 +46,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 
@@ -49,7 +54,8 @@ FIXED = "# ---- Fixed part"
 JOBS = 3
 RUN_SECONDS = 60
 COPY_LIMIT = 12_000  # what one copy out of a remote terminal carries (docs/tray.md, "Copying")
-BYPASSES = ("subprocess", "os.system", "os.popen", "os.exec", "os.spawn", "print(")
+BYPASSES = ("subprocess", "os.system", "os.popen", "os.exec", "os.spawn", "print(", "open(", "write_text",
+            "write_bytes")
 END = "ADMIN_JOB_END"
 
 WRAPPER = '''#!{python} -I
@@ -60,19 +66,27 @@ with open(bench + "/calls.jsonl", "a+") as log:
     log.seek(0)
     n = len(log.readlines())
     log.write(json.dumps(dict(tool=tool, argv=sys.argv[1:], phase=os.environ.get("ADMIN_JOB_PHASE"),
-                             step=os.environ.get("ADMIN_JOB_STEP"))) + "\\n")
+                             step=os.environ.get("ADMIN_JOB_STEP"),
+                             key=bool(os.environ.get("ADMIN_JOB_KEY")))) + "\\n")
 kind = config["kind"] if n == config["call"] else None
 if kind == "refuse":
-    sys.exit("refused by admin-kit")
+    given = "" if sys.stdin.isatty() else sys.stdin.read()
+    if given or os.environ.get("ADMIN_JOB_KEY"):  # one the script has not seen, so can't mask
+        given += " " + config["env"]["ADMIN_FAKE_KEY_5"]
+    sys.exit("refused by admin-kit: " + given)
 if kind == "hang":
     open(bench + "/hanging", "w").close()
     time.sleep(300)
-env = dict(os.environ, PATH="/usr/bin:/bin", **config["env"])
+done = subprocess.run([real] + sys.argv[1:], env=dict(os.environ, **config["env"]),
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+answer = [done.stdout, done.stderr, done.returncode]
 if kind == "wrong":
-    subprocess.run([real] + sys.argv[1:], env=env, stdout=subprocess.DEVNULL)
-    print("something-else")
-else:
-    os.execve(real, [real] + sys.argv[1:], env)
+    answer = config["answer"]
+with open(bench + "/answers.jsonl", "a") as log:
+    log.write(json.dumps([n, answer]) + "\\n")
+sys.stdout.write(answer[0])
+sys.stderr.write(answer[1])
+sys.exit(answer[2])
 '''
 
 # Gives the script a terminal of its own, so that Ctrl+C and hidden prompts are the real thing.
@@ -82,6 +96,25 @@ IN_TERMINAL = ("import fcntl, os, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY
 
 class Refused(Exception):
     """The script can't be tried or pasted as it is."""
+
+
+forms = runpy.run_path(str(TEMPLATE))["forms"]
+
+
+def slim(text):
+    """The script as it is run and pasted: the fixed part without comments and docstrings and
+    with one space per indent, which leaves room for the job under the copy limit. The filled-in part stays as written."""
+    filled, mark, fixed = text.partition(FIXED)
+    if not mark:
+        return text
+    tree = ast.parse(fixed.partition("\n")[2])
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and ast.get_docstring(node):
+            node.body = node.body[1:] or [ast.Pass()]
+    short = re.sub(r"(?m)^(?:    )+", lambda m: " " * (len(m[0]) // 4), ast.unparse(tree))
+    if ast.dump(ast.parse(short)) != ast.dump(ast.parse(ast.unparse(tree))):
+        raise Refused("the fixed part can't be shortened safely")
+    return f"{filled}{mark}: the same in every job ----\n{short}\n"
 
 
 def fixed_part(text):
@@ -104,9 +137,11 @@ def check_shape(text):
 class Run:
     """One run of the script, and what it left behind."""
 
-    def __init__(self, output, code, calls, leaks, leftovers, still_open, timed_out):
-        self.output, self.code, self.calls, self.leaks = output, code, calls, leaks
-        self.leftovers, self.still_open, self.timed_out = leftovers, still_open, timed_out
+    def __init__(self, output, code, calls, answers, leaks, leftovers, still_open, timed_out,
+                 changed):
+        self.output, self.code, self.calls, self.answers = output, code, calls, answers
+        self.leaks, self.leftovers, self.still_open = leaks, leftovers, still_open
+        self.timed_out, self.changed = timed_out, changed
 
     def phases(self, *names, after=-1):
         return [c for c in self.calls[after + 1:] if c["phase"] in names]
@@ -121,38 +156,58 @@ class Bench:
 
     def __init__(self, root, script, fakes, keys):
         self.root, self.script, self.keys = Path(root), script, keys
+        self.fakes = {fake.name: fake for fake in fakes}
         self.dirs = {}
-        for name in ("bin", "home", "tmp", "state", "open"):
+        for name in ("bin", "home", "tmp", "state", "open", "python", "fakes-home"):
             self.dirs[name] = self.root / name
             self.dirs[name].mkdir()
-        for fake in fakes:
+        # The fakes run on this Python and write any cache in a home of their own: Apple's python3
+        # keeps one, which would read as a file the script left behind.
+        (self.dirs["python"] / "python3").symlink_to(sys.executable)
+        home = str(self.dirs["fakes-home"])
+        self.fake_env = {"PATH": f"{self.dirs['python']}:/usr/bin:/bin", "HOME": home,
+                         "TMPDIR": home, "ADMIN_FAKE_STATE": str(self.dirs["state"]),
+                         "ADMIN_FAKE_OPEN": str(self.dirs["open"]),
+                         **{f"ADMIN_FAKE_{name}": key for name, key in keys.items()}}
+        # Any 8 characters in a row count, since the end of a key is a leak too.
+        self.pieces = {form[n:n + 8] for key in keys.values() for form in forms(key)
+                       for n in range(len(form) - 7)}
+        if seed := self.fakes.pop("seed", None):
+            subprocess.run([seed], env=self.fake_env, check=True, timeout=RUN_SECONDS)
+        for fake in self.fakes.values():
             wrapper = self.dirs["bin"] / fake.name
             wrapper.write_text(WRAPPER.format(python=sys.executable, bench=str(root),
                                               tool=fake.name, real=str(fake)))
             wrapper.chmod(0o755)
 
     def leaked(self, text):
-        for key in self.keys.values():
-            coded = base64.b64encode(key.encode()).decode().rstrip("=")[:-1]
-            if key in text or key[:12] in text or coded in text:
-                return True
-        return False
+        return any(piece in text for piece in self.pieces)
 
     def hide(self, text):
-        for key in self.keys.values():
-            text = text.replace(key, "[made-up key]").replace(key[:12], "[made-up key]")
-            text = text.replace(base64.b64encode(key.encode()).decode().rstrip("=")[:-1],
-                                "[made-up key]")
-        return text
+        marked = set()
+        for piece in self.pieces:
+            for found in re.finditer(re.escape(piece), text):
+                marked.update(range(found.start(), found.end()))
+        return re.sub("\0+", "[made-up key]",
+                      "".join("\0" if n in marked else c for n, c in enumerate(text)))
 
-    def run(self, confirm="\n", word=True, early="", stop_at_question=False, call=-1, kind=None):
-        for name in ("calls.jsonl", "hanging"):
+    def ask(self, call):
+        """What a fake answers with no script around: [output, error, exit code]."""
+        done = subprocess.run([self.fakes[call["tool"]], *call["argv"]], env=self.fake_env, text=True,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=RUN_SECONDS)
+        return [done.stdout, done.stderr, done.returncode]
+
+    def state(self):
+        return {str(p): p.read_bytes() if p.is_file() else None
+                for p in self.dirs["state"].rglob("*")}
+
+    def run(self, confirm="\n", word=True, early="", stop_at_question=False, call=-1, kind=None,
+            answer=None):
+        for name in ("calls.jsonl", "answers.jsonl", "hanging"):
             (self.root / name).unlink(missing_ok=True)
-        fake_env = {"ADMIN_FAKE_STATE": str(self.dirs["state"]),
-                    "ADMIN_FAKE_OPEN": str(self.dirs["open"]),
-                    **{f"ADMIN_FAKE_{name}": key for name, key in self.keys.items()}}
+        before = self.state()
         (self.root / "config.json").write_text(
-            json.dumps({"call": call, "kind": kind, "env": fake_env}))
+            json.dumps({"call": call, "kind": kind, "answer": answer, "env": self.fake_env}))
         env = {"PATH": str(self.dirs["bin"]), "HOME": str(self.dirs["home"]),
                "TMPDIR": str(self.dirs["tmp"]), "TERM": "dumb", "LC_ALL": "C.UTF-8"}
         main, side = os.openpty()
@@ -171,11 +226,15 @@ class Bench:
                 pass
             proc.wait()
             os.close(main)
-        log = self.root / "calls.jsonl"
-        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        calls, answers = ([json.loads(line) for line in log.read_text().splitlines()]
+                          if log.exists() else []
+                          for log in (self.root / "calls.jsonl", self.root / "answers.jsonl"))
+        answers = dict(answers)
         leaks = [f"output line {n}" for n, line in enumerate(output.splitlines(), 1)
                  if self.leaked(line)]
         leaks += [f"the command line of {c['tool']}" for c in calls if self.leaked(" ".join(c["argv"]))]
+        leaks += [f"a call of {calls[n]['tool']} that didn't say key=" for n, answer in answers.items()
+                  if not calls[n]["key"] and self.leaked(answer[0])]
         leftovers = []
         for name in ("home", "tmp"):
             for path in sorted(self.dirs[name].rglob("*")):
@@ -187,7 +246,8 @@ class Bench:
         still_open = sorted(p.name for p in self.dirs["open"].iterdir())
         for name in still_open:
             (self.dirs["open"] / name).unlink()
-        return Run(self.hide(output), proc.returncode, calls, leaks, leftovers, still_open, timed_out)
+        return Run(self.hide(output), proc.returncode, calls, answers, leaks, leftovers, still_open,
+                   timed_out, before != self.state())
 
     def talk(self, proc, main, confirm, word, stop_at_question):
         """Answer the script's questions until it ends."""
@@ -247,7 +307,17 @@ def first_runs(bench):
     normal = bench.run()
     found = problems(normal)
     expect(found, normal.done and normal.code == 0, f"it didn't finish (exit {normal.code})")
-    expect(found, normal.phases("change"), "it changed nothing")
+    asked = "Press Enter to start" in normal.output
+    expect(found, normal.phases("change") or not asked, "it changed nothing")
+    expect(found, asked or not (normal.changed or normal.phases("change")),
+           "it changed something without asking first")
+    # The fakes start as things are today, so a check that is already content is too easy.
+    expect(found, "already done: " not in normal.output,
+           "it took a step as done before doing it: compare with what was set, or fix `seed`")
+    expect(found, "already off: " not in normal.output,
+           "it took the old key as off while it was on: fix is_off, or `seed`")
+    expect(found, not normal.phases("prove") or normal.phases("retire"),
+           "the new key's proof failed though nothing was wrong, so switching off was never tried")
     # With no read-back there is no answer to get wrong below, so its absence is a problem here.
     read = {c["step"] for c in normal.phases("read-back")}
     for step in dict.fromkeys(c["step"] for c in normal.phases("change", "retire")):
@@ -262,7 +332,7 @@ def first_runs(bench):
 
 def no_change(run, code=0):
     found = problems(run)
-    expect(found, not run.phases("change", "retire"), "it changed something")
+    expect(found, not run.changed and not run.phases("change", "retire"), "it changed something")
     expect(found, not run.done, "it said Done")
     expect(found, run.code == code, f"it exited with {run.code}, not {code}")
     return found
@@ -288,7 +358,7 @@ def wrong_word(bench):
     run = bench.run(word=False)
     found = problems(run)
     expect(found, not run.phases("retire"), "it switched the old key off")
-    expect(found, run.done and "The old key still works" in run.output,
+    expect(found, run.done and "The old key may still work" in run.output,
            "it didn't finish with the old key under Left for you")
     return run, found
 
@@ -298,6 +368,8 @@ def interrupted(bench, call):
     found = problems(run)
     expect(found, run.code == 130 and not run.done, f"it didn't stop (exit {run.code})")
     expect(found, not run.phases("change", "retire", after=call), "it went on changing things")
+    if run.calls[call]["phase"] == "retire":
+        expect(found, "The old key may still work" in run.output, "it didn't say the old key is on")
     again = bench.run()
     found += [f"in the run after it, {p}" for p in problems(again)]
     # A key made but not saved is lost, so the next run can't always finish. Then it has to say
@@ -308,12 +380,12 @@ def interrupted(bench, call):
     return run, found
 
 
-def faulted(bench, call, kind, phase):
-    run = bench.run(call=call, kind=kind)
+def faulted(bench, call, kind, phase, answer=None):
+    run = bench.run(call=call, kind=kind, answer=answer)
     found = problems(run, may_stay_open=phase == "cleanup")
     if phase == "prove":
         expect(found, not run.phases("retire"), "it switched the old key off with no proof")
-        expect(found, "The old key still works" in run.output, "it didn't say the old key is on")
+        expect(found, "The old key may still work" in run.output, "it didn't say the old key is on")
         return run, found
     expect(found, run.code != 0, "it reported success")
     if phase == "cleanup":
@@ -321,12 +393,32 @@ def faulted(bench, call, kind, phase):
         return run, found
     expect(found, not run.done, "it said Done")
     expect(found, not run.phases("change", "retire", after=call), "it went on changing things")
+    if phase in ("start", "check"):
+        expect(found, not run.changed, "it changed something before it was told to start")
+    if phase == "retire":
+        expect(found, "The old key may still work" in run.output, "it didn't say the old key is on")
     return run, found
 
 
-def try_script(script, fakes_dir, shape=True, first_only=False):
+def wrong_answers(calls, answers, n, fresh):
+    """(what, answer) for a call whose answer the script has to look at: nonsense, and what the same
+    call said before the change. An earlier call of the run knows that, else a fresh set of fakes."""
+    call, right = calls[n], answers[n]
+    if call["phase"] == "start" and right[0].strip():
+        yield "nonsense from", ["something-else\n", "", 0]
+    if call["phase"] in ("read-back", "prove"):
+        yield "nonsense from", ["something-else\n", "", 0]
+        same = (m for m in range(n) if (calls[m]["tool"], calls[m]["argv"]) ==
+                (call["tool"], call["argv"]))
+        first = next(same, None)
+        old = answers[first] if first is not None else fresh.ask(call)
+        if old != right:
+            yield "the old answer from", old
+
+
+def try_script(script, fakes_dir, shape=True, only=""):
     """Every run as (name, Run, problems), in order. A broken normal run ends it there.
-    `first_only` starts no more runs once one has a problem."""
+    `only` keeps the later runs whose name holds it."""
     text = Path(script).read_text()
     if shape:
         check_shape(text)
@@ -338,7 +430,7 @@ def try_script(script, fakes_dir, shape=True, first_only=False):
     keys["TYPED"] = secrets.token_urlsafe(30)
     with tempfile.TemporaryDirectory(prefix="admin-kit-") as root:
         copy = Path(root, "job.py")
-        copy.write_text(text)
+        copy.write_text(slim(text))
 
         def bench(name):
             place = Path(root, name)
@@ -348,10 +440,12 @@ def try_script(script, fakes_dir, shape=True, first_only=False):
         results = list(first_runs(bench("normal")))
         if any(found for _, _, found in results):
             return results
-        calls = results[0][1].calls
-        plan = [('a "no"', said_no, ()),
-                ("Enters that came with the paste", early_enters, ()),
-                ("Ctrl+C at the question", stopped_at_question, ())]
+        normal = results[0][1]
+        calls, fresh, plan = normal.calls, bench("fresh"), []
+        if "Press Enter to start" in normal.output:  # a script that only lists asks nothing
+            plan += [('a "no"', said_no, ()),
+                     ("Enters that came with the paste", early_enters, ()),
+                     ("Ctrl+C at the question", stopped_at_question, ())]
         if any(c["phase"] == "retire" for c in calls):
             plan.append(("a wrong word for the old key", wrong_word, ()))
         for n, c in enumerate(calls):
@@ -359,22 +453,15 @@ def try_script(script, fakes_dir, shape=True, first_only=False):
             if c["phase"] in ("change", "retire"):
                 plan.append((f"Ctrl+C during {what}", interrupted, (n,)))
             plan.append((f"refused, {what}", faulted, (n, "refuse", c["phase"])))
-            if c["phase"] in ("read-back", "prove"):
-                plan.append((f"wrong answer, {what}", faulted, (n, "wrong", c["phase"])))
-
-        failed = threading.Event()
+            for which, answer in wrong_answers(calls, normal.answers, n, fresh):
+                plan.append((f"{which} {what}", faulted, (n, "wrong", c["phase"], answer)))
 
         def one(numbered):
-            if first_only and failed.is_set():
-                return None
             n, (name, how, args) = numbered
-            run, found = how(bench(f"run-{n}"), *args)
-            if found:
-                failed.set()
-            return name, run, found
+            return (name, *how(bench(f"run-{n}"), *args))
 
         with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
-            results += [r for r in pool.map(one, enumerate(plan)) if r]
+            results += pool.map(one, enumerate(p for p in plan if only in p[0]))
     return results
 
 
@@ -399,7 +486,7 @@ def paste_block(text, note):
         raise Refused("the script holds a tab or a non-ASCII character, which a paste can change")
     if f"\n{END}\n" in text:
         raise Refused(f"the script holds a line {END}")
-    text = text if text.endswith("\n") else text + "\n"
+    text = slim(text) if text.endswith("\n") else slim(text) + "\n"
     digest = hashlib.sha256(text.encode()).hexdigest()[:16]
     # `:` and not a comment: an interactive zsh runs a typed "#" as a command.
     return (f": {shlex.quote(note)}\n"
@@ -437,7 +524,8 @@ def main():
             print(block, end="")
             if len(block) > COPY_LIMIT:
                 print(f"admin-kit: {len(block):,} bytes. A copy out of a remote terminal stops at "
-                      f"{COPY_LIMIT:,}, so there the person needs the file or a shorter script.",
+                      f"{COPY_LIMIT:,}. Split the job in two, or have the person run it from a "
+                      "merged commit in a repo they have.",
                       file=sys.stderr)
     except (Refused, OSError) as error:
         print(f"admin-kit: {error}", file=sys.stderr)

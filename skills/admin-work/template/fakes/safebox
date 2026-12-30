@@ -2,7 +2,6 @@
 """An invented password manager. Keeps what it knows in ADMIN_FAKE_STATE."""
 import os, pathlib, sys
 state = pathlib.Path(os.environ["ADMIN_FAKE_STATE"], "safebox")
-state.mkdir(exist_ok=True)
 command, *rest = sys.argv[1:]
 item = state / "-".join(rest)
 if command == "account":

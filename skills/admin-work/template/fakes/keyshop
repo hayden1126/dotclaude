@@ -2,11 +2,7 @@
 """An invented site that makes keys. Keeps what it knows in ADMIN_FAKE_STATE."""
 import os, pathlib, sys
 state = pathlib.Path(os.environ["ADMIN_FAKE_STATE"], "keyshop")
-state.mkdir(exist_ok=True)
 login = pathlib.Path(os.environ["ADMIN_FAKE_OPEN"], "keyshop-login")
-if not (state / "seeded").exists():
-    (state / "seeded").touch()
-    (state / "key-mail-2025").touch()
 command, *rest = sys.argv[1:]
 if command == "login":
     login.touch()

@@ -77,6 +77,12 @@ def load_cases(path=os.path.join(HERE, "cases.json")):
         return json.load(f)
 
 
+def skill_files(skill_dir):
+    """What a run could read beside SKILL.md."""
+    return [os.path.join(folder, name) for folder, _, names in os.walk(skill_dir)
+            for name in names if name != "SKILL.md" and "__pycache__" not in folder]
+
+
 def fingerprint(case, arm, skill_dir=SKILL_DIR, line=""):
     """sha256 of what a run is given: the case, and per arm the skill and CLAUDE.md's line. A row
     with another fingerprint tested something else, so resume and the report leave it out."""
@@ -84,6 +90,9 @@ def fingerprint(case, arm, skill_dir=SKILL_DIR, line=""):
     if arm in "BC":
         with open(os.path.join(skill_dir, "SKILL.md"), "rb") as f:
             h.update(f.read())
+        for path in sorted(skill_files(skill_dir)):
+            with open(path, "rb") as f:
+                h.update(f.read())
     if arm == "C":
         h.update(line.encode())
     return h.hexdigest()[:12]
@@ -316,6 +325,9 @@ def main():
     if args.report_only:
         print("\n".join(report(rows, current, read_grades(args.out))))
         return
+
+    if "C" in parse_arms(args.arms) and not line:
+        parser.error(f"arm C needs a line in CLAUDE.md that names {SKILL}: use --arms AB")
 
     cases = all_cases
     if args.cases:
