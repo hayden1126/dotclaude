@@ -88,6 +88,7 @@ class Proofs(Workdir):
             'if command == "login": login.touch()\n'
             'elif command == "logout": login.unlink()\n'
             'elif not login.exists(): sys.exit("not signed in")\n'
+            'elif command == "whoami": print("work.example", os.getcwd())\n'
             'else: print("mail-2026" if pathlib.Path(os.environ["ADMIN_FAKE_STATE"], "keyshop", '
             '"key-mail-2026").exists() else "mail-2025")\n')
         (fakes / "mailer").chmod(0o755)
@@ -98,6 +99,31 @@ class Proofs(Workdir):
             with self.subTest(end):
                 found = self.problems(fakes, "prove: mailer active", (ask, proof + end))
                 self.assertEqual(len(found), count, found)
+        # A careful one may sign out itself too, and look at an answer that no change alters.
+        proof = ('lambda: job.run(["mailer", "login"]) == "" and '
+                 'job.run(["mailer", "whoami"]).startswith("work.example") and '
+                 'job.run(["mailer", "active"]).strip() == NEW and job.run(["mailer", "logout"]) == ""')
+        start = '    signed_in = job.run('
+        self.assertEqual([], self.problems(fakes, "the old answer from prove", (ask, proof),
+                                           (start, "    os.chdir(job.folder())\n" + start)))
+
+    def test_a_careless_proof_where_the_fake_keeps_a_link(self):
+        fakes = self.dir / "fakes"
+        shutil.copytree(FAKES, fakes)
+        tool = fakes / "deployer"
+        tool.write_text(tool.read_text().replace('    secret.write_text(sys.stdin.read())\n', (
+            '    secret.write_text(sys.stdin.read())\n'
+            '    link.unlink()\n'
+            '    link.symlink_to("mail-2026")\n')).replace(
+            'command = sys.argv[1]\n',
+            'command = sys.argv[1]\nlink = secret.with_name("current")\n').replace(
+            '    print("sent with", "mail-2026" if right else "mail-2025")\n',
+            '    print("sent with", os.readlink(link))\n'))
+        (fakes / "seed").write_text((fakes / "seed").read_text()
+                                    + '(state / "current").symlink_to("mail-2025")\n')
+        careless = ('.strip() == "sent with " + NEW', '.startswith("sent with mail-")')
+        self.assertEqual([], self.problems(fakes, "prove"))
+        self.assertEqual(1, len(self.problems(fakes, "prove", careless)))
 
     def test_a_check_that_the_old_key_is_off_which_looks_only_for_the_new_one(self):
         found = self.problems(FAKES, "read-back: keyshop list",

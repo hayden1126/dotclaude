@@ -19,7 +19,7 @@ What a fake gets in its environment:
   ADMIN_FAKE_STATE         a folder to keep its state in; it lasts across a rerun
   ADMIN_FAKE_OPEN          put a file here while a temporary sign-in is open, remove it at sign-out.
                            Never keep one in ADMIN_FAKE_STATE: the old answers below are asked
-                           of the state before a change, which would not be signed in
+                           of the state before a change, which would not be signed in.
   ADMIN_FAKE_KEY_1 to _5   the made-up keys to hand out. They are what is searched for afterwards,
                            so a fake never invents one of its own
   ADMIN_FAKE_TYPED         the made-up key that is pasted when the script asks for one
@@ -27,8 +27,10 @@ What a fake gets in its environment:
 The runs: a normal one, a second one after it, a "no", Enters that came with the paste, a wrong word
 for the old key, Ctrl+C at the question and just before and after each changing call takes effect, each call refused in turn (it
 repeats what it was given and shows one more key, as a real tool may), and each answer that has to be checked made wrong in
-turn: once nonsense, once what the call would have said had the change not worked (in the normal run
-the fake answers such a call a second time, from a copy of its state before the change). Every run also checks that no
+turn: once nonsense, once what the call would have said had the change not worked (the fake then
+answers from its state before the change). Each such answer has to matter by itself: a check that
+two answers prove together, one of which the old state passes too, is reported. Compare that one, put
+it in `checks`, or pass answer=False. Every run also checks that no
 8 characters of a made-up key, raw or in base64, reached the output, a command line or a leftover
 file, and that nothing stayed signed in. A report names where a key got out, never the key.
 
@@ -66,9 +68,11 @@ COPY_LIMIT = 12_000  # what one copy out of a remote terminal carries (docs/tray
 BYPASSES = re.compile(r"subprocess|os\.(system|popen|exec|spawn)|write_(text|bytes)|"
                       r"(?<!\w)(print|open)\(")
 END = "ADMIN_JOB_END"
+NONSENSE = ["something-else\n", "", 0]
+PLACE = re.compile(r"/admin-kit-\w+/(normal|run-\d+)(/tmp/admin-job-\w+)?")  # differs in each run
 
 WRAPPER = '''#!{python} -I
-import hashlib, json, os, shutil, subprocess, sys, tempfile, time
+import hashlib, json, os, shutil, subprocess, sys, time
 bench, tool, real = {bench!r}, {tool!r}, {real!r}
 config = json.load(open(bench + "/config.json"))
 given = None if sys.stdin.isatty() else sys.stdin.read()
@@ -89,28 +93,17 @@ def state_before(what):
 if phase in ("change", "retire"):  # keep what is true before the first change, and before each step
     for what in ("", step):
         if not os.path.exists(state_before(what)):
-            shutil.copytree(config["env"]["ADMIN_FAKE_STATE"], state_before(what))
+            shutil.copytree(config["env"]["ADMIN_FAKE_STATE"], state_before(what), symlinks=True)
 def ask_real(**env):
     done = subprocess.run([real] + sys.argv[1:], env=dict(os.environ, **dict(config["env"], **env)),
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                           **({{}} if given is None else {{"input": given}}))
     return [done.stdout, done.stderr, done.returncode]
-old = state_before("" if phase == "prove" else step)
-if (config["kind"] is None and phase in ("read-back", "prove") and os.environ.get("ADMIN_JOB_ANSWER")
-        and os.path.exists(old)):
-    # The answer if the change had not worked: the state of then, and all else as it is now, the
-    # sign-ins too. Asked of copies, so that asking twice leaves no trace.
-    with tempfile.TemporaryDirectory(dir=bench) as copies:
-        shutil.copytree(old, copies + "/state")
-        shutil.copytree(config["env"]["ADMIN_FAKE_OPEN"], copies + "/open")
-        answer = ask_real(ADMIN_FAKE_STATE=copies + "/state", ADMIN_FAKE_OPEN=copies + "/open")
-    with open(bench + "/old.jsonl", "a") as log:
-        log.write(json.dumps([n, answer]) + "\\n")
 kind = config["kind"] if n == config["call"] else None
-if config["kind"] == "wrong" and n > config["call"] >= 0 and me == earlier[config["call"]]:
+if config["kind"] in ("wrong", "old") and n > config["call"] >= 0 and me == earlier[config["call"]]:
     # A script that asks again until it is content gets the same answer. One that asks with other
     # input gets the right one: a second proof may use the same command, and must not hide this one.
-    kind = "wrong"
+    kind = config["kind"]
 if kind == "refuse":
     given = given or ""
     if given or os.environ.get("ADMIN_JOB_KEY"):  # one the script has not seen, so can't mask
@@ -122,7 +115,11 @@ def hang():
     time.sleep(300)
 if kind == "before":
     hang()
-answer = ask_real()
+then = state_before("" if phase == "prove" else step)
+if kind == "old" and os.path.exists(then):  # as if the change had not worked, with all else as it is
+    answer = ask_real(ADMIN_FAKE_STATE=then)
+else:
+    answer = ask_real()
 if kind == "after":
     hang()
 if kind == "wrong":
@@ -186,10 +183,9 @@ def check_shape(text):
 class Run:
     """One run of the script, and what it left behind."""
 
-    def __init__(self, output, code, calls, answers, old, leaks, leftovers, still_open,
+    def __init__(self, output, code, calls, answers, leaks, leftovers, still_open,
                  timed_out, changed, state):
         self.output, self.code, self.calls, self.answers = output, code, calls, answers
-        self.old = old  # what each read-back and proof would have heard had nothing changed
         self.leaks, self.leftovers, self.still_open = leaks, leftovers, still_open
         self.timed_out, self.changed, self.state = timed_out, changed, state
 
@@ -247,7 +243,7 @@ class Bench:
 
     def run(self, confirm="\n", word=True, early="", stop_at_question=False, call=-1, kind=None,
             answer=None):
-        for name in ("calls.jsonl", "answers.jsonl", "old.jsonl", "hanging"):
+        for name in ("calls.jsonl", "answers.jsonl", "hanging"):
             (self.root / name).unlink(missing_ok=True)
         before = self.state()
         (self.root / "config.json").write_text(
@@ -272,10 +268,10 @@ class Bench:
                 pass
             proc.wait()
             os.close(main)
-        calls, answers, old = ([json.loads(line) for line in log.read_text().splitlines()]
+        calls, answers = ([json.loads(line) for line in log.read_text().splitlines()]
                           if log.exists() else []
-                          for log in (self.root / name for name in ("calls.jsonl", "answers.jsonl", "old.jsonl")))
-        answers, old = dict(answers), dict(old)
+                          for log in (self.root / name for name in ("calls.jsonl", "answers.jsonl")))
+        answers = dict(answers)
         leaks = [f"output line {n}" for n, line in enumerate(output.splitlines(), 1)
                  if self.leaked(line)]
         leaks += [f"the command line of {c['tool']}" for c in calls if self.leaked(" ".join(c["argv"]))]
@@ -293,7 +289,7 @@ class Bench:
         for name in still_open:
             (self.dirs["open"] / name).unlink()
         after = self.state()
-        return Run(self.hide(output), proc.returncode, calls, answers, old, leaks, leftovers,
+        return Run(self.hide(output), proc.returncode, calls, answers, leaks, leftovers,
                    still_open, timed_out, before != after, after)
 
     def talk(self, proc, main, confirm, word, stop_at_question):
@@ -456,11 +452,13 @@ def interrupted(bench, call, when, goal):
     return run, found
 
 
-def faulted(bench, call, kind, phase, answer=None):
-    run = bench.run(call=call, kind=kind, answer=answer)
+def faulted(bench, call, kind, phase, right=None):
+    run = bench.run(call=call, kind=kind, answer=NONSENSE)
+    if kind == "old" and PLACE.sub("", str(run.answers.get(call))) == PLACE.sub("", str(right)):
+        return None, []  # the change makes no difference to this answer, so nothing went wrong here
     found = problems(run, may_stay_open=phase == "cleanup")
     advice = (". Compare that answer, or say answer=False when nothing depends on it"
-              if kind == "wrong" else "")
+              if kind in ("wrong", "old") else "")
     if phase == "prove":
         expect(found, not run.phases("retire"), "it switched the old key off with no proof" + advice)
         expect(found, "The old key may still work" in run.output, "it didn't say the old key is on")
@@ -476,20 +474,6 @@ def faulted(bench, call, kind, phase, answer=None):
     if phase == "retire":
         expect(found, "The old key may still work" in run.output, "it didn't say the old key is on")
     return run, found
-
-
-def wrong_answers(run, n):
-    """(what, answer) for a call whose answer the script has to look at: nonsense, and what the
-    call would have said had the change not worked."""
-    call, right = run.calls[n], run.answers[n]
-    if not call["answer"] or not right[0].strip():
-        return  # one that answers by failing is covered by the refusals
-    if call["phase"] == "start" and not call["key"]:
-        yield "nonsense from", ["something-else\n", "", 0]
-    if call["phase"] in ("read-back", "prove"):
-        yield "nonsense from", ["something-else\n", "", 0]
-        if run.old.get(n, right) != right:
-            yield "the old answer from", run.old[n]
 
 
 def try_script(script, fakes_dir, shape=True, only=""):
@@ -539,15 +523,21 @@ def try_script(script, fakes_dir, shape=True, only=""):
             if c["phase"] in ("start", "change", "retire"):
                 plan.append((f"Ctrl+C after {what}", interrupted, (n, "after", normal.state)))
             plan.append((f"refused, {what}", faulted, (n, "refuse", c["phase"])))
-            for which, answer in wrong_answers(normal, n):
-                plan.append((f"{which} {what}", faulted, (n, "wrong", c["phase"], answer)))
+            looked_at = c["answer"] and normal.answers[n][0].strip()  # else the refusals cover it
+            if looked_at and (c["phase"] in ("read-back", "prove")
+                              or c["phase"] == "start" and not c["key"]):
+                plan.append((f"nonsense from {what}", faulted, (n, "wrong", c["phase"])))
+            if looked_at and c["phase"] in ("read-back", "prove"):
+                plan.append((f"the old answer from {what}", faulted,
+                             (n, "old", c["phase"], normal.answers[n])))
 
         def one(numbered):
             n, (name, how, args) = numbered
             return (name, *how(bench(f"run-{n}"), *args))
 
         with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
-            results += pool.map(one, enumerate(p for p in plan if only in p[0]))
+            results += [result for result in
+                        pool.map(one, enumerate(p for p in plan if only in p[0])) if result[1]]
         for shape, count in alike.items():
             if count > ALIKE:
                 results.append((f"(left out: {count - ALIKE} more calls like {shlex.join(shape[1:])} "
