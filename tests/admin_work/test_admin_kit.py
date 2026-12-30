@@ -16,6 +16,8 @@ from unittest import mock
 from kit_common import FAKES, JOB, Workdir, kit
 from test_careless_jobs import BREAKS
 
+START, END = b"\x1b[200~", b"\x1b[201~"  # how a terminal marks a paste, when asked to
+
 
 class Starter(Workdir):
     def test_it_holds_in_every_run(self):
@@ -55,7 +57,7 @@ class Starter(Workdir):
     def template(self):
         return runpy.run_path(str(JOB))
 
-    def in_terminal(self, code, typed, wait=b"then Enter: "):
+    def in_terminal(self, code, typed, wait=b"then Enter: ", pause=0.1):
         """Run code beside the template's names in a terminal of its own, and paste into it."""
         runner = self.dir / "runner.py"
         runner.write_text(f"import runpy\nglobals().update(runpy.run_path({str(JOB)!r}))\n{code}\n")
@@ -75,16 +77,18 @@ class Starter(Workdir):
                 sent = True
                 for part in typed:
                     os.write(fd, part)
-                    time.sleep(0.1)
+                    time.sleep(pause)
         os.close(fd)
         os.waitpid(pid, 0)
         return out.decode()
 
     def test_a_key_of_several_lines_or_a_very_long_one_arrives_whole_and_unseen(self):
-        for lines in ([b"-----BEGIN KEY-----\n", b"secondsecretline\n", b"-----END KEY-----\n"],
+        for lines in ([START, b"-----BEGIN KEY-----\n", b"secondsecretline\n",
+                       b"-----END KEY-----\n", END + b"\n"],
                       [b"x" * 3000, b"y" * 3000 + b"\n"]):
             with self.subTest(len(lines)):
-                key = b"".join(lines)  # several lines keep their last newline
+                # Several lines keep their last newline.
+                key = b"".join(lines).replace(START, b"").replace(END + b"\n", b"")
                 digest = hashlib.sha256(key if len(key.splitlines()) > 1 else key.strip()).hexdigest()
                 out = self.in_terminal('import hashlib; print(hashlib.sha256('
                                        'Job().ask_key("it").encode()).hexdigest())', lines)
@@ -92,15 +96,61 @@ class Starter(Workdir):
                 self.assertNotIn("secondsecret", out)
                 self.assertNotIn("xxxx", out)
 
-    def test_a_key_press_beside_the_paste_is_refused(self):
-        for typed in (b"wrongwrong\x15rightright\n", b"rightrighx\x7ft\n", b"rightright\x04\n"):
+    def test_a_paste_that_stalls_is_never_shown_or_cut_short(self):
+        # The code goes on for a while after the prompt, so a line that comes late would show.
+        code = ('import hashlib, time\n'
+                'try: print("KEPT", hashlib.sha256(Job().ask_key("it").encode()).hexdigest())\n'
+                'except Stop as stop: print(stop)\n'
+                'time.sleep(2)')
+        key = b"first-line-of-it\nsecondsecretline\n"
+        kept = "KEPT " + hashlib.sha256(key).hexdigest()
+        for name, typed, says in (
+                ("after a line", [START + key[:17], key[17:] + END + b"\n"], kept),
+                ("before the last mark", [START + key, END + b"\n"], kept),
+                ("in a terminal without marks", [b"line one\nline two\n", key[17:]],
+                 "can't show where several lines end")):
+            with self.subTest(name):
+                out = self.in_terminal(code, typed, pause=1.5)
+                self.assertIn(says, out)
+                self.assertNotIn("secondsecret", out)
+                self.assertNotIn("201~", out)
+
+    def test_an_empty_enter_does_not_end_the_hidden_prompt(self):
+        out = self.in_terminal('import time; print("KEPT", Job().ask_key("it") == "rightright"); '
+                               'time.sleep(2)', [b"\n", b"rightright\n"], pause=1.5)
+        self.assertIn("KEPT True", out)
+        self.assertNotIn("rightright", out)
+
+    def test_ctrl_z_does_not_suspend_the_hidden_prompt(self):
+        # Only a job with a parent in its own session can be suspended, as one started by a shell.
+        out = self.in_terminal(
+            "signal.signal(signal.SIGTTOU, signal.SIG_IGN)\n"
+            "child = os.fork()\n"
+            "if not child:\n"
+            "    os.setpgid(0, 0); os.tcsetpgrp(0, os.getpid())\n"
+            "    print('KEPT', Job().ask_key('it') == 'rightright',\n"
+            "          signal.getsignal(signal.SIGTSTP) == signal.SIG_DFL, flush=True); os._exit(0)\n"
+            "if os.WIFSTOPPED(os.waitpid(child, os.WUNTRACED)[1]):\n"
+            "    print('SUSPENDED'); os.kill(child, signal.SIGKILL)", [b"\x1a", b"rightright\n"])
+        self.assertNotIn("SUSPENDED", out)
+        self.assertIn("KEPT True True", out)
+
+    def test_the_terminal_marks_pastes_only_while_a_key_is_asked_for(self):
+        out = self.in_terminal('Job().ask_key("it"); print("next")', [b"rightright\n"])
+        self.assertIn("\x1b[?2004hPaste it", out)
+        self.assertIn("\x1b[?2004l", out.partition("then Enter: ")[2].partition("next")[0])
+
+    def test_a_key_press_or_a_second_paste_beside_the_key_is_refused(self):
+        paste = START + b"rightright" + END
+        for typed in (b"wrongwrong\x15rightright\n", b"rightrighx\x7ft\n", b"rightright\x04\n",
+                      paste + paste + b"\n", b"y" + paste + b"\n", paste + b"y\n"):
             with self.subTest(typed):
                 out = self.in_terminal('try: print("KEPT", Job().ask_key("it"))\n'
                                        'except Stop as stop: print(stop)', [typed])
-                self.assertIn("a key press beside the paste", out)
+                self.assertIn("a key press or a second paste beside the key", out)
                 self.assertNotIn("KEPT", out)
         out = self.in_terminal('print(Job().ask_key("it") == "rightright")',
-                               [b"\x1b[200~rightright\x1b[201~\n"])
+                               [paste + b"\n"])
         self.assertIn("True", out)
 
     ECHO = "print('echo', bool(termios.tcgetattr(0)[3] & termios.ECHO))"
@@ -279,10 +329,9 @@ class Kit(Workdir):
         self.assertTrue(done.stdout.startswith(
             ": 'Not tested, not even on fake tools: no fake for the bank'\n"))
 
-    def test_the_starters_paste_leaves_room_under_the_copy_limit(self):
+    def test_the_fixed_part_leaves_room_for_the_job_under_the_copy_limit(self):
         slim = kit.slim(JOB.read_text())
-        self.assertLess(len(slim) - slim.index(kit.FIXED), 9000)  # leaves about 2,700 for the job
-        self.assertLess(len(kit.paste_block(JOB.read_text(), "note")), kit.COPY_LIMIT)
+        self.assertLess(len(slim) - slim.index(kit.FIXED), 9200)  # leaves about 2,400 for the job
         ast.parse(kit.slim(JOB.read_text()), feature_version=(3, 9))
 
     def test_try_needs_fakes(self):

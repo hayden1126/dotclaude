@@ -154,25 +154,40 @@ class Job:
     def ask_key(self, what):
         """A key that can only be made on a website: the person pastes it once, unseen. It may have
         several lines or a very long one, so this reads until Enter and then a second of
-        nothing, with the terminal's echo and line limit off."""
-        fd, pasted = sys.stdin.fileno(), b""
+        nothing, with the terminal's echo and line limit off. A slow connection can pause for
+        longer inside a paste, so the terminal is asked to mark both ends of it (2004h), and the
+        second mark is waited for. A terminal that can't do that is fine for a key of one line, and
+        several lines are refused there. Two gaps stay open in such a terminal. After a pause right
+        behind the first line, that line is taken as the whole key and the rest shows. After 10
+        seconds of nothing further on, the key is refused and the rest shows."""
+        fd, got, start, end = sys.stdin.fileno(), b"", b"\x1b[200~", b"\x1b[201~"
         usual, hidden = termios.tcgetattr(fd), termios.tcgetattr(fd)
         hidden[3] &= ~(termios.ECHO | termios.ICANON)
+        # No Ctrl+Z here: after `fg`, the shell's own settings would show the paste.
+        suspend = signal.signal(signal.SIGTSTP, signal.SIG_IGN)
         try:
             termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
-            print("Paste %s (hidden), then Enter: " % what, end="", flush=True)
-            while not pasted.endswith(b"\n") or select.select([fd], [], [], 1)[0]:
+            print("\x1b[?2004hPaste %s (hidden), then Enter: " % what, end="", flush=True)
+            # An Enter with nothing before it is no answer.
+            while (not got.strip() or not got.endswith(b"\n") or got.count(start) > got.count(end)
+                   or select.select([fd], [], [], 1 if start in got or
+                                    b"\n" not in got.strip() else 10)[0]):
                 more = os.read(fd, 4096)
                 if not more:
                     raise Stop("The terminal closed.")
-                pasted += more
+                got += more
         finally:
             termios.tcsetattr(fd, termios.TCSAFLUSH, usual)
-            print(flush=True)
-        text = pasted.decode().replace("\x1b[200~", "").replace("\x1b[201~", "")
-        if any(ord(c) < 32 and c not in "\n\r\t" or ord(c) == 127 for c in text):
-            raise Stop("There was a key press beside the paste, such as Backspace, and it would have "
-                       "become part of the key. Run this again.")
+            signal.signal(signal.SIGTSTP, suspend)
+            print("\x1b[?2004l", flush=True)
+        got = got.strip(b"\r\n")
+        marked = got.startswith(start) and got.endswith(end)
+        # A mark left inside, which begins with Escape, means more than one clean paste.
+        text = (got[6:-6] if marked else got).decode()
+        if "\n" in text and not marked or any(
+                c < " " and c not in "\n\r\t" or c == "\x7f" for c in text):
+            raise Stop("There was a key press or a second paste beside the key, or this terminal "
+                       "can't show where several lines end. Try again, or in another terminal.")
         return self.remember_key(text)
 
     def _tool(self, argv, env, key=False, answer=True):
