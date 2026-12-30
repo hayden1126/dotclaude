@@ -147,11 +147,39 @@ class FilledInPart(Workdir):
         ask = 'job.run(["deployer", "send-test"]).strip() == "sent with " + NEW'
         good = 'job.run(["api"], stdin="send-test").strip() == "sent with " + NEW'
         bad = 'job.run(["api"], stdin="send-test").startswith("sent with mail-")'
-        for proof, problems in ((good, 0), (bad, 1)):
+        # A careful proof after it must not get the careless one's wrong answer, and hide it.
+        then = ', lambda: job.run(["api"], stdin="which-key").strip() == NEW'
+        for proof, problems in ((good, 0), (bad, 1), (good + then, 0), (bad + then, 1)):
             with self.subTest(proof):
                 results = kit.try_script(self.job(account, (ask, proof)), fakes, only="prove")
                 self.assertTrue(results[0][1].phases("retire"), results[0][1].output)
                 self.assertEqual(sum("no proof" in str(found) for _, _, found in results), problems)
+
+    def test_a_careless_proof_that_needs_a_sign_in(self):
+        # The old answer is asked of fresh fakes, where nobody has signed in yet.
+        fakes = self.dir / "fakes"
+        shutil.copytree(FAKES, fakes)
+        tool = fakes / "keyshop"
+        tool.write_text(tool.read_text().replace('elif command == "delete":', (
+            'elif command == "active":\n'
+            '    print("mail-2026" if (state / "key-mail-2026").exists() else "mail-2025")\n'
+            'elif command == "delete":')))
+        in_folder = tool.read_text().replace(
+            'os.environ["ADMIN_FAKE_OPEN"], "keyshop-login"',
+            'os.environ["KEYSHOP_HOME"], "keyshop-login"')
+        ask = 'job.run(["deployer", "send-test"]).strip() == "sent with " + NEW'
+        good, bad = ('job.run(["keyshop", "active"]).strip() == NEW',
+                     'job.run(["keyshop", "active"]).startswith("mail-")')
+        login = ('    job.at_end("sign out of keyshop"',
+                 '    os.environ["KEYSHOP_HOME"] = job.folder()\n    job.at_end("sign out of keyshop"')
+        for where, changes in (("its usual place", ()), ("a folder of the job's", (login,))):
+            for proof, problems in ((good, 0), (bad, 1)):
+                with self.subTest(proof, where=where):
+                    results = kit.try_script(self.job((ask, proof), *changes), fakes, only="prove")
+                    self.assertTrue(results[0][1].phases("retire"), results[0][1].output)
+                    self.assertEqual(sum("no proof" in str(found) for _, _, found in results),
+                                     problems)
+            tool.write_text(in_folder)
 
     def test_a_loop_whose_steps_all_get_the_last_item_is_noticed(self):
         path = self.dir / "job.py"

@@ -72,17 +72,18 @@ given = None if sys.stdin.isatty() else sys.stdin.read()
 env = sorted(item for item in os.environ.items() if not item[0].startswith("ADMIN_JOB_"))
 with open(bench + "/calls.jsonl", "a+") as log:
     log.seek(0)
-    n = len(log.readlines())
-    log.write(json.dumps(dict(tool=tool, argv=sys.argv[1:], phase=os.environ.get("ADMIN_JOB_PHASE"),
-                             step=os.environ.get("ADMIN_JOB_STEP"),
-                             key=bool(os.environ.get("ADMIN_JOB_KEY")),
-                             answer=bool(os.environ.get("ADMIN_JOB_ANSWER")),
-                             given=hashlib.sha256(repr((given, env)).encode()).hexdigest())) + "\\n")
+    earlier = log.readlines()
+    n = len(earlier)
+    me = json.dumps(dict(tool=tool, argv=sys.argv[1:], phase=os.environ.get("ADMIN_JOB_PHASE"),
+                         step=os.environ.get("ADMIN_JOB_STEP"),
+                         key=bool(os.environ.get("ADMIN_JOB_KEY")),
+                         answer=bool(os.environ.get("ADMIN_JOB_ANSWER")),
+                         given=hashlib.sha256(repr((given, env)).encode()).hexdigest())) + "\\n"
+    log.write(me)
 with open(bench + "/given.jsonl", "a") as log:  # to ask the same thing again on a fresh set of fakes
     log.write(json.dumps([given, dict(env)]) + "\\n")
-me = [tool, sys.argv[1:], os.environ.get("ADMIN_JOB_PHASE"), os.environ.get("ADMIN_JOB_STEP")]
 kind = config["kind"] if n == config["call"] else None
-if config["kind"] == "wrong" and n > config["call"] >= 0 and me == config["me"]:
+if config["kind"] == "wrong" and n > config["call"] >= 0 and me == earlier[config["call"]]:
     kind = "wrong"  # a script that asks again until it is content gets the same answer
 if kind == "refuse":
     given = given or ""
@@ -220,11 +221,19 @@ class Bench:
         """What call n of the last run was given: [stdin, environment]."""
         return json.loads((self.root / "given.jsonl").read_text().splitlines()[n])
 
-    def ask(self, call, given):
-        """What a fake answers with no script around: [output, error, exit code]."""
-        done = subprocess.run([self.fakes[call["tool"]], *call["argv"]], input=given[0] or "",
-                              env={**given[1], **self.fake_env}, text=True, capture_output=True,
-                              timeout=RUN_SECONDS)
+    def ask(self, call, given, there):
+        """What a fake answers with no script around: [output, error, exit code]. The call was made
+        on the bench `there`, whose folders have to be this one's: a sign-in may be kept in one."""
+        def here(text):
+            text = text.replace(str(there.root), str(self.root))
+            for folder in re.findall(re.escape(str(self.dirs["tmp"])) + r"/[^/\s:=]+", text):
+                Path(folder).mkdir(exist_ok=True)
+            return text
+
+        env = {name: here(value) for name, value in given[1].items()}
+        done = subprocess.run([self.fakes[call["tool"]], *map(here, call["argv"])],
+                              input=here(given[0] or ""), env={**env, **self.fake_env}, text=True,
+                              capture_output=True, timeout=RUN_SECONDS)
         return [done.stdout, done.stderr, done.returncode]
 
     def state(self):
@@ -232,12 +241,12 @@ class Bench:
                 for p in self.dirs["state"].rglob("*")}
 
     def run(self, confirm="\n", word=True, early="", stop_at_question=False, call=-1, kind=None,
-            answer=None, me=None):
+            answer=None):
         for name in ("calls.jsonl", "answers.jsonl", "given.jsonl", "hanging"):
             (self.root / name).unlink(missing_ok=True)
         before = self.state()
         (self.root / "config.json").write_text(
-            json.dumps({"call": call, "kind": kind, "answer": answer, "me": me,
+            json.dumps({"call": call, "kind": kind, "answer": answer,
                         "env": self.fake_env}))
         env = {"PATH": str(self.dirs["bin"]), "HOME": str(self.dirs["home"]),
                "TMPDIR": str(self.dirs["tmp"]), "TERM": "dumb", "LC_ALL": "C.UTF-8",
@@ -440,8 +449,8 @@ def interrupted(bench, call, when, goal):
     return run, found
 
 
-def faulted(bench, call, kind, phase, answer=None, me=None):
-    run = bench.run(call=call, kind=kind, answer=answer, me=me)
+def faulted(bench, call, kind, phase, answer=None):
+    run = bench.run(call=call, kind=kind, answer=answer)
     found = problems(run, may_stay_open=phase == "cleanup")
     advice = (". Compare that answer, or say answer=False when nothing depends on it"
               if kind == "wrong" else "")
@@ -462,7 +471,7 @@ def faulted(bench, call, kind, phase, answer=None, me=None):
     return run, found
 
 
-def wrong_answers(calls, answers, n, fresh, given):
+def wrong_answers(calls, answers, n, ask_fresh):
     """(what, answer) for a call whose answer the script has to look at: nonsense, and what the same
     call said before the change. An earlier call of the run knows that, else a fresh set of fakes."""
     call, right = calls[n], answers[n]
@@ -475,7 +484,7 @@ def wrong_answers(calls, answers, n, fresh, given):
         same = (m for m in range(n) if all(calls[m][part] == call[part]
                                            for part in ("tool", "argv", "given")))
         first = next(same, None)
-        old = answers[first] if first is not None else fresh.ask(call, given[n])
+        old = answers[first] if first is not None else ask_fresh(n)
         if old != right:
             yield "the old answer from", old
 
@@ -513,6 +522,13 @@ def try_script(script, fakes_dir, shape=True, only=""):
             return results
         normal = results[0][1]
         calls, fresh, plan = normal.calls, bench("fresh"), []
+
+        def ask_fresh(n):
+            return fresh.ask(calls[n], given[n], first)
+
+        for n, c in enumerate(calls):
+            if c["phase"] == "start":  # sign in there too, or a later answer is only a refusal
+                ask_fresh(n)
         if "Press Enter to start" in normal.output:  # a script that only lists asks nothing
             plan += [('a "no"', said_no, ()),
                      ("Enters that came with the paste", early_enters, ()),
@@ -531,9 +547,8 @@ def try_script(script, fakes_dir, shape=True, only=""):
             if c["phase"] in ("start", "change", "retire"):
                 plan.append((f"Ctrl+C after {what}", interrupted, (n, "after", normal.state)))
             plan.append((f"refused, {what}", faulted, (n, "refuse", c["phase"])))
-            for which, answer in wrong_answers(calls, normal.answers, n, fresh, given):
-                me = [c["tool"], c["argv"], c["phase"], c["step"]]
-                plan.append((f"{which} {what}", faulted, (n, "wrong", c["phase"], answer, me)))
+            for which, answer in wrong_answers(calls, normal.answers, n, ask_fresh):
+                plan.append((f"{which} {what}", faulted, (n, "wrong", c["phase"], answer)))
 
         def one(numbered):
             n, (name, how, args) = numbered
