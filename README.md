@@ -345,7 +345,7 @@ sees it.
 | `agents/` | Delegation roles: `Explore` (overrides the built-in with a no-shell reader), `researcher`, `reviewer`, `writer`; see docs/delegation.md | symlink per file into `~/.claude/agents/` |
 | `hooks/agent-spawn-guard.sh` | PreToolUse(Agent) guard: denies a `writer` spawn that doesn't pass `isolation` on the call, and a named spawn without the `team-` prefix; fails closed | symlink `~/.claude/hooks/agent-spawn-guard.sh` |
 | `hooks/delegation-ledger.sh` | SubagentStart/SubagentStop hook: appends a pointer row per delegated agent to the delegation ledger; as a PostToolUse hook, sends a delegated agent its deadline nudge; never blocks | symlink `~/.claude/hooks/delegation-ledger.sh` |
-| `hooks/delegation-due.sh` | SessionStart hook: runs the cheap delegation checks in the background (the quick canary on a new Claude Code version, a daily audit) and shows a line only when something is due, or when a watch needs Hayden: one whose waiter's exit reaches nobody, or one that ended while no Claude process listened; fails open | symlink `~/.claude/hooks/delegation-due.sh` |
+| `hooks/delegation-due.sh` | SessionStart hook: runs the cheap delegation checks in the background (the quick canary on a new Claude Code version, a daily audit) and shows a line only when something is due, when a session starts with a source the hooks don't know, or when a watch needs Hayden: one whose waiter's exit reaches nobody, or one that ended while no Claude process listened; fails open | symlink `~/.claude/hooks/delegation-due.sh` |
 | `hooks/subagent-policy.sh` | PreToolUse(*) policy for delegated agents only (rules in `skills/delegation/policy.toml`): no leaving the sandbox, no destructive git, no MCP writes, protected paths, the researcher allowlist, writers held to their worktree; fails closed | symlink `~/.claude/hooks/subagent-policy.sh` |
 | `hooks/watch-guard.sh` | Stop hook (main thread): blocks a stop once when a `delegation-ledger wait` watch has lapsed or a background command was killed at its time limit, with the re-arm command (`skills/delegation/scripts/watch-guard`); fails open | symlink `~/.claude/hooks/watch-guard.sh` |
 | `hooks/stop-check.sh` | Stop hook (lane sessions only): blocks a turn's end once when it ends with nothing to wait on (no Waiting on you or `Waiting on <who>:` line, no background job, no message to the lead or a lane, no pass) and Hayden's own prompt didn't start it; a shim over `hooks/stop_check.py`; fails open, with errors in `stop-check.err` and each block in `stop-check.log` in the state dir | symlink `~/.claude/hooks/stop-check.sh` and `stop_check.py` |
@@ -492,14 +492,16 @@ need nothing extra.
   `nudge_min` (`skills/delegation/policy.toml` `[deadline]`), its next successful call gets one
   reminder to report, as `additionalContext`. Fails open, so a broken install only loses the
   nudge; `subagent-policy` enforces the stop.
-- **SessionStart (`startup|resume|fork`): `delegation-due.sh`** (in this repo). Runs
-  `delegation-ledger due --hook`: on the first session of a new Claude Code version it starts the
-  quick canary in the background (unit tests, sandbox posture, strings in the binary, and a check
-  that the installed watch-guard shim runs clean; no model calls), and once a day it starts
+- **SessionStart (every source): `delegation-due.sh`** (in this repo). Does nothing on `clear` and
+  `compact`. Otherwise runs `delegation-ledger due --hook`: on the first session of a new Claude
+  Code version it starts the quick canary in the background (the command inventory against the
+  installed `claude`, sandbox posture, strings in the binary, and a check that the installed
+  watch-guard shim runs clean; no model calls), and once a day it starts
   `audit`. It prints one line (a `systemMessage`, for you, not the model) only when a check failed
   or can't run, the daily audit warned, the full `delegation-ledger canary` is due (weekly, when
   the version moved), the monthly `delegation-ledger audit --monthly` is due, a dated item in
-  `skills/delegation/due.toml` is due, an unresolved watch's waiter's exit reaches nobody (named
+  `skills/delegation/due.toml` is due, a session started with a source that
+  `SESSION_START_SOURCES` lacks (named until it is listed), an unresolved watch's waiter's exit reaches nobody (named
   at every start until it is re-armed or dropped), or a watch ended while no Claude process
   listened (named once). Fails open: always exits 0.
 - **PreToolUse(`*`): `subagent-policy.sh`** (in this repo). Runs only for tool calls made inside a
