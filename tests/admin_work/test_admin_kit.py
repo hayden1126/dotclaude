@@ -23,7 +23,8 @@ class Starter(Workdir):
         self.assertEqual([(name, found) for name, _, found in results if found], [])
         names = " / ".join(name for name, _, _ in results)
         for kind in ('a normal run', 'a second run', 'a "no"', "Enters that came", "at the question",
-                     "wrong word", "Ctrl+C during change", "Ctrl+C during retire", "refused, check",
+                     "wrong word", "Ctrl+C before change", "Ctrl+C after change",
+                     "Ctrl+C after start", "Ctrl+C after retire", "refused, check",
                      "refused, change", "refused, prove", "refused, retire", "refused, cleanup",
                      "nonsense from start", "nonsense from read-back",
                      "nonsense from prove", "the old answer from read-back", "the old answer from prove"):
@@ -90,6 +91,37 @@ class Starter(Workdir):
                 self.assertNotIn("secondsecret", out)
                 self.assertNotIn("xxxx", out)
 
+    def test_a_key_press_beside_the_paste_is_refused(self):
+        for typed in (b"wrongwrong\x15rightright\n", b"rightrighx\x7ft\n", b"rightright\x04\n"):
+            with self.subTest(typed):
+                out = self.in_terminal('try: print("KEPT", Job().ask_key("it"))\n'
+                                       'except Stop as stop: print(stop)', [typed])
+                self.assertIn("a key press beside the paste", out)
+                self.assertNotIn("KEPT", out)
+        out = self.in_terminal('print(Job().ask_key("it") == "rightright")',
+                               [b"\x1b[200~rightright\x1b[201~\n"])
+        self.assertIn("True", out)
+
+    ECHO = "print('echo', bool(termios.tcgetattr(0)[3] & termios.ECHO))"
+
+    def test_the_echo_is_back_after_a_hidden_prompt_and_after_a_stopped_sign_in(self):
+        out = self.in_terminal(f'Job().ask_key("it")\n{self.ECHO}', [b"rightright\n"])
+        self.assertIn("echo True", out)
+        self.tool("import termios; t = termios.tcgetattr(0); t[3] &= ~termios.ECHO; "
+                  "termios.tcsetattr(0, 0, t); print('no echo now', flush=True); time.sleep(20)")
+        out = self.in_terminal('def stop(*_): raise Interrupted\nsignal.signal(signal.SIGINT, stop)\n'
+                               f'try: Job().sign_in(["tool"])\nexcept Interrupted: {self.ECHO}',
+                               [b"\x03"], wait=b"no echo now")
+        self.assertIn("echo True", out)
+
+    def test_the_temporary_folder_is_private_named_and_removed(self):
+        job = self.template()["Job"]()
+        path = job.folder()
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+        self.assertIn(path, job._endings[0][0])
+        self.assertTrue(job.clean_up())
+        self.assertFalse(os.path.exists(path))
+
     def test_every_form_of_a_key_is_hidden_and_kept_off_command_lines(self):
         names = self.template()
         key = "k3y/With+odd=chars-0123456789"
@@ -154,7 +186,9 @@ class Starter(Workdir):
         path = self.dir / "list.py"
         path.write_text(text[:head] + "def steps(job):\n    return []\n\n\n"
                         "def old_key(job):\n    return None\n\n\n" + text[tail:])
-        self.assertEqual([p for _, _, found in kit.try_script(path, FAKES) for p in found], [])
+        for lists in ("", '    job.say(job.run(["safebox", "account"], answer=False))\n'):
+            path.write_text(path.read_text().replace("def steps(job):\n", "def steps(job):\n" + lists))
+            self.assertEqual([p for _, _, found in kit.try_script(path, FAKES) for p in found], [])
 
     def test_it_refuses_a_claude_session_tmux_and_a_pipe(self):
         def said(env):
@@ -191,6 +225,15 @@ class Kit(Workdir):
                 self.assertEqual((done.returncode, done.stdout), (2, ""))
                 self.assertIn("use job.run and job.say", done.stderr)
 
+    def test_what_python_3_9_cannot_read_is_refused(self):
+        done = self.kit("paste", self.job(('job.run(["keyshop", "login"])',
+                                           'match OLD:\n        case _: pass')), "--untested", "x")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("is no Python 3.9", done.stderr)
+
+    def test_a_word_that_only_ends_like_a_refused_one_is_fine(self):
+        kit.check_shape(JOB.read_text().replace("def left_for_you", "def fingerprint():\n    is_open()\n\n\ndef left_for_you"))
+
     def test_a_real_tool_is_out_of_reach(self):
         path = self.job(('job.run(["keyshop", "login"])', 'job.run(["ls"])'))
         done = self.kit("try", path, "--fakes", FAKES)
@@ -222,7 +265,7 @@ class Kit(Workdir):
 
     def test_the_starters_paste_leaves_room_under_the_copy_limit(self):
         slim = kit.slim(JOB.read_text())
-        self.assertLess(len(slim) - slim.index(kit.FIXED), 8300)  # leaves about 3,400 for the job
+        self.assertLess(len(slim) - slim.index(kit.FIXED), 9000)  # leaves about 2,700 for the job
         self.assertLess(len(kit.paste_block(JOB.read_text(), "note")), kit.COPY_LIMIT)
         ast.parse(kit.slim(JOB.read_text()), feature_version=(3, 9))
 

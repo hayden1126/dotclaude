@@ -7,6 +7,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -270,6 +271,11 @@ class Fingerprint(unittest.TestCase):
         self.write("two")
         after = [self.mark(arm) for arm in "ABC"]
         self.assertEqual(before[0], after[0])
+        with open(os.path.join(self.root, "helper.py"), "w") as f:
+            f.write("a file a run could read")
+        beside = [self.mark(arm) for arm in "ABC"]
+        self.assertEqual(after[0], beside[0])
+        self.assertNotEqual(after[1], beside[1])
         self.assertNotEqual(before[1], after[1])
         self.assertNotEqual(before[2], after[2])
 
@@ -293,6 +299,16 @@ class OtherSkill(unittest.TestCase):
     def test_fingerprints_did_not_move(self):
         # Rows recorded before --skill existed still count.
         self.assertEqual(harness.fingerprint({"prompt": "p", "notes": "n"}, "A"), "e5b0aca85a87")
+
+
+    def test_arm_c_without_its_line_stops_before_any_run(self):
+        out = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, out)
+        with mock.patch.object(harness, "claude_md_line", return_value=""), \
+                mock.patch.object(harness, "run_one", side_effect=AssertionError("a paid run")), \
+                mock.patch("sys.argv", ["run.py", "--out", out]), \
+                mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            harness.main()
 
 
 class Fixture(unittest.TestCase):

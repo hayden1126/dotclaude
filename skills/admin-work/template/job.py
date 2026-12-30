@@ -3,7 +3,8 @@
 
 A starter for one admin job, run by a person in their own terminal. Fill in the part above the
 "Fixed part" line, and leave the rest as it is. The example uses three invented tools: keyshop
-makes keys, safebox is a password manager, deployer runs the app.
+makes keys, safebox is a password manager, deployer runs the app. Plain Python 3.9, since a Mac may
+have no newer one.
 """
 
 TITLE = "Replace the mail key"
@@ -150,13 +151,14 @@ class Job:
         """Every key goes through here, so nothing can print it or put it on a command line."""
         value = value.strip()
         if len(value) < 8:
-            raise Stop("A key came back empty or too short.")
+            raise Stop("A key came back empty, or with under 8 characters: too short to keep out of "
+                       "what this prints. Move that one by hand.")
         self._keys = sorted(set(self._keys + forms(value)), key=len, reverse=True)
         return value
 
     def ask_key(self, what):
         """A key that can only be made on a website: the person pastes it once, unseen. It may have
-        several lines or a very long one, so this reads until Enter and then half a second of
+        several lines or a very long one, so this reads until Enter and then a second of
         nothing, with the terminal's echo and line limit off."""
         fd, pasted = sys.stdin.fileno(), b""
         usual, hidden = termios.tcgetattr(fd), termios.tcgetattr(fd)
@@ -164,7 +166,7 @@ class Job:
         try:
             termios.tcsetattr(fd, termios.TCSAFLUSH, hidden)
             print("Paste %s (hidden), then Enter: " % what, end="", flush=True)
-            while not pasted.endswith(b"\n") or select.select([fd], [], [], 0.5)[0]:
+            while not pasted.endswith(b"\n") or select.select([fd], [], [], 1)[0]:
                 more = os.read(fd, 4096)
                 if not more:
                     raise Stop("The terminal closed.")
@@ -172,32 +174,43 @@ class Job:
         finally:
             termios.tcsetattr(fd, termios.TCSAFLUSH, usual)
             print(flush=True)
-        return self.remember_key(pasted.decode())
+        text = pasted.decode().replace("\x1b[200~", "").replace("\x1b[201~", "")
+        if any(ord(c) < 32 and c not in "\n\r\t" or ord(c) == 127 for c in text):
+            raise Stop("There was a key press beside the paste, such as Backspace, and it would have "
+                       "become part of the key. Run this again.")
+        return self.remember_key(text)
 
-    def _tool(self, argv, env, key=False):
+    def _tool(self, argv, env, key=False, answer=True):
         if any(form in part for form in self._keys for part in argv):
             raise Stop("A key was about to go on %s's command line." % argv[0])
         path = shutil.which(argv[0]) if os.sep not in argv[0] else None
         if not path:
             raise Stop("%s isn't installed, or isn't on PATH." % argv[0])
         extra = dict(env or {}, ADMIN_JOB_PHASE=self.phase, ADMIN_JOB_STEP=self.step,
-                     ADMIN_JOB_KEY="1" if key else "")
+                     ADMIN_JOB_KEY="1" if key else "", ADMIN_JOB_ANSWER="1" if answer else "")
         return [path] + argv[1:], dict(os.environ, **extra)
 
     def sign_in(self, argv, env=None):
         """Run a sign-in that talks to the person: it shows a link or a code and waits. What it
         prints goes straight to the screen, so never use this for a tool that prints a key."""
-        command, env = self._tool(argv, env)
-        if subprocess.run(command, env=env).returncode:
+        command, env = self._tool(argv, env, answer=False)
+        usual = termios.tcgetattr(sys.stdin)
+        try:
+            code = subprocess.run(command, env=env).returncode
+        finally:  # a tool stopped at its own hidden prompt leaves the echo off
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, usual)
+        if code:
             raise Stop("`%s` failed." % " ".join(argv[:2]))
 
-    def run(self, argv, stdin="", key=False, absent=None, env=None, seconds=120):
+    def run(self, argv, stdin="", key=False, absent=None, env=None, seconds=120,
+            answer=True):
         """Run a tool and return what it printed. `key=True`: that is a key. When the key is only a
         part of it, `key` is the function that takes it out: key=lambda out: json.loads(out)["key"].
         `absent`: words in its error that mean "not there yet", and then the answer is None. Any
         other failure stops the job. Keys go in on stdin, or in `env` for a tool that takes its
-        login no other way."""
-        command, full_env = self._tool(argv, env, key)
+        login no other way. `answer=False`: nothing here depends on what it printed, only on it
+        having worked, or the person is the one who reads it."""
+        command, full_env = self._tool(argv, env, key, answer)
         name = " ".join(argv[:2])
         if self.phase == "cleanup":
             seconds = min(seconds, 20)  # Ctrl+C is off by then
@@ -224,10 +237,10 @@ class Job:
 
     def folder(self):
         """A private temporary folder, removed at the end."""
-        made = []
-        self.at_end("remove the temporary folder", lambda: [shutil.rmtree(p) for p in made])
-        made.append(tempfile.mkdtemp(prefix="admin-job-"))
-        return made[0]
+        path = tempfile.mktemp(prefix="admin-job-")
+        self.at_end("remove the folder " + path, lambda: os.path.isdir(path) and shutil.rmtree(path))
+        os.mkdir(path, 0o700)  # fails if anyone made it in between
+        return path
 
     def clean_up(self):
         self.phase = "cleanup"
@@ -311,7 +324,7 @@ def work(job):
         job.say("  %s %s" % ("will do:" if step in todo else "already done:", step.name))
     if old:
         job.say("  will ask again before: switching off %s" % old.name)
-    if todo:
+    if todo or old:
         if ask(job, "Press Enter to start, or type no: "):
             job.say("Nothing was changed.")
             return 0
