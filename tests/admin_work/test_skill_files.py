@@ -58,6 +58,7 @@ class Cases(unittest.TestCase):
         self.assertEqual([kinds.count(k) for k in ("loads", "quiet", "behaviour")], [8, 6, 3])
         for case in CASES:
             self.assertEqual("expect" in case, case["kind"] == "behaviour")
+            self.assertIn("NOTES.md", case["prompt"])  # a run can read files and not list them
             self.assertNotRegex((case["prompt"] + case["notes"]).lower(), r"admin.work|\bskill\b")
 
 
