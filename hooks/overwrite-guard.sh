@@ -54,7 +54,7 @@ may_overwrite() {
     (( rc == 0 )) || return 0
     # overwrite_guard.py's HARMLESS forms, cut in linear time.
     v=$(printf '%s\n' "$v" | LC_ALL=C sed -E -e 's/>>[|!&]?//g' \
-        -e 's/[<>]&[0-9-]+([ ;|&)"]|\\[nt])/\1/g' \
+        -e 's/[<>]&([0-9]+|-)([ ;|&)"]|\\[nt])/\2/g' \
         -e 's/>[|!]?[[:space:]]*\/dev\/null//g' -e 's/<>//g') || return 0
     rc=0
     printf '%s\n' "$v" | LC_ALL=C grep -qE '>|([^[:alnum:]_.-]|\\.)tee([^[:alnum:]_-]|$)' || rc=$?

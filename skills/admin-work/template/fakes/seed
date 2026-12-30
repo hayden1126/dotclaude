@@ -1,0 +1,7 @@
+#!/usr/bin/env python3
+"""Not a tool: admin-kit runs this once before the script, to set what is true today."""
+import os, pathlib
+state = pathlib.Path(os.environ["ADMIN_FAKE_STATE"])
+for tool in ("keyshop", "safebox"):
+    (state / tool).mkdir()
+(state / "keyshop" / "key-mail-2025").touch()

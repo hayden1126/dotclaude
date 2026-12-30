@@ -4,8 +4,8 @@
 # shares localhost between Windows and WSL.
 #
 # Usage (from Windows PowerShell, or a desktop shortcut):
-#   powershell -ExecutionPolicy Bypass -File chrome-debug.ps1
-#   powershell -ExecutionPolicy Bypass -File chrome-debug.ps1 -Port 9222
+#   powershell -NoProfile -ExecutionPolicy Bypass -File chrome-debug.ps1
+#   powershell -NoProfile -ExecutionPolicy Bypass -File chrome-debug.ps1 -Port 9222
 #   # real profile (quit Chrome first): -UserDataDir "$env:LocalAppData\Google\Chrome\User Data"
 
 param(

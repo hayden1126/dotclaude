@@ -1095,7 +1095,7 @@ class LoudNotice(Plain):
     def test_the_call_resolves_the_toast_as_notify_sh_runs_it(self):
         plan = self.plan()
         self.assertEqual(plan.toast, [os.path.join(self.fake_bin, "powershell.exe"),
-                                      "-ExecutionPolicy", "Bypass", "-File", t.WINPATH,
+                                      "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", t.WINPATH,
                                       "-Message"])
 
     def busy_run(self):

@@ -1,9 +1,9 @@
 <#
 install-remote-paste.ps1: install the laptop side of remote-paste (opt-in: nothing else runs it).
 
-  powershell -ExecutionPolicy Bypass -File install-remote-paste.ps1 -Target <user>@<host>|<ssh Host>
+  powershell -NoProfile -ExecutionPolicy Bypass -File install-remote-paste.ps1 -Target <user>@<host>|<ssh Host>
       [-Port 2222] [-Distro Ubuntu] [-LaptopDistro <name>] [-TitlePattern '^view-\d+\s']
-  powershell -ExecutionPolicy Bypass -File install-remote-paste.ps1 -Uninstall
+  powershell -NoProfile -ExecutionPolicy Bypass -File install-remote-paste.ps1 -Uninstall
 
 Copies remote-paste.ahk and remote-paste.ps1 to %LOCALAPPDATA%\remote-paste and writes
 remote-paste.ini there: the target and the rest stay on this laptop (dotclaude is public, so

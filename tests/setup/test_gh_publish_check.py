@@ -234,6 +234,17 @@ class Files(Base):
             with self.subTest(command=command):
                 self.assertIn("lies under the sandbox read deny", self.denied(command))
 
+    def test_a_sandbox_read_deny_pattern_refuses_the_files_it_matches(self):
+        copy = self.write("proj/.conf.json.bak", "x\n")
+        self.write("proj/b.md", "ok\n")
+        self.write("claude/settings.json", json.dumps(
+            {"sandbox": {"filesystem": {"denyRead": [f"{self.proj}/.conf.json?*",
+                                                     f"{self.proj}/private/**", f"{self.proj}/d/*"]}}}))
+        for path in (copy, self.write("proj/private/.n.md", "x\n"), self.write("proj/d/.n.md", "x\n")):
+            with self.subTest(path=path):
+                self.assertIn("lies under the sandbox read deny", self.denied(f"gh pr create -F {path}"))
+        self.assertIsNone(self.judge("gh pr create -F b.md"))
+
     def test_policy_read_denied_counts_and_tilde_is_the_passwd_home(self):
         home = pwd.getpwuid(os.getuid()).pw_dir
         with open(self.policy, "w") as f:

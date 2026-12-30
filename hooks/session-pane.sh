@@ -63,7 +63,7 @@ play_ring() {
     ( afplay /System/Library/Sounds/Glass.aiff >/dev/null 2>&1 & )
     return
   fi
-  ( powershell.exe -c "(New-Object Media.SoundPlayer 'C:\\Windows\\Media\\notify.wav').PlaySync()" \
+  ( powershell.exe -NoProfile -c "(New-Object Media.SoundPlayer 'C:\\Windows\\Media\\notify.wav').PlaySync()" \
       >/dev/null 2>&1 & )
 }
 

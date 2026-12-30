@@ -145,14 +145,15 @@ def _body(s, start, end, close):
     return s[start:end - 1] if end - 1 >= start and s[end - 1:end] == close else s[start:end]
 
 
-def prepass(command, bodies=None, heredocs=None, mark=None, exact=False):
+def prepass(command, bodies=None, heredocs=None, mark=None, exact=False, filled=None):
     """The command with continuations joined, comments dropped, heredoc bodies skipped, and each
     $(...), `...`, $((...)) and $'...' replaced by a placeholder, all outside single quotes.
     With bodies (a list), the text inside each $(...), `...`, <(...) and >(...) is appended to
     it in order, one per SUBST placeholder, and a process substitution is replaced too; without,
     a process substitution stays in the text, where its parentheses split the segments
     (delete_guard reads its body that way). With heredocs (a list), each heredoc operator
-    becomes a DOC placeholder and each skipped body is appended to it, in the same order. With
+    becomes a DOC placeholder and each skipped body is appended to it, in the same order; filled (a
+    list) gets, for each, whether the shell fills in the body (its delimiter isn't quoted). With
     mark (a function), the placeholder of a $(...) or `...` is mark(the text inside it, the
     placeholder it gets without mark, whether it sits in double quotes): SUBST, or ARITH for
     `$((a; b) | c)`, a subshell in a $(...), which mark sees whole. In backticks in double
@@ -225,6 +226,8 @@ def prepass(command, bodies=None, heredocs=None, mark=None, exact=False):
             m = None if shift else HEREDOC.match(s, i)
             if m:
                 pending.append(delimiter(m))
+                if filled is not None:
+                    filled.append(m[4] is not None and "\\" not in m[0])
                 out.append(f" {DOC} " if heredocs is not None else " ")
                 i = m.end()
                 continue

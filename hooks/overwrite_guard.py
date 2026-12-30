@@ -323,8 +323,8 @@ RAW_TEE = re.compile(r"(?:^|[\s;&|(])tee\b(?![^;&|\n]*\s(?:-[A-Za-z]*a|--append)
 MARK = "[overwrite-guard bash {}]"
 # The `>` forms that never truncate a file, cut before deciding whether to lex at all: appends,
 # fd duplications and /dev/null. A command left with no `>` and no tee is skipped.
-HARMLESS = re.compile(r"[0-9&]*>>[|!&]?|[0-9]*[<>]&[0-9-]+(?![^\s;&|)])"
-                      r"|[0-9&]*>[|!]?\s*/dev/null\b|<>")  # `>&1.log` writes a file: kept
+HARMLESS = re.compile(r"[0-9&]*>>[|!&]?|[0-9]*[<>]&(?:[0-9]+|-)(?![^\s;&|)])"
+                      r"|[0-9&]*>[|!]?\s*/dev/null\b|<>")  # `>&1.log`, `>&2026-12-21`: files, kept
 
 
 class Maybe:

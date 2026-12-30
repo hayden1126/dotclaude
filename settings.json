@@ -277,6 +277,14 @@
       "Bash(practices-gate*)",
       "Bash(*practices-gate off*)",
       "Bash(npm publish*)",
+      "Bash(op)",
+      "Bash(op *)",
+      "Bash(op.exe)",
+      "Bash(op.exe *)",
+      "Bash(bw)",
+      "Bash(bw *)",
+      "Bash(bw.exe)",
+      "Bash(bw.exe *)",
       "Read(~/.config/gh/**)",
       "Read(~/.ssh/**)",
       "Read(~/.netrc)",
@@ -293,7 +301,15 @@
       "Read(~/.config/.wrangler/**)",
       "Read(~/.supabase/**)",
       "Read(~/.azure/**)",
+      "Read(~/.config/op/**)",
+      "Read(~/.op/**)",
+      "Read(~/.config/Bitwarden CLI/**)",
+      "Read(~/Library/Application Support/Bitwarden CLI/**)",
       "Read(~/.claude.json)",
+      "Read(~/.claude.json?*)",
+      "Read(~/.claude/.claude.json)",
+      "Read(~/.claude/.claude.json?*)",
+      "Read(~/.claude/backups/**)",
       "Read(~/.codex/config.toml)",
       "Read(~/.zsh_history)",
       "Read(~/.bash_history)",
@@ -332,6 +348,8 @@
       "Edit(~/.docker/**)",
       "Edit(~/.supabase/**)",
       "Edit(~/.azure/**)",
+      "Edit(~/.op/**)",
+      "Edit(~/Library/Application Support/Bitwarden CLI/**)",
       "Edit(~/.cache/uv/**)",
       "Edit(~/.cache/pip/**)",
       "Edit(~/.cache/pnpm/**)",
@@ -387,6 +405,7 @@
       "Edit(~/.secrets.env)",
       "Edit(~/.npmrc)",
       "Edit(~/.claude.json)",
+      "Edit(~/.claude.json?*)",
       "Edit(~/.zsh_history)",
       "Edit(~/.bash_history)",
       "Edit(~/.claude/agents/**)",
@@ -403,6 +422,8 @@
       "Edit(~/.claude/daemon/**)",
       "Edit(~/.claude/CLAUDE.md)",
       "Edit(~/.claude/.claude.json)",
+      "Edit(~/.claude/.claude.json?*)",
+      "Edit(~/.claude/backups/**)",
       "Edit(~/.claude/.credentials.json)",
       "Edit(~/.claude/settings.json)",
       "Edit(~/.claude/settings.local.json)",
@@ -539,7 +560,15 @@
         "~/.config/.wrangler",
         "~/.supabase",
         "~/.azure",
+        "~/.config/op",
+        "~/.op",
+        "~/.config/Bitwarden CLI",
+        "~/Library/Application Support/Bitwarden CLI",
         "~/.claude.json",
+        "~/.claude.json?*",
+        "~/.claude/.claude.json",
+        "~/.claude/.claude.json?*",
+        "~/.claude/backups",
         "~/.codex/config.toml",
         "~/.zsh_history",
         "~/.bash_history"
@@ -634,7 +663,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "i=$(/bin/cat); printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/overwrite-guard.sh\" || { case \"$i\" in *'\"tool_name\":\"Bash\"'*|*'\"tool_name\": \"Bash\"'*) printf '%s' \"$i\" | LC_ALL=C sed -E -e 's/>>|>[[:space:]]*\\/dev\\/null//g' -e 's/[<>]&[0-9-]+([ ;|&)\"]|\\\\[nt])/\\1/g' | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*>|(([^\"\\\\]|\\\\.)*([^[:alnum:]_.\"\\\\-]|\\\\.))?tee[^[:alnum:]_-])'; [ $? -ne 1 ] ;; *) f=$(printf '%s' \"$i\" | sed -n 's/.*\"file_path\": *\"\\([^\"]*\\)\".*/\\1/p'); case \"$f\" in *\\\\*) ;; *) [ -s \"$f\" ] ;; esac ;; esac && { echo \"overwrite-guard missing or failed: this overwrite is blocked\" >&2; exit 2; }; exit 0; }",
+            "command": "i=$(/bin/cat); printf '%s' \"$i\" | bash \"$HOME/.claude/hooks/overwrite-guard.sh\" || { case \"$i\" in *'\"tool_name\":\"Bash\"'*|*'\"tool_name\": \"Bash\"'*) printf '%s' \"$i\" | LC_ALL=C sed -E -e 's/>>|>[[:space:]]*\\/dev\\/null//g' -e 's/[<>]&([0-9]+|-)([ ;|&)\"]|\\\\[nt])/\\2/g' | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*>|(([^\"\\\\]|\\\\.)*([^[:alnum:]_.\"\\\\-]|\\\\.))?tee[^[:alnum:]_-])'; [ $? -ne 1 ] ;; *) f=$(printf '%s' \"$i\" | sed -n 's/.*\"file_path\": *\"\\([^\"]*\\)\".*/\\1/p'); case \"$f\" in *\\\\*) ;; *) [ -s \"$f\" ] ;; esac ;; esac && { echo \"overwrite-guard missing or failed: this overwrite is blocked\" >&2; exit 2; }; exit 0; }",
             "timeout": 5
           }
         ]
@@ -759,7 +788,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*([^\"\\\\[:alnum:]_-]|\\\\.))?((wrangler|vercel|vc|netlify|netlify-cli|ntl|firebase|firebase-tools|fly|flyctl|railway|heroku|gcloud|eas|eas-cli|supabase|prisma|drizzle-kit|psql|twine)([^[:alnum:]_-]|$)|gh[^[:alnum:]_-]([^\"\\\\]|\\\\.)*(workflow|release|repo|rerun|gist)|(npm|pnpm|yarn|bun|cargo|uv|poetry|gem)[^[:alnum:]_-]([^\"\\\\]|\\\\.)*(publish|push|deploy|yank|deprecate|dist-tag))' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/outward-guard.sh\" || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"[outward] outward-guard missing, failed or timed out: a command naming a tool that deploys, publishes or writes to a live database asks\"}}'",
+            "command": "i=$(cat); printf '%s' \"$i\" | LC_ALL=C grep -qE '\"command\"[[:space:]]*:[[:space:]]*\"(([^\"\\\\]|\\\\.)*([^\"\\\\[:alnum:]_-]|\\\\.))?((wrangler|vercel|vc|netlify|netlify-cli|ntl|firebase|firebase-tools|fly|flyctl|railway|heroku|gcloud|eas|eas-cli|supabase|prisma|drizzle-kit|psql|twine|op|bw|bitwarden/cli)([^[:alnum:]_-]|$)|gh[^[:alnum:]_-]([^\"\\\\]|\\\\.)*(workflow|release|repo|rerun|gist)|(npm|pnpm|yarn|bun|cargo|uv|poetry|gem)[^[:alnum:]_-]([^\"\\\\]|\\\\.)*(publish|push|deploy|yank|deprecate|dist-tag))' || exit 0; t=$(command -v timeout || command -v gtimeout) && printf '%s' \"$i\" | \"$t\" 4 bash \"$HOME/.claude/hooks/outward-guard.sh\" || printf '%s\\n' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"ask\", \"permissionDecisionReason\": \"[outward] outward-guard missing, failed or timed out: a command naming a tool that deploys, publishes, writes to a live database or reads a password manager asks\"}}'",
             "timeout": 5
           }
         ]

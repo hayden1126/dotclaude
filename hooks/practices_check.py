@@ -3331,8 +3331,10 @@ TAR_LONG = {"--extract": "x", "--get": "x", "--to-stdout": "O", "--file": "f", "
 FILE_READERS = {"cat", "head", "tail", "less", "more", "bat"}
 FILE_FILTERS = {"jq", "grep", "egrep", "rg", "sed", "awk", "node", "python", "python3"}
 # The redirections that leave stdout in the call's result: `2>`, `2>>`, `2>&1`, `>&2`, and `>(` is
-# a process substitution. Any other `>` sends it away.
-KEPT_OUTPUT = re.compile(r"(?:(?<!\w)\d+)?>&\d+(?!\w)|(?<!\w)(?:[02-9]|\d\d+)>>?\|?|>\(")
+# a process substitution. Any other `>` sends it away, `>&1.log`, `>&1+x` and `>&2026-12-21` (files)
+# too: an fd ends where the shell ends a word, or at the quote around a `bash -c` text.
+KEPT_OUTPUT = re.compile(r"(?:(?<!\w)\d+)?>&\d+(?=[\s;&|()<>'\"`]|\\\n|$)"
+                         r"|(?<!\w)(?:[02-9]|\d\d+)>>?\|?|>\(")
 CAPTURED = re.compile(r"`|\$\(\s*(?:npm|pnpm|yarn|bun|tar)\b")  # `$(mktemp -d)` is fine
 STDERR_AWAY = re.compile(r"(?<!\w)2>>?\s*[^&\s].*>&2|>&2.*(?<!\w)2>>?\s*[^&\s]")  # takes stdout too
 UNNAMED = "?"  # the state key's package for a call with an ambiguous word: it names none
