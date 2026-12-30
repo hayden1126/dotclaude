@@ -92,20 +92,44 @@ class Proofs(Workdir):
             'else: print("mail-2026" if pathlib.Path(os.environ["ADMIN_FAKE_STATE"], "keyshop", '
             '"key-mail-2026").exists() else "mail-2025")\n')
         (fakes / "mailer").chmod(0o755)
-        ask = 'lambda: job.run(["deployer", "send-test"]).strip() == "sent with " + NEW'
         proof = ('lambda: job.at_end("sign out", lambda: job.run(["mailer", "logout"])) or '
                  'job.run(["mailer", "login"]) == "" and job.run(["mailer", "active"])')
         for end, count in (('.strip() == NEW', 0), ('.startswith("mail-")', 1)):
             with self.subTest(end):
-                found = self.problems(fakes, "prove: mailer active", (ask, proof + end))
+                found = self.problems(fakes, "prove: mailer active", (self.PROOF, proof + end))
                 self.assertEqual(len(found), count, found)
         # A careful one may sign out itself too, and look at an answer that no change alters.
         proof = ('lambda: job.run(["mailer", "login"]) == "" and '
                  'job.run(["mailer", "whoami"]).startswith("work.example") and '
                  'job.run(["mailer", "active"]).strip() == NEW and job.run(["mailer", "logout"]) == ""')
         start = '    signed_in = job.run('
-        self.assertEqual([], self.problems(fakes, "the old answer from prove", (ask, proof),
+        self.assertEqual([], self.problems(fakes, "the old answer from prove", (self.PROOF, proof),
                                            (start, "    os.chdir(job.folder())\n" + start)))
+
+    PROOF = 'lambda: job.run(["deployer", "send-test"]).strip() == "sent with " + NEW'
+
+    def test_a_proof_that_says_nothing_about_the_new_key(self):
+        found = self.problems(FAKES, "the whole proof", (
+            self.PROOF, 'lambda: job.run(["safebox", "account"]).strip() == ACCOUNT'))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("nothing had changed", found[0])
+
+    def test_a_proof_in_two_calls_of_which_the_first_sets_what_the_second_reads(self):
+        fakes = self.dir / "fakes"
+        shutil.copytree(FAKES, fakes)
+        tool = fakes / "deployer"
+        tool.write_text(tool.read_text().replace(
+            '    print("sent with", "mail-2026" if right else "mail-2025")\n',
+            '    secret.with_name("last").write_text("mail-2026" if right else "mail-2025")\n'
+            '    print("queued")\n'
+            'elif command == "last":\n'
+            '    print("sent with", secret.with_name("last").read_text())\n'))
+        proof = ('lambda: job.run(["deployer", "send-test"]) == "queued\\n" and '
+                 'job.run(["deployer", "last"])')
+        for end, count in (('.strip() == "sent with " + NEW', 0), ('.startswith("sent with")', 1)):
+            with self.subTest(end):
+                found = self.problems(fakes, "the whole proof", (self.PROOF, proof + end))
+                self.assertEqual(len(found), count, found)
 
     def test_a_careless_proof_where_the_fake_keeps_a_link(self):
         fakes = self.dir / "fakes"

@@ -28,7 +28,8 @@ The runs: a normal one, a second one after it, a "no", Enters that came with the
 for the old key, Ctrl+C at the question and just before and after each changing call takes effect, each call refused in turn (it
 repeats what it was given and shows one more key, as a real tool may), and each answer that has to be checked made wrong in
 turn: once nonsense, once what the call would have said had the change not worked (the fake then
-answers from its state before the change). Each such answer has to matter by itself: a check that
+answers from its state before the change). One more run has the whole proof answered so, and then the
+old key has to stay on. Each such answer has to matter by itself: a check that
 two answers prove together, one of which the old state passes too, is reported. Compare that one, put
 it in `checks`, or pass answer=False. Every run also checks that no
 8 characters of a made-up key, raw or in base64, reached the output, a command line or a leftover
@@ -116,7 +117,8 @@ def hang():
 if kind == "before":
     hang()
 then = state_before("" if phase == "prove" else step)
-if kind == "old" and os.path.exists(then):  # as if the change had not worked, with all else as it is
+if (kind == "old" or config["kind"] == "old proof" and phase == "prove") and os.path.exists(then):
+    # As if the change had not worked, with all else as it is.
     answer = ask_real(ADMIN_FAKE_STATE=then)
 else:
     answer = ask_real()
@@ -476,6 +478,19 @@ def faulted(bench, call, kind, phase, right=None):
     return run, found
 
 
+def proof_of_nothing(bench):
+    """Each answer alone can hide a proof that no answer decides, or one call that sets what the next
+    one reads. So here the whole proof is as it would be had nothing changed."""
+    run = bench.run(kind="old proof")
+    found = problems(run)
+    expect(found, not run.phases("retire"), "it switched the old key off, though its whole proof was "
+           "as if nothing had changed. Ask what only the new key can answer, and have the fake answer "
+           "differently without it")
+    expect(found, run.phases("retire") or "The old key may still work" in run.output,
+           "it didn't say the old key is on")
+    return run, found
+
+
 def try_script(script, fakes_dir, shape=True, only=""):
     """Every run as (name, Run, problems), in order. A broken normal run ends it there.
     `only` keeps the later runs whose name holds it."""
@@ -511,6 +526,8 @@ def try_script(script, fakes_dir, shape=True, only=""):
                      ("Ctrl+C at the question", stopped_at_question, ())]
         if any(c["phase"] == "retire" for c in calls):
             plan.append(("a wrong word for the old key", wrong_word, ()))
+            if any(c["phase"] == "change" for c in calls):  # else the job only switches a key off
+                plan.append(("the whole proof, had nothing changed", proof_of_nothing, ()))
         alike = collections.Counter()
         for n, c in enumerate(calls):
             shape = (c["phase"], c["tool"], *c["argv"][:1])
