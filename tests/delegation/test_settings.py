@@ -260,9 +260,9 @@ class Baseline(unittest.TestCase):
     def test_due_checks_run_at_session_start_and_fail_open(self):
         (entry,) = [e for e in S["hooks"]["SessionStart"]
                     if any("delegation-due.sh" in h["command"] for h in e["hooks"])]
-        # Not on clear or compact: one nudge per session, not one per context reset. A fork
-        # (/branch, --fork-session) is a new session.
-        self.assertEqual(entry["matcher"], "startup|resume|fork")
+        # Every source, so it can name one SESSION_START_SOURCES lacks; hook_main itself skips
+        # clear and compact (tests/delegation/test_checks.py, Hook).
+        self.assertNotIn("matcher", entry)
         (h,) = entry["hooks"]
         self.assertNotIn("exit 2", h["command"])
         self.assertLessEqual(h["timeout"], 10)  # the first reply waits for SessionStart hooks
@@ -519,13 +519,14 @@ class Baseline(unittest.TestCase):
     def test_every_session_start_hook_decides_every_source(self):
         # SessionStart has a fork source (/branch, --fork-session; seen firing on 2.1.316), and
         # every matcher listed only the other four, so a fork ran none of these hooks: its Bash kept the display and the shared caches.
-        # Each hook either has no matcher (it acts the same on any source, so a new one can't
-        # skip it) or lists exactly the sources not skipped below. A new source in the canary's
-        # SESSION_START_SOURCES fails here until each listing hook is decided.
+        # Each hook either has no matcher (a new source can't skip it) or lists exactly the
+        # sources not skipped below. A new source in delegation_checks' SESSION_START_SOURCES
+        # fails here until each listing hook is decided; delegation-due.sh nudges once a
+        # session has started with one that isn't there.
         skips = {
-            "pass-banner.sh": set(SOURCES) - {"startup"},  # a /pass respawn starts as startup
-            "context-watch.sh": set(SOURCES) - {"compact"},  # only a compact has a stale count
-            "delegation-due.sh": {"clear", "compact"},  # one nudge per session
+            # a /pass respawn starts as startup; only a compact has a stale count
+            "pass-banner.sh": {"resume", "clear", "compact", "fork"},
+            "context-watch.sh": {"startup", "resume", "clear", "fork"},
             "disk-free.sh": {"clear", "compact"},  # one C: warning per session
             "improver-due.sh": {"clear", "compact"},  # one check per session
             "excluded-check.sh": {"compact"},  # nothing it reads changes there
@@ -1408,9 +1409,61 @@ def excluded_by(command):
     return [p for p in S["sandbox"]["excludedCommands"] if glob_match(p, command)]
 
 
+# An option in claude's --help: its names, any values, then its text or the line's end.
+OPTION = re.compile(r"\s*(?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?(?: <[^>]+>| \[[^]]+\])*(?:  |$)")
+
+
+def help_options(text):
+    """(short, long, second long) of each option in a --help text, "" for none. Every section but
+    "Examples:" is read, so a flag under a new heading is seen, and a layout it can't read raises.
+    A line indented more than 8 is an option's wrapped text, one not indented is a description's,
+    and "- " starts a list item."""
+    text = re.sub(r"^Examples:\n(?:[ \t].*\n|\n)*", "", text + "\n", flags=re.M)
+    lines = re.findall(r"^[ \t]{1,8}-\S.*", text, re.M)
+    found = [OPTION.match(line) for line in lines]
+    unread = [line for line, m in zip(lines, found) if not m]
+    if unread or ("Options:" in text and not found):  # `claude attach` has neither
+        raise AssertionError(f"can't read the options: {unread or text[:200]}")
+    return [m.groups("") for m in found]
+
+
 def help_text(*argv):
     p = subprocess.run(["claude", *argv, "--help"], capture_output=True, text=True, timeout=30)
     return p.stdout
+
+
+class HelpOptions(unittest.TestCase):
+    def test_each_spelling_is_read(self):
+        text = ("Usage: claude x\n\nOptions:\n  -d, --debug [filter]  Debug\n"
+                "  --allowedTools, --allowed-tools <tools...>  Tools\n      -- wrapped text\n"
+                "  --long-one\n                         Its text\n\n  -h, --help  Help\n\n"
+                "Examples:\n  claude x \\\n    --debug\n")
+        self.assertEqual(help_options(text.replace("      -- wrapped", " " * 24 + "-- wrapped")),
+                         [("-d", "--debug", ""), ("", "--allowedTools", "--allowed-tools"),
+                          ("", "--long-one", ""), ("-h", "--help", "")])
+        self.assertEqual(help_options("Usage: claude attach <id>\n\n  Open it.\n"), [])
+
+    def test_a_flag_outside_the_options_section_is_read(self):
+        page = "Usage: claude x\n\nOptions:\n  -h, --help  Help\n"
+        for more in ("\nAdvanced options:\n  --zap  Text\n", "\nExamples:\n  claude x\n\n"
+                     "Flags:\n  --zap  Text\n", "\t--zap  Text\n"):
+            with self.subTest(more=more):
+                self.assertEqual(help_options(page + more),
+                                 [("-h", "--help", ""), ("", "--zap", "")])
+        self.assertEqual(help_options("Usage: claude x\n\nFlags:\n  --zap  Text\n"),
+                         [("", "--zap", "")])
+
+    def test_a_dash_in_prose_is_no_option(self):
+        self.assertEqual(help_options(
+            "Usage: claude x\n\nStarts a session, use\n-p/--print for output\n\nNotes:\n"
+            "  - Needs a trusted folder\n\nOptions:\n  -h, --help  Help\n"), [("-h", "--help", "")])
+
+    def test_a_layout_it_cant_read_raises(self):
+        for line in ("  --debug, -x  text", "  --model|--zap <v>", "  --a, --b, --c  text",
+                     "  --[no-]foo  text", "  -xy, --foo  text", "  --a <v>, --b <v>  text",
+                     "                    --far  text", "--flush  text", ""):
+            with self.subTest(line=line), self.assertRaises(AssertionError):
+                help_options(f"Usage: claude x\n\nOptions:\n{line}\n")
 
 
 class Inventory(unittest.TestCase):
@@ -1570,8 +1623,11 @@ class Inventory(unittest.TestCase):
         for argv in leaves:
             text = help_text(*argv)
             self.assertIn("Usage: claude", text, argv)
-            for short, *longs in re.findall(r"^  (?:(-\w), )?(--[\w-]+)(?:, (--[\w-]+))?",
-                                            text, re.M):
+            if argv:
+                self.assertNotIn("\nCommands:\n", text, f"classify the commands under {argv}")
+            else:
+                self.assertIn("\n  --settings ", text)
+            for short, *longs in help_options(text):
                 for flag in filter(None, longs):
                     self.assertIn(flag, known, f"classify claude {' '.join(argv)} {flag}")
                 if short:

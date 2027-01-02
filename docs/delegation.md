@@ -1120,18 +1120,25 @@ sonnet sessions a day. The checks therefore split by cost (Hayden's call, 2026-0
 
 | Check | What it runs | When |
 |---|---|---|
-| Quick canary (`canary --quick`, about 20 s, no model calls) | the unit suites; `claude sandbox status` (the sandbox on, Bash auto-allow off); the strings our hooks read (`CANARY_STRINGS`, the whole SessionStart source list among them, so a new or renamed source fails it), searched in the `claude` binary; the installed `watch-guard.sh`, run with a no-op main-thread payload and a throwaway state dir, which must exit 0 and log nothing (proving the link and the import) | by itself, in the background, on the first session of a new version |
+| Quick canary (`canary --quick`, about 7 s, no model calls) | the command inventory's tests (`test_settings.Inventory`) against the installed `claude`, tmux and git, so a flag or subcommand new in `claude --help` fails it; `claude sandbox status` (the sandbox on, Bash auto-allow off); the strings our hooks read (`CANARY_STRINGS`), searched in the `claude` binary; the installed `watch-guard.sh`, run with a no-op main-thread payload and a throwaway state dir, which must exit 0 and log nothing (proving the link and the import) | by itself, in the background, on the first session of a new version |
 | Audit (`audit`) | the enforcement audit above, over the window since the last one | by itself, once a day |
 | Full canary (`canary`) | the quick tier, then the whole live harness (`run.py --runner claude`, all stages) | a reminder, when no green run is on record or the version has moved and the last green run is 7 or more days old, and after a failed run until one passes |
 | Monthly audit (`audit --monthly`) | the audit over 30 days, plus the usage sections (A6) | a reminder, once the ledger and the last monthly run are both a month old |
 | Dated items (`skills/delegation/due.toml`) | whatever the item says | a reminder from its date on, until the item is removed |
 
 **How it runs.** `hooks/delegation-due.sh` runs `delegation-ledger due --hook` at SessionStart
-(`startup`, `resume` and `fork`) in about 50 ms, and fails open:
+in about 50 ms, and fails open:
+- Its settings entry has no matcher, so every source reaches it. It does nothing on `clear` and
+  `compact` (one nudge per session).
+- It records a source that `SESSION_START_SOURCES` lacks, and every session start names it until it
+  is listed: hooks whose matcher lists sources skip a new one without an error. The canary can't see it
+  earlier, because the `claude` binary no longer holds the list as text (seen on 2.1.356).
 - It reads `canary.json`, `audit.json`, `due.toml` and the ledger's first row.
 - It starts the cheap checks as a detached job, so the session doesn't wait for them.
 - It prints a line only when something needs Hayden: a failed check, a due full run, unseen audit
-  warnings, a due monthly audit, or a dated item.
+  warnings, a due monthly audit, a dated item, a source that isn't listed, or a watch nobody hears.
+- A failed quick canary is named until the next version, or until `delegation-ledger canary --quick`
+  passes outside the sandbox. Run it after installing a fix.
 - The line goes out as `systemMessage`, which Claude Code shows to the user and the model never
   sees, so an upkeep note doesn't steer an unrelated session.
 - A headless `claude -p` session (`CLAUDE_CODE_SESSION_ATTENDED=0`) still starts the cheap checks,
@@ -1160,8 +1167,19 @@ credentials the sandbox hides. The first real run (2.1.286, 2026-09-30) passed 5
 about 5 minutes. A slow run can pass the Bash tool's 10-minute foreground limit, so the lead runs
 it in the background.
 
+**Why the canary doesn't run the unit suites.** It ran all of `tests/delegation` and `tests/setup`
+until 2026-12-27. Of those tests, only the inventory's were found to depend on the installed
+`claude`; the rest test dotclaude's own code, which an upgrade doesn't change and which lane trials run. As
+`tests/setup` grew past the canary's 600 s limit, it timed out on 21 versions (2.1.319 to
+2.1.358), and that hid what the other checks found. A check that reads the installed `claude`
+belongs in `test_settings.Inventory`. The canary is red when that class's installed-claude test is
+skipped, renamed or gone.
+
 **What a string check proves.** Not much, either way:
 - A missing string means an upgrade renamed something we read, and that is worth stopping for.
+- The binary holds a text with any character past Latin-1 (an em dash) as UTF-16, so the check
+  looks for a phrase in both encodings. It looks for an identifier as 8-bit text only, since a
+  help text that names it would hide a rename. A list in the code is compiled, so it can't be searched for.
 - A present one proves little: `agent_id` could still exist in the binary and no longer reach
   PreToolUse. The live tier is what checks behavior, which is why it still runs weekly.
 
@@ -2331,7 +2349,7 @@ model").
     before anything is installed.
   - Pick cases with `--cases`, or a stage with `--stage`.
   - `--runner codex` runs one short Terra run.
-- **Canary:** `delegation-ledger canary` runs the unit suites, the posture and string checks, then
+- **Canary:** `delegation-ledger canary` runs the quick tier ("The canary and the due checks"), then
   the live harness, and records the result for the due checks. After an upgrade, or a change to a
   role, a hook or `codex-delegate`, run it outside the sandbox and in the background. `--quick`
   runs only the cheap tier. It runs anywhere, but it records its result only outside the sandbox,

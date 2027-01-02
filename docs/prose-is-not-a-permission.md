@@ -240,8 +240,8 @@ frontmatter is ignored, and so is a settings value of the wrong type. And withou
 `failIfUnavailable`, a sandbox that fails to start just... runs without one.
 
 So the cheap check runs itself, and the expensive one asks. After each upgrade, a quick canary runs
-in the background: the unit tests, the sandbox posture, and a check that the binary still has the
-names my hooks depend on. A full live run, 65 checks in about six minutes, comes up as a weekly
+in the background: my list of `claude` flags against the installed one, the sandbox posture, and a
+check that the binary still has the names my hooks depend on. A full live run, 65 checks in about six minutes, comes up as a weekly
 reminder once the version has moved. Each full run starts about 15 headless sessions, and upgrades
 land almost daily, so running it on every upgrade would cost too much. The string checks only prove
 a name still exists; the live run is what proves the behavior.

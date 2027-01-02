@@ -1,8 +1,9 @@
 """delegation_checks: the canary tiers and the due rules (no model calls, no real claude).
 
-The units step and the live tier are replaced in every test, so nothing here recurses into the
-suite or launches `claude -p`; a fake `claude` on PATH stands in for the binary. Every test also
-runs with DELEGATION_CHECKS_CHILD set, so even a missed stub can't start a background job."""
+The live tier is replaced in every test, and the inventory check runs only on a stand-in checkout,
+so nothing here recurses into the suite or launches `claude -p`; a fake `claude` on PATH stands in
+for the binary. Every test also runs with DELEGATION_CHECKS_CHILD set, so even a missed stub can't
+start a background job."""
 import ast
 import datetime
 import fcntl
@@ -70,11 +71,27 @@ class Strings(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("customAgentType", detail)
 
-    def test_the_session_start_source_enum_is_checked_whole(self):
-        # The closing bracket makes an appended source fail too, not only a renamed one.
-        enum = ",".join(f'"{x}"' for x in checks.SESSION_START_SOURCES) + "]"
-        self.assertIn(enum, {s for s, _ in checks.CANARY_STRINGS})
-        self.assertTrue(enum.endswith('"fork"]'))
+    def test_a_string_held_as_utf_16_is_found(self):
+        # The binary holds a text with any character past Latin-1 (an em dash) as UTF-16, so
+        # `automated background-task` left its 8-bit form without changing (2.1.356).
+        moved = "automated background-task"
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(b"\0".join(s.encode() for s, _ in checks.CANARY_STRINGS if s != moved))
+            f.write(b"\0" + f"This is an {moved} event \u2014 not a message".encode("utf-16-le"))
+            f.flush()
+            ok, detail = checks.check_strings(f.name)
+        self.assertTrue(ok, detail)
+
+    def test_an_identifier_held_only_as_utf_16_is_missing(self):
+        # A help text with an em dash still names an identifier the code has renamed.
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(b"\0".join(s.encode() for s, _ in checks.CANARY_STRINGS
+                               if s != "excludedCommands"))
+            f.write(b"\0" + "set excludedCommands \u2014 a list".encode("utf-16-le"))
+            f.flush()
+            ok, detail = checks.check_strings(f.name)
+        self.assertFalse(ok)
+        self.assertIn("excludedCommands", detail)
 
     def test_every_string_names_its_consumer(self):
         for s, who in checks.CANARY_STRINGS:
@@ -106,6 +123,95 @@ class Strings(unittest.TestCase):
             for marker in ast.literal_eval(body):
                 with self.subTest(hook=hook, marker=marker):
                     self.assertIn(marker, names)
+
+
+class InventoryCheck(StateTest):
+    """check_inventory against a stand-in checkout whose test_settings.py is written here."""
+
+    PASSING = f"    def {checks.INSTALLED_TEST}(self):\n        pass\n"
+
+    def check(self, body, cls="Inventory"):
+        tests = os.path.join(self.tmp.name, "repo", "tests", "delegation")
+        os.makedirs(tests)
+        with open(os.path.join(tests, "test_settings.py"), "w") as f:
+            f.write(f"import os\nimport time\nimport unittest\n\n\n"
+                    f"class {cls}(unittest.TestCase):\n{body}")
+        with mock.patch.object(checks, "REPO", os.path.join(self.tmp.name, "repo")):
+            return checks.check_inventory()
+
+    def test_a_passing_inventory_is_green_with_its_count(self):
+        body = (self.PASSING + "    @unittest.skip('no tmux')\n"
+                "    def test_tmux(self):\n        pass\n")
+        self.assertEqual(self.check(body), (True, "inventory tests: 1 passed, 1 skipped"))
+
+    def test_a_failing_inventory_test_is_red_and_named(self):
+        ok, detail = self.check(self.PASSING + "    def test_flags(self):\n"
+                                "        self.fail('classify claude --new-flag')\n")
+        self.assertFalse(ok)
+        self.assertIn("FAIL: test_flags", detail)
+        self.assertIn("classify claude --new-flag", detail)
+
+    def test_a_long_failure_keeps_its_flag_and_its_message(self):
+        ok, detail = self.check(self.PASSING + "    def test_flags(self):\n"
+                                "        known = {f'--known-{i}' for i in range(200)}\n"
+                                "        self.assertIn('--new', known, 'classify claude --new')\n")
+        self.assertFalse(ok)
+        self.assertIn("AssertionError: '--new' not found in", detail)
+        self.assertTrue(detail.endswith("classify claude --new"), detail)
+        self.assertLess(len(detail), 400)
+
+    def test_a_skipped_installed_claude_test_is_red(self):
+        ok, detail = self.check(f"    @unittest.skip('no claude on PATH')\n{self.PASSING}")
+        self.assertFalse(ok)
+        self.assertIn("no claude on PATH", detail)
+
+    def test_a_renamed_installed_claude_test_is_red(self):
+        ok, detail = self.check("    def test_renamed(self):\n        pass\n")
+        self.assertFalse(ok)
+        self.assertIn(checks.INSTALLED_TEST, detail)
+
+    def test_a_renamed_inventory_class_is_red(self):
+        self.assertFalse(self.check(self.PASSING, cls="Renamed")[0])
+
+    def test_a_file_that_wont_import_is_red(self):
+        ok, detail = self.check(self.PASSING + "\nimport no_such_module\n")
+        self.assertFalse(ok)
+        self.assertIn("no_such_module", detail)
+
+    def test_no_checkout_is_red(self):
+        with mock.patch.object(checks, "REPO", self.tmp.name):
+            self.assertIn("isn't linked", checks.check_inventory()[1])
+
+    def test_a_hung_inventory_is_red(self):
+        with mock.patch.object(checks, "INVENTORY_LIMIT", 1), \
+                mock.patch.multiple(checks, check_posture=lambda: (True, ""),
+                                    check_strings=lambda: (True, ""),
+                                    check_guard_shim=lambda: (True, "")), \
+                mock.patch.object(checks, "REPO", os.path.join(self.tmp.name, "repo")):
+            os.makedirs(os.path.join(checks.REPO, "tests", "delegation"))
+            with open(os.path.join(checks.REPO, "tests", "delegation", "test_settings.py"),
+                      "w") as f:
+                f.write("import time\ntime.sleep(20)\n")
+            rec = checks.run_quick("2.1.300")
+        self.assertFalse(rec["ok"])
+        self.assertIn("TimeoutExpired", rec["results"][0]["detail"])
+
+    def test_it_runs_as_a_child_with_a_throwaway_state_dir(self):
+        body = (f"    def {checks.INSTALLED_TEST}(self):\n"
+                f"        self.assertEqual(os.environ[{checks.CHILD_ENV!r}], '1')\n"
+                f"        self.assertNotEqual(os.environ['XDG_STATE_HOME'], {self.tmp.name!r})\n"
+                "        self.assertNotIn('DELEGATION_DUE', os.environ)\n"
+                "        self.assertEqual(os.environ['NO_COLOR'], '1')\n")
+        with mock.patch.dict(os.environ, {"FORCE_COLOR": "1"}):
+            ok, detail = self.check(body)
+        self.assertTrue(ok, detail)
+
+    def test_the_real_inventory_still_holds_the_installed_claude_test(self):
+        with open(os.path.join(os.path.dirname(__file__), "test_settings.py")) as f:
+            tree = ast.parse(f.read())
+        (cls,) = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Inventory"]
+        self.assertIn(checks.INSTALLED_TEST,
+                      {n.name for n in cls.body if isinstance(n, ast.FunctionDef)})
 
 
 class GuardShim(StateTest):
@@ -219,11 +325,11 @@ class Canary(StateTest):
     def setUp(self):
         super().setUp()
         os.environ.pop("SANDBOX_RUNTIME", None)  # restored by StateTest's patch.dict
-        for name in ("cc_version", "check_units", "check_posture", "check_strings",
+        for name in ("cc_version", "check_inventory", "check_posture", "check_strings",
                      "check_guard_shim", "run_live"):
             self.addCleanup(setattr, checks, name, getattr(checks, name))
         checks.cc_version = lambda timeout=10: "2.1.300"
-        checks.check_units = lambda: (True, "units stub")
+        checks.check_inventory = lambda: (True, "inventory stub")
         checks.check_posture = lambda: (True, "posture stub")
         checks.check_strings = lambda: (True, "strings stub")
         checks.check_guard_shim = lambda: (True, "guard stub")
@@ -493,6 +599,68 @@ class Hook(StateTest):
         obj = json.loads(line)
         self.assertIn("check the thing", obj["systemMessage"])
         self.assertEqual(set(obj), {"systemMessage"})  # for Hayden, not the model's context
+
+    def start(self, **payload):
+        """hook_main on a SessionStart payload: the message it prints, None for none."""
+        self.out = []
+        body = json.dumps({"hook_event_name": "SessionStart", "session_id": "s", **payload})
+        self.assertEqual(checks.hook_main(body, out=self.out.append), 0)
+        return json.loads(self.out[0])["systemMessage"] if self.out else None
+
+    def test_a_context_reset_nudges_and_launches_nothing(self):
+        # Its settings entry has no matcher, so that an unknown source reaches it.
+        self.write_due('[[item]]\ndate = 2020-01-01\ndo = "check the thing"\n')
+        for source in ("clear", "compact"):
+            with self.subTest(source=source):
+                self.assertIsNone(self.start(source=source))
+        self.assertEqual((self.launched, self.state("due.json")), ([], {}))
+        self.assertIn("check the thing", self.start(source="startup"))
+
+    def test_a_known_source_names_no_new_one(self):
+        self.settled()
+        for source in checks.SESSION_START_SOURCES:
+            with self.subTest(source=source):
+                self.assertIsNone(self.start(source=source))
+
+    def test_an_unknown_source_is_named_until_it_is_listed(self):
+        self.settled()
+        self.assertIn("source 'teleport'", self.start(source="teleport"))
+        self.assertIn("SESSION_START_SOURCES", self.start(source="startup"))
+        listed = checks.SESSION_START_SOURCES + ("teleport",)
+        with mock.patch.object(checks, "SESSION_START_SOURCES", listed):
+            self.assertIsNone(self.start(source="startup"))
+
+    def test_two_new_sources_are_each_named_until_listed(self):
+        self.settled()
+        long = "x" * 60
+        for source in ("teleport", long, "teleport"):
+            message = self.start(source=source)
+        self.assertIn(f"source 'teleport', '{long}', which", message)
+        self.assertEqual(self.state("due.json")["new_sources"], ["teleport", long])
+        listed = checks.SESSION_START_SOURCES + (long,)
+        with mock.patch.object(checks, "SESSION_START_SOURCES", listed):
+            message = self.start(source="startup")
+            self.assertIn("source 'teleport',", message)
+            self.assertNotIn(long, message)
+
+    def test_new_sources_of_the_wrong_shape_name_nothing_and_are_replaced(self):
+        self.settled()
+        checks.update_state("due.json", new_sources="x")
+        self.assertIsNone(self.start(source="startup"))
+        self.assertIn("source 'teleport'", self.start(source="teleport"))
+
+    def test_a_source_only_a_headless_session_met_is_named_in_the_next_attended_one(self):
+        self.settled()
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ATTENDED": "0"}):
+            self.assertIsNone(self.start(source="teleport"))
+        self.assertIn("source 'teleport'", self.start(source="startup"))
+
+    def test_a_source_that_is_no_string_or_is_missing_names_nothing(self):
+        self.settled()
+        for payload in ({}, {"source": 5}, {"source": ["fork"]}, {"source": None},
+                        {"source": ""}):
+            with self.subTest(payload=payload):
+                self.assertIsNone(self.start(**payload))
 
     def test_audit_warnings_are_marked_shown(self):
         checks.update_state("audit.json", ts=checks.dc.now_iso(), warns=["x"], shown=False)
@@ -871,7 +1039,14 @@ class Background(StateTest):
 
 
 class CLI(StateTest):
-    """Through the real delegation-ledger, as the hook shim runs it."""
+    """Through the real delegation-ledger, as the hook shim runs it, beside a fake claude."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.tmp.name, "claude"), "w") as f:
+            f.write("#!/bin/sh\necho '2.1.300 (Claude Code)'\n")
+        os.chmod(f.name, 0o755)
+        os.environ["PATH"] = self.tmp.name + os.pathsep + os.environ["PATH"]
 
     def ledger(self, *args, stdin=""):
         return subprocess.run([sys.executable, LEDGER, *args], input=stdin, text=True,

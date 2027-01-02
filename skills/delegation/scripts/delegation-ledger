@@ -23,8 +23,8 @@
                                     hosts and paths the sandbox refused, from the transcripts
   delegation-ledger canary [--quick] [--accept-fewer]
                                     re-verify enforcement on this Claude Code version: the quick
-                                    tier (unit tests, sandbox posture, strings in the binary),
-                                    then the live harness; records the result for `due`
+                                    tier (command inventory, sandbox posture, strings in the
+                                    binary, watch-guard shim), then the live harness; records the result for `due`
   delegation-ledger due [--hook]    what is due (canary, audit, the monthly audit, dated items in
                                     due.toml); --hook is the SessionStart body, which also starts
                                     the cheap checks
